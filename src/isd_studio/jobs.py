@@ -172,6 +172,8 @@ class Note:
     text: Callable[[bool], str]  # what is to be stored: was anything left to do?
 
 
+_LOOKS: Final = 5  # how often a cancel asks its project before it says "busy"
+
 _CANCEL: Final = (
     "UPDATE jobs SET message='Cancellation requested',"
     "status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END WHERE id=?"
@@ -595,6 +597,8 @@ class Jobs:
         return None if row is None else str(row[0])
 
     def forget_note(self, project: str, command: str) -> None:
+        # under the queue's lock, so that no cancel is between its look at the count
+        # and its look at the note
         with self._turn(), self._db() as db:
             self._forgets[project] += 1
             db.execute(
@@ -746,7 +750,7 @@ class Jobs:
         Returns what is kept under the command's ID, which for a command that is kept
         already is what was kept then; None where the project has it. Raises
         :class:`CommandReused` where the ID is another command's."""
-        while True:
+        for _ in range(_LOOKS):
             # The project is asked before the queue's lock is taken: a command holds its
             # project while it waits for that lock, and a folder can stop answering.
             forgot = self._forgets[note.project]
@@ -786,6 +790,8 @@ class Jobs:
                 if live:
                     self._contexts[job_id].cancel()
                 return text
+        # notes kept going while the project was asked
+        raise sqlite3.OperationalError("The list of jobs is busy")
 
     def kill_processes(self) -> None:
         """Kill the programs that jobs are running, taking no lock and waiting for

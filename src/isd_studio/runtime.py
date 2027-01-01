@@ -50,6 +50,7 @@ from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.service_end import Ending
 from isd_studio.workspace.answering import Unanswered
+from isd_studio.workspace.database_files import JOBS_FILE
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.registry import RegistryBusy, RegistryError
 from isd_studio.workspace.words import say
@@ -81,7 +82,7 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
         service.state.preview = True
         address = "http://127.0.0.1" if port is None else f"http://127.0.0.1:{port}"
         routes = project_routes.mounted(service, projects, address)
-    jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS, JOB_CHECKS)
+    jobs = Jobs(data_directory() / JOBS_FILE, JOB_HANDLERS, JOB_CHECKS)
     service.state.jobs = jobs
     sessions: caller.Sessions | None = service.state.sessions
     if sessions is not None:

@@ -9,6 +9,7 @@ import {
 	readResource,
 	readStructure,
 	readTable,
+	readText,
 	resolveReference,
 } from "../src/workspace-protocol/client";
 
@@ -225,6 +226,51 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 		},
 	);
 	expect(before).toHaveLength(0);
+});
+
+test("lines of a text file are asked as the route takes them, and dropped where given up", async () => {
+	const answer = { lines_in_file: 0 };
+	const got: unknown[] = [];
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got.push(
+				await readText(3, { ref: "a" }),
+				await readText(3, { ref: "a", whole: false }),
+				await readText(3, {
+					ref: "a",
+					from: 7,
+					limit: 10_000,
+					find: "loss",
+					whole: true,
+				}),
+			);
+		},
+	);
+	const call = (query: object) => [
+		"workspace_read",
+		{ read: "text", projectId: 3, query },
+	];
+	expect(calls).toEqual([
+		call({ ref: "a" }),
+		call({ ref: "a" }),
+		call({ ref: "a", from: 7, limit: 10_000, find: "loss", whole: 1 }),
+	]);
+	expect(got).toEqual(Array(3).fill(answer));
+	const given = new AbortController();
+	let caught: unknown;
+	const during = await asked(
+		() => {
+			given.abort();
+			return Promise.resolve(answer);
+		},
+		async () => {
+			caught = await readText(3, { ref: "a" }, given.signal).catch(
+				(error) => (error as Error).name,
+			);
+		},
+	);
+	expect([caught, during.length]).toEqual(["AbortError", 1]);
 });
 
 // The type checker reads this one: an expected error that does not come fails `tsc`.

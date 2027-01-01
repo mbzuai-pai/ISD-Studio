@@ -108,6 +108,23 @@ asyncio.run(run())
 
 With these grants, `train` is absent from tool discovery and a direct call is denied. An export such as `../outside.json` is denied even though the session has export permission. If the service uses `ISD_STUDIO_DATA_DIR`, pass `env={"ISD_STUDIO_DATA_DIR": ...}` to `StdioServerParameters` as well.
 
+## A session's server
+
+With `ISD_STUDIO_SESSION_TOKEN_FILE` in its environment the server is another one: the tools of one agent session in one project. It takes `--project-id <uuid>` and `--agent-session <id>` alone, and stops if the token is for another project or session. Where Studio is not running or does not serve the session, whether when the server starts or later, the server stays up and answers each call with: “Studio is not running, or does not serve this session; open the project in Studio.” The file names the service and holds the token; the service proves that it knows the token before the token is sent, and the service's record is never read. None of version 1's tools or options are there, and without the variable nothing changes.
+
+For a program outside Studio, the person makes an external session, which gives the path of the token file, and grants it what it may submit. Studio does not yet give this server to the sessions that it starts itself.
+
+| Tool | Route of the project | Who decides |
+| --- | --- | --- |
+| `workspace_describe` | none (`GET /session` at the start) | – |
+| `workspace_resolve`, `workspace_get`, `workspace_list`, `jobs_status`, `jobs_result`, `jobs_list` | `GET resolve`, `resource`, `resources` | Every session of the project reads. |
+| `workspace_state`, `workspace_changes` | `GET state`, `changes` | Every session reads; what the person has open and selected needs `workspace.view`. |
+| `jobs_submit` | `POST commands` (`jobs.submit`) | The session's `jobs.submit` grant for the operation; without it the person is asked. A `read-only` session is refused. |
+| `jobs_cancel` | `POST commands` (`jobs.cancel`) | A session cancels its own job, and any other only with the person's yes. A `read-only` session is refused, and an `ask` one asks the person first. |
+| `workspace_command` | `GET commands/{id}` | A session's own commands. |
+
+`workspace_describe` gives the operations with the JSON Schema of each one's parameters, and the names of the models, workflows and Atlas dictionaries that Studio knows, installed or not. A job's parameters and result are given by `jobs_result` as JSON text, 20,000 characters at a time. Where a job needs the person's yes, `jobs_submit` answers `pending_approval`; an external session cannot wait for one and is answered `denied`, with the grant that is missing. A command that went out and got no answer can be made again with the `command_id` that the error names: it is applied once. `jobs_submit` takes a dataset or a probe pinned as `workspace_list` and `workspace_get` give it. Where `jobs_status` or `jobs_result` says `unrecorded`, the job has ended and its outputs are not listed yet.
+
 ## What the grants rest on
 
 The grants bind what the agent does through this MCP server. They hold because the agent has no other way to use the service. The Studio service refuses every request that does not carry its per-launch secret. The MCP server reads that secret from the service's record and sends it only to the service, after checking that the service knows it. No tool returns it, and tool results and errors never contain it. An agent whose tools are these MCP tools, or these and general HTTP requests, therefore cannot reach other projects or other routes.

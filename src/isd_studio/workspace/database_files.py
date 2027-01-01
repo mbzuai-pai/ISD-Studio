@@ -39,6 +39,10 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from pathlib import Path
+from typing import Final
+
+JOBS_FILE: Final = "jobs.sqlite3"
+"""The database of :class:`isd_studio.jobs.Jobs`, in the data folder."""
 
 Through = Callable[
     ["threading.Lock | threading.RLock", float | None, Callable[[], Exception]],

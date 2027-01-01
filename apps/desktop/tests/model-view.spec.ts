@@ -12,7 +12,7 @@ import { middleOf, stacksOf } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, viewport: { width: 1200, height: 640 } });
+test.use({ baseURL: DEV, viewport: { width: 1200, height: 812 } });
 // GitHub's machine has no graphics card: there each picture of the model takes its processor a good part of a second.
 test.describe.configure({ timeout: process.env.CI ? 180_000 : 30_000 });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -113,7 +113,7 @@ test("the drawing and the model have one selection", async ({ page }) => {
 	// And the other way round: a base that stands out of a loop.
 	const at = await placeOf(page, 19);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// What the pointer is on in one view is marked in the other.
 	const outline = page.locator("[data-slot=drawing-outline]");
 	await expect(outline).toHaveAttribute("data-name", "Hairpin loop 1");
@@ -590,7 +590,7 @@ test("a residue is found by its chain and number, and said to be the one that it
 	};
 	await goes("A:108");
 	await expect(readout(page)).toHaveText(
-		"U8 · unpaired · Multiloop 1 · SHAPE 0.793 · PSU 108 (pseudouridine) in chain A",
+		"U8 · Multiloop 1 · SHAPE 0.793 · PSU 108 (pseudouridine) in chain A",
 	);
 	await goes("118");
 	const why = page.locator("form [role=status]");
@@ -752,25 +752,22 @@ test("what is hidden does not leave an empty pane, and comes back with a word", 
 	await expect(said(page)).toContainText("112 in chain A");
 });
 
-test("the only view that is open stays open, whatever is pressed", async ({
+test("either view can be closed, and both: then the tracks have all of the room", async ({
 	page,
 }) => {
 	await opens(page);
 	await button(page, "2D").click();
 	await expect(drawing(page)).toHaveCount(0);
-	await button(page, "3D").click();
-	await page.waitForTimeout(200);
-	await expect(model(page)).toBeVisible();
-	await expect(drawing(page)).toHaveCount(0);
-	await expect(button(page, "3D")).toHaveAttribute("aria-pressed", "true");
-	// The other one comes back beside it, and then this one can go.
-	await button(page, "2D").click();
-	await expect(drawing(page)).toBeVisible();
+	const tracks = page.getByRole("application", { name: /sequence$/ });
+	const heightOf = async () => (await tracks.boundingBox())?.height ?? 0;
+	expect(await heightOf()).toBeLessThan(200);
 	await button(page, "3D").click();
 	await expect(model(page)).toHaveCount(0);
+	await expect(button(page, "3D")).toHaveAttribute("aria-pressed", "false");
+	expect(await heightOf()).toBeGreaterThan(500);
 	await button(page, "2D").click();
-	await page.waitForTimeout(200);
 	await expect(drawing(page)).toBeVisible();
+	expect(await heightOf()).toBeLessThan(200);
 });
 
 test("each part of the file can be hidden and shown again, but for the last copy", async ({
@@ -834,7 +831,7 @@ test("each part of the file can be hidden and shown again, but for the last copy
 	await expect(page.locator(`[id="${id}"]`)).toHaveText(/^✓B110G10/);
 	// In two narrow panes the head is one line, and nothing of it is cut.
 	await shows(page, "Table", "Ribbon");
-	await page.setViewportSize({ width: 700, height: 560 });
+	await page.setViewportSize({ width: 700, height: 732 });
 	const head = async (name: string | RegExp) => {
 		const box = await inModel(page).getByRole("button", { name }).boundingBox();
 		if (!box) throw new Error(`${name} is not there`);
@@ -1047,7 +1044,7 @@ test("a view that is opened again is as it was left, also in a narrower window",
 	// The drawing was opened last, and is what a narrow window shows.
 	await button(page, "2D").click();
 	await button(page, "2D").click();
-	await page.setViewportSize({ width: 600, height: 720 });
+	await page.setViewportSize({ width: 600, height: 892 });
 	await expect(model(page)).toHaveCount(0);
 	if (wide) await page.setViewportSize(wide);
 	await expect(model(page)).toBeVisible();
@@ -1098,7 +1095,7 @@ test("whoever is on one copy is told so, and stays on it", async ({ page }) => {
 	await expect(readout(page)).toHaveText(/ · 120 in chains A and B$/);
 	// Where there is room for one, what is asked for by name is seen in one: it is said which.
 	await page.keyboard.press("Escape");
-	await page.setViewportSize({ width: 900, height: 600 });
+	await page.setViewportSize({ width: 900, height: 772 });
 	await model(page).focus();
 	for (let i = 0; i < 9; i++) await page.keyboard.press("+");
 	await page.waitForTimeout(400);
@@ -1506,7 +1503,7 @@ test("close up the model goes with the cursor of the keyboard", async ({
 test("in a large model what is gone to is brought closer", async ({ page }) => {
 	// Without a graphics card a model of this size is slow to draw.
 	test.slow();
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await page.goto("/?structure=large&model");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
@@ -1550,7 +1547,7 @@ test("with less motion the model has the same colours", async ({
 	const usual = await selects(page);
 	const context = await browser.newContext({
 		baseURL: DEV,
-		viewport: { width: 1200, height: 640 },
+		viewport: { width: 1200, height: 812 },
 		reducedMotion: "reduce",
 	});
 	expect(differs(usual, await selects(await context.newPage()))).toBeLessThan(
@@ -1626,7 +1623,7 @@ test("in a narrow window one view shows, and its button says which", async ({
 	await expect(drawing(page)).toBeVisible();
 	await button(page, "3D").click();
 	await expect(model(page)).toBeVisible();
-	await page.setViewportSize({ width: 560, height: 640 });
+	await page.setViewportSize({ width: 560, height: 812 });
 	await expect(inModel(page).or(drawing(page))).toHaveCount(1);
 	const isThree = (await model(page).count()) === 1;
 	await expect(button(page, isThree ? "3D" : "2D")).toHaveAttribute(
@@ -1686,7 +1683,7 @@ test("a second press of Fit counts while the first is still under way, and a mov
 	await page.keyboard.type("Hairpin loop 1");
 	await page.keyboard.press("Enter");
 	await page.keyboard.press("Alt+ArrowUp");
-	await page.setViewportSize({ width: 1200, height: 900 });
+	await page.setViewportSize({ width: 1200, height: 1072 });
 	await still(page);
 	await page.keyboard.press("+");
 	await expect(said(page)).toHaveText("125 % of its size in full view");
@@ -1695,7 +1692,7 @@ test("a second press of Fit counts while the first is still under way, and a mov
 test("tilted out of the pane, what is selected is brought back with all of the model", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 1400, height: 384 });
+	await page.setViewportSize({ width: 1400, height: 556 });
 	await opensRod(page, "1-2");
 	for (const key of ["Alt+ArrowLeft", "Alt+ArrowUp"])
 		for (let i = 0; i < 6; i++) await page.keyboard.press(key);
@@ -1749,7 +1746,7 @@ test("what stands behind the rest is said to be there, and has no name on what h
 test("with less motion the model is there at once", async ({ browser }) => {
 	const context = await browser.newContext({
 		baseURL: DEV,
-		viewport: { width: 1200, height: 640 },
+		viewport: { width: 1200, height: 812 },
 		reducedMotion: "reduce",
 	});
 	const page = await context.newPage();
@@ -1788,16 +1785,16 @@ test("what the pointer lies on is told anew when the model moves under it, and n
 	await opens(page);
 	const at = await placeOf(page, 19);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// The wheel brings closer what is under the pointer.
 	for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -60);
 	await still(page);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	const closer = await still(page);
 	for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -60);
 	const near = await still(page);
 	expect(differs(closer, near)).toBeGreaterThan(1);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// Under a pointer that lies still other bases come and go.
 	const { x, y } = at;
 	await page.mouse.wheel(0, 400);
@@ -1840,7 +1837,7 @@ test("what the pointer lies on is told anew when the model moves under it, and n
 	await still(page);
 	await page.mouse.move(at.x + 1, at.y);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	await page.keyboard.press("Alt+ArrowLeft");
 	await expect(page.locator("[data-slot=pointed]")).toHaveCount(0);
 	await expect(readout(page)).toContainText("A1 · paired with U72");
@@ -2202,10 +2199,10 @@ test("where one view is left it is the one that the person is in", async ({
 }) => {
 	await opens(page);
 	await model(page).focus();
-	await page.setViewportSize({ width: 560, height: 640 });
+	await page.setViewportSize({ width: 560, height: 812 });
 	await expect(drawing(page)).toHaveCount(0);
 	await expect(model(page)).toBeFocused();
-	await page.setViewportSize({ width: 1200, height: 640 });
+	await page.setViewportSize({ width: 1200, height: 812 });
 	await expect(drawing(page)).toBeVisible();
 	const [left, right] = [
 		await drawing(page).boundingBox(),
@@ -2213,7 +2210,7 @@ test("where one view is left it is the one that the person is in", async ({
 	];
 	expect(left?.x).toBeLessThan(right?.x ?? 0);
 	await drawing(page).focus();
-	await page.setViewportSize({ width: 560, height: 640 });
+	await page.setViewportSize({ width: 560, height: 812 });
 	await expect(model(page)).toHaveCount(0);
 	await expect(drawing(page)).toBeFocused();
 });
@@ -2419,7 +2416,7 @@ test("the table is as wide as its pane, whatever room that has", async ({
 	await expect(table(page)).toBeVisible();
 	const cut: string[] = [];
 	for (let width = 700; width <= 1500; width += 20) {
-		await page.setViewportSize({ width, height: 640 });
+		await page.setViewportSize({ width, height: 812 });
 		await page.waitForTimeout(30);
 		const over = await table(page).evaluate(
 			(one) => one.scrollWidth - one.clientWidth,
@@ -2451,7 +2448,7 @@ test("the table says what its distances are, and opens round the base that the p
 	expect(all.y + all.height - inside.y).toBeGreaterThan(4 * inside.height);
 	const note = page.locator("[data-slot=table-note]");
 	await expect(note).toHaveText(/^Partner: Å between base centres/);
-	await page.setViewportSize({ width: 700, height: 560 });
+	await page.setViewportSize({ width: 700, height: 732 });
 	await expect(
 		note.getByText("The line below tells the partner"),
 	).toBeVisible();
@@ -2460,7 +2457,7 @@ test("the table says what its distances are, and opens round the base that the p
 test("no word is written over those in the corner, however the model is turned", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	await opens(page, "complex");
 	await model(page).focus();
 	await page.keyboard.press("g");
@@ -3272,7 +3269,7 @@ for (const way of ["the pointer", "the keys"])
 test("no name lies under the buttons that turn the model, where it could not be pressed", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 1200, height: 640 });
+	await page.setViewportSize({ width: 1200, height: 812 });
 	await opens(page);
 	await model(page).focus();
 	await goesTo(page, "22");

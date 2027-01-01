@@ -234,6 +234,48 @@ export type Job = {
 	parameters: { [key: string]: unknown };
 };
 
+/**
+ * A job of the project, or its run, which are one computation (ADR 0003, section 6).
+ * As far as Studio can tell them, places on a computer are cut to their last name and
+ * what is shaped like a secret is left out; this is best effort.
+ */
+export type JobInfo = {
+	kind: "job" | "run";
+	/** Null where no number of this project's jobs reads this run back. */
+	job: ResourceRef | null;
+	/** Null for a job that has no run record. */
+	run: ResourceRef | null;
+	operation: string;
+	status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | (string & Record<never, never>);
+	progress: number;
+	message: string;
+	/** Why it failed. */
+	error: string | null;
+	/** Who asked for it; of the kind `unknown` where that was not recorded. */
+	actor: Actor;
+	/**
+	 * When it was asked for, and then when it started and ended. Null where it has not
+	 * happened or was not recorded.
+	 */
+	queued: string | null;
+	started: string | null;
+	finished: string | null;
+	device: string | null;
+	/** What it read of the project, as pinned when it was asked for. */
+	inputs: ResourceRef[];
+	models: ResourceRef[];
+	parameters: { [key: string]: unknown };
+	/** The experiments and artifacts that it made in the project. */
+	outputs: ResourceRef[];
+	/** What it answered, whole; null where it has answered nothing. */
+	result: { [key: string]: unknown } | null;
+	/**
+	 * The job has ended and the project has not recorded the end yet, so `outputs` and
+	 * `finished` are not there yet: it does not say that the job made nothing.
+	 */
+	unrecorded?: boolean;
+};
+
 export type Label = {
 	text: string;
 	/**
@@ -269,6 +311,18 @@ export type ListedExperiment = {
 	dataset: ResourceRef;
 };
 
+/** A job without its parameters and result, which `resource` gives. */
+export type ListedJob = {
+	kind: "job";
+	/** The job's reference; its run's where no job reference reads the run back. */
+	ref: ResourceRef;
+	run: ResourceRef;
+	operation: string;
+	status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | (string & Record<never, never>);
+	actor: Actor;
+	queued: string | null;
+};
+
 /** A record without its sequence, which `resource` gives. */
 export type ListedRecord = {
 	kind: "record";
@@ -297,7 +351,7 @@ export type Listing = {
 	/** How many the whole list holds, on this and other pages. */
 	total: number;
 	/** Records in the order of their dataset, others in the order they were made. */
-	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection)[];
+	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection | ListedJob)[];
 	/** Send it as `after` for the next page; null on the last. */
 	next: number | null;
 };
@@ -519,7 +573,7 @@ export type Resource = {
 	/** Of the reference that was asked. What follows is the latest, whatever it says. */
 	state: "current" | "stale" | "gone" | "missing" | "unresolved";
 	label: Label | null;
-	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo;
+	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo | JobInfo;
 	/**
 	 * The marks on the resource, or on the one the part is in, in the order they were
 	 * made: those that stand, and those that the person hid.
@@ -803,6 +857,56 @@ export type Target = {
 	uri: string;
 	/** Display text, such as `RNA-001:35-52`. Not part of the identity. */
 	label?: string | null;
+};
+
+/** Some lines of a file that is text. */
+export type TextFile = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that the lines are from. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `stale` where it names this version and the file has
+	 * more by now (`more`), `gone` where it names another version than this one.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	/**
+	 * The file has more bytes than this version: it grew while it was read, or since.
+	 * Absent where it has not.
+	 */
+	more?: boolean;
+	lines_in_file: number;
+	/**
+	 * Letters of the longest line of the file as it is shown, and no more than a line of
+	 * an answer has unless `whole` was asked.
+	 */
+	longest: number;
+	/** The number, from 0, of the first line here. */
+	from: number;
+	/**
+	 * Fewer than were asked for where the answer would be too large, and never none
+	 * while `from` is below `lines_in_file`.
+	 */
+	lines: TextLine[];
+	/**
+	 * The numbers, from 0, of the lines that have what `find` asked for, the first
+	 * 10,000 of them in the file; null where nothing was asked.
+	 */
+	found: number[] | null;
+	/** How many lines of the file have it. */
+	found_total: number | null;
+};
+
+export type TextLine = {
+	/**
+	 * As a terminal would be left showing it: without colour codes, and of a line that
+	 * CRs overwrote, its last state. Without the end of the line.
+	 */
+	text: string;
+	/** The line is longer than this; absent where it is not. */
+	cut?: boolean;
 };
 
 export type TrainRequest = {

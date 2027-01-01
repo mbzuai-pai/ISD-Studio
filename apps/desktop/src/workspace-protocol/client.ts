@@ -7,6 +7,7 @@ import type {
 	Resource,
 	SecondaryStructure,
 	Table,
+	TextFile,
 } from "./types";
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
@@ -74,28 +75,65 @@ export type TableQuery = {
 	places?: readonly number[];
 };
 
+const one = (is?: boolean) => (is ? 1 : undefined); // the shell takes no boolean
+
 /**
- * A page of the CSV or TSV file of an artifact. A `signal` that has aborted by the answer
- * turns it into the signal's rejection, as in `completeMention`; the request itself is not
- * cancelled, and a new `find` or `sort` reads the whole file.
+ * `ask`, where a `signal` that has aborted by the answer turns it into the signal's
+ * rejection, as in `completeMention`; the request itself is not cancelled.
+ */
+async function wanted<Answer>(
+	signal: AbortSignal | undefined,
+	read: string,
+	projectId: number,
+	query: object,
+) {
+	signal?.throwIfAborted();
+	return ask<Answer>(read, projectId, query).finally(() =>
+		signal?.throwIfAborted(),
+	);
+}
+
+/**
+ * A page of the CSV or TSV file of an artifact. A `signal` does not stop the service: a new
+ * `find` or `sort` reads the whole file.
  */
 export const readTable = async (
 	projectId: number,
 	{ down, whole, places, ...query }: TableQuery,
 	signal?: AbortSignal,
 ) => {
-	signal?.throwIfAborted();
-	const one = (is?: boolean) => (is ? 1 : undefined); // the shell takes no boolean
 	const sent = {
 		...query,
 		down: one(down),
 		whole: one(whole),
 		places: places?.join(","),
 	};
-	return ask<Table>("table", projectId, sent).finally(() =>
-		signal?.throwIfAborted(),
-	);
+	return wanted<Table>(signal, "table", projectId, sent);
 };
+
+/** Which lines of a text file: from which one on, and which have some words. */
+export type TextQuery = {
+	ref: string;
+	/** A line from 0. */
+	from?: number;
+	/** 500 where left out, and at most 10,000. */
+	limit?: number;
+	/** The answer's `found` names the lines that have this; none is left out. */
+	find?: string;
+	/** No line is shortened, as a copy needs it; the answer can then hold fewer lines. */
+	whole?: boolean;
+};
+
+/**
+ * Some lines of the text file of an artifact. A `signal` does not stop the service: a new
+ * `find` reads the whole file.
+ */
+export const readText = async (
+	projectId: number,
+	{ whole, ...query }: TextQuery,
+	signal?: AbortSignal,
+) =>
+	wanted<TextFile>(signal, "text", projectId, { ...query, whole: one(whole) });
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

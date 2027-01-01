@@ -19,7 +19,7 @@ import stat
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path, PurePath
-from typing import Annotated, Final
+from typing import Annotated, Final, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -31,6 +31,7 @@ from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.reads import View, get, located
 from isd_studio.workspace.registry import is_studio_database
+from isd_studio.workspace.remembered import Changed
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import ProtocolModel
 from isd_workspace_protocol.reads import Resource
@@ -55,6 +56,7 @@ __all__ = [
     "found_in",
     "in_turn",
     "opened_file",
+    "read_unchanged",
     "structures_router",
 ]
 
@@ -70,6 +72,9 @@ _NAMED: Final = 3
 _KINDS: Final = {"rna": "nucleotide", "dna": "nucleotide", "protein": "amino"}
 # A shorter chain takes as long to align as one of this many residues.
 _SHORTEST: Final = 64
+_TRIES: Final = 3
+"""So often a file is read that changes meanwhile."""
+_Read = TypeVar("_Read")
 # Whether a file can be opened step by step from a folder, which Windows cannot.
 _WALKS: Final = os.open in os.supports_dir_fd
 
@@ -263,6 +268,34 @@ def opened_file(
     finally:
         if descriptor is not None:
             os.close(descriptor)
+
+
+def read_unchanged(
+    view: View,
+    storage: str,
+    path: str,
+    longest: int,
+    data_dir: Path,
+    too_large: Callable[[int], str],
+    read: Callable[[int, os.stat_result], _Read],
+    refused: type[ValueError],
+) -> _Read:
+    """What ``read`` makes of the file that :func:`opened_file` opens, from the start again
+    where it says that the file :class:`~isd_studio.workspace.remembered.Changed`. What
+    it raises of ``refused`` is a sentence for the person."""
+    for _ in range(_TRIES):
+        with opened_file(view, storage, path, longest, data_dir, too_large) as opened:
+            try:
+                return read(*opened)
+            except Changed:
+                continue
+            except refused as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(404, MISSING) from exc
+    raise HTTPException(
+        503, "The file changes while it is read. Try again once it is written."
+    )
 
 
 def _refuse_hard_link(status: os.stat_result) -> None:

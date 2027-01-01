@@ -46,9 +46,11 @@ import {
 	type Picked,
 	picked as pickedAlone,
 	positionsIn,
+	stillSelected,
 	stretchedTo,
 	taken,
 	toggled,
+	toggledParts,
 } from "./selection";
 import { SWITCH, Tool } from "./Tool";
 import {
@@ -609,7 +611,9 @@ export function StructureDrawing({
 		// Nothing is out of sight while all of it is shown.
 		if (!own && picked !== went) return;
 		const isSelected =
-			!by && picked.ranges !== was.ranges && picked.ranges.length > 0;
+			!by &&
+			(picked === went || picked.ranges !== was.ranges) &&
+			picked.ranges.length > 0;
 		const points = (isSelected ? picked.ranges : [picked.cursor]).flatMap(
 			([from, to]) => bases.slice(from - 1, to),
 		);
@@ -773,7 +777,7 @@ export function StructureDrawing({
 		namedAt(at) ??
 		(baseNear(point) ? undefined : lineNear(point)) ??
 		partNear(point);
-	/** A whole stem or loop, beside what is selected already where `Mod` or Shift is down. */
+	/** A whole stem or loop; beside what is selected already where Shift is down, and with `Mod` also out of it. */
 	const takes = (
 		index: number,
 		event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
@@ -784,11 +788,13 @@ export function StructureDrawing({
 		if (ranges.length === 0) return;
 		const cursor = from ?? ranges[0][0];
 		(isDouble ? doubleClick : click)(
-			taken(
-				picked,
-				isMod(event) || event.shiftKey ? [...picked.ranges, ...ranges] : ranges,
-				[cursor, cursor],
-			),
+			isMod(event)
+				? toggledParts(picked, ranges, [cursor, cursor])
+				: taken(
+						picked,
+						event.shiftKey ? [...picked.ranges, ...ranges] : ranges,
+						[cursor, cursor],
+					),
 		);
 	};
 	const drag = useRef<{
@@ -922,7 +928,8 @@ export function StructureDrawing({
 		if (part !== undefined) return takes(part, event);
 		if (!position) return;
 		if (isMod(event)) click(toggled(picked, [position, position]));
-		else if (event.shiftKey) click(stretchedTo(picked, position));
+		else if (event.shiftKey)
+			click(stretchedTo(stillSelected(picked), position));
 		else click(pickedAlone([position, position]));
 	};
 
@@ -1049,7 +1056,7 @@ export function StructureDrawing({
 				>
 					<Plus aria-hidden />
 				</Tool>
-				<Tool label="Fit" onClick={fits}>
+				<Tool label="Fit" aria-disabled={!own || undefined} onClick={fits}>
 					Fit
 				</Tool>
 				<Tool

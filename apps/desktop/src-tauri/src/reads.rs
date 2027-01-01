@@ -1,7 +1,8 @@
 //! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`,
-//! `tables_api.py`), which the window names from the list here: it gives the project's number
-//! and the query's values, and the path is made in the shell. Nothing is written or asked twice. An answer is handed on as
-//! the service wrote it, and a refusal reaches the window as data, as the agent's does.
+//! `tables_api.py`, `text_api.py`), which the window names from the list here: it gives the
+//! project's number and the query's values, and the path is made in the shell. Nothing is
+//! written or asked twice. An answer is handed on as the service wrote it, and a refusal
+//! reaches the window as data, as the agent's does.
 
 use crate::agent::{failure, percent_encoded};
 use crate::prediction::{refused, request};
@@ -11,7 +12,7 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 6] = [
+const READS: [(&str, &[&str]); 7] = [
     ("figure", &["ref"]),
     ("resolve", &["q", "complete", "near"]),
     ("resource", &["ref"]),
@@ -26,6 +27,7 @@ const READS: [(&str, &[&str]); 6] = [
             "ref", "from", "limit", "sort", "down", "find", "row", "whole", "places",
         ],
     ),
+    ("text", &["ref", "from", "limit", "find", "whole"]),
 ];
 
 /// A structure's time, instead of the usual three minutes: the service reads two files at a
@@ -224,6 +226,12 @@ mod tests {
                 json!({"places": "17,121,64", "ref": "x"}),
                 "table?ref=x&places=17%2C121%2C64",
             ),
+            ("text", json!({"ref": "x"}), "text?ref=x"),
+            (
+                "text",
+                json!({"whole": 1, "find": "loss =", "limit": 10000, "from": 7, "ref": "x"}),
+                "text?ref=x&from=7&limit=10000&find=loss%20%3D&whole=1",
+            ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (
                 "structure",
@@ -293,6 +301,12 @@ mod tests {
             json!({"ref": "x", "of": "y"}),
         ] {
             assert!(asked("table", query.clone()).is_err(), "{query}");
+        }
+        for query in [
+            json!({"ref": "x", "whole": true}),
+            json!({"ref": "x", "sort": 0}), // a table's
+        ] {
+            assert!(asked("text", query.clone()).is_err(), "{query}");
         }
     }
 

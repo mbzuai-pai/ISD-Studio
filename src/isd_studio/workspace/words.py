@@ -329,6 +329,8 @@ SENTENCES: Final[dict[str, str]] = {
     "operation_unknown": "Studio has no operation called {operation}. Nothing was changed.",
     "arguments_invalid": "These are not the arguments that {operation} takes. Nothing was "
     "changed.",
+    "target_run": "A command names a job by its job/ reference, not by its run. Nothing was "
+    "changed.",
     "target_unpinned": "The request does not say which version it read, so Studio cannot tell "
     "whether anything changed since. Read it again and send the version you got. Nothing was "
     "changed.",
@@ -503,6 +505,8 @@ SENTENCES: Final[dict[str, str]] = {
     "job_cancel_busy": "Studio's list of jobs could not be read or written, so the job "
     "was not cancelled. Try again.",
     "job_cancel_one": "A cancel names one job. Nothing was cancelled.",
+    "job_list_busy": "Studio's list of jobs is busy, so the jobs of '{name}' cannot be "
+    "read just now. Nothing was changed. Try again.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",

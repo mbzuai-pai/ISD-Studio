@@ -21,6 +21,7 @@ from isd_studio.core.provider import JsonValue
 from isd_studio.jobs import JobContext, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
+from isd_studio.workspace.database_files import JOBS_FILE
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol import jobs as job_models
 
@@ -800,7 +801,7 @@ def _collect(
     predictions: list[list[str | float]] = []
     for key in job_ids:
         try:
-            job = Jobs.read(data_directory() / "jobs.sqlite3", key)
+            job = Jobs.read(data_directory() / JOBS_FILE, key)
         except KeyError as exc:
             raise ValueError(f"Job {key} is unavailable for this project") from exc
         if (

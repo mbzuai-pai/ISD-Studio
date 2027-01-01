@@ -106,6 +106,7 @@ def test_a_run_is_recorded_as_it_is_queued_begun_and_ended(
     )
     document = record_on_disk(project, queued.id)
     assert document == queued.model_dump()
+    assert document["queued"]
     assert (document["status"], document["started"], document["finished"]) == (
         "queued",
         None,
@@ -588,6 +589,7 @@ def test_a_run_as_a_version_1_project_is_given_it_reads_back(
         "status": "succeeded",
         "progress": 1.0,
         "message": "",
+        "queued": None,
         "started": None,
         "finished": None,
         "inputs": [],

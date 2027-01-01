@@ -1150,8 +1150,13 @@ test.describe("what nobody may take for something else", () => {
 	test("a column by which the rows are put in order comes into sight as a whole", async ({
 		page,
 	}) => {
-		// The edge of the pane cuts it, and no number has room.
-		await opens(page, "&width=900&height=300");
+		// The edge of the pane cuts it, and no number has room. Where that is depends on how wide the system's letters are.
+		await opens(page, "&width=1400&height=300");
+		const its = await column(page, "padj").boundingBox();
+		if (!its) throw new Error("it is not in sight");
+		const MARGIN = 16;
+		const width = Math.round(its.x + (its.width * 2) / 3 + MARGIN);
+		await opens(page, `&width=${width}&height=300`);
 		const unseen = cells(page, 8).filter({ hasText: "…" });
 		await expect(unseen.first()).toBeVisible();
 		await column(page, "padj").click();

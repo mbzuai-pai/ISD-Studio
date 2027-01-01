@@ -32,10 +32,12 @@ from isd_workspace_protocol.reads import (
     Attribution,
     DatasetInfo,
     ExperimentInfo,
+    JobInfo,
     Label,
     ListedArtifact,
     ListedDataset,
     ListedExperiment,
+    ListedJob,
     ListedRecord,
     ListedSelection,
     Listing,
@@ -69,6 +71,7 @@ from isd_workspace_protocol.structures import (
     SecondaryStructure,
 )
 from isd_workspace_protocol.tables import Table, TableColumn, TableRow
+from isd_workspace_protocol.text import TextFile, TextLine
 from isd_workspace_protocol.v1 import (
     Artifact,
     Dataset,
@@ -108,6 +111,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     RecordInfo,
     ExperimentInfo,
     ArtifactInfo,
+    JobInfo,
     MarkInfo,
     SelectionInfo,
     ResourceMark,
@@ -116,6 +120,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     ListedRecord,
     ListedExperiment,
     ListedArtifact,
+    ListedJob,
     ListedSelection,
     Listing,
     SecondaryStructure,
@@ -129,6 +134,8 @@ MODELS: tuple[type[BaseModel], ...] = (
     TableColumn,
     TableRow,
     Table,
+    TextLine,
+    TextFile,
     Project,
     Dataset,
     DatasetRecord,

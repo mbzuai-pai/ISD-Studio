@@ -98,6 +98,7 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/workspace/projects/{project}/structure"): "workspace.get",
     ("GET", "/workspace/projects/{project}/figure"): "workspace.get",
     ("GET", "/workspace/projects/{project}/table"): "workspace.get",
+    ("GET", "/workspace/projects/{project}/text"): "workspace.get",
     # the agent sessions, which no application includes yet (``agent_api``)
     ("GET", "/agent/projects/{project}/sessions"): "agent.read",
     ("POST", "/agent/projects/{project}/sessions"): "agent.control",

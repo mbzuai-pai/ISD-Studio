@@ -2592,6 +2592,8 @@ def test_which_files_are_studios_databases(tmp_path: Path) -> None:
     for yes in (
         data / "workspace.sqlite3",
         data / "workspace.sqlite3-shm",
+        data / "jobs.sqlite3",
+        data / "jobs.sqlite3-shm",
         tmp_path / "Thesis" / ".isd" / "studio.sqlite3",
         tmp_path / "Thesis" / ".ISD" / "Studio.sqlite3-shm",  # a disk that ignores case
     ):

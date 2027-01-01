@@ -3,7 +3,11 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, reducedMotion: "reduce" });
+test.use({
+	baseURL: DEV,
+	reducedMotion: "reduce",
+	viewport: { width: 1280, height: 824 },
+});
 
 const opens = (page: Page, cases: string, more = "") =>
 	page.goto(`/?structure&files=${cases}${more}`);
@@ -83,8 +87,8 @@ test("while a file is read its place says so, and the other view can be used", a
 	await page.clock.runFor(400);
 	await expect(flat(page)).toContainText("Reading hairpin.dbn…");
 	await expect(solid(page)).toContainText("Reading hairpin.pdb…");
-	// There is nothing yet that could be selected or gone to.
-	await expect(page.getByRole("button", { name: "Go to…" })).toHaveCount(0);
+	// Its sequence and what was measured are there already.
+	await expect(page.getByRole("button", { name: "Go to…" })).toBeVisible();
 	// A file that is not read yet is not one of which nothing has to be known.
 	for (const view of ["2D", "3D"] as const) {
 		await fileOver(page, view).click();
@@ -286,7 +290,7 @@ test("without a secondary structure nothing is said of pairs", async ({
 	await expect(heads.filter({ hasText: "Position" })).toBeVisible();
 	await expect(heads.filter({ hasText: "Partner" })).toHaveCount(0);
 	// What touches a base has the room.
-	await page.setViewportSize({ width: 700, height: 600 });
+	await page.setViewportSize({ width: 700, height: 772 });
 	await expect(heads.filter({ hasText: "Within 4 Å" })).toBeVisible();
 	await page.keyboard.press("?");
 	const keys = page.getByRole("dialog", { name: "Keys" });
@@ -457,7 +461,7 @@ test("a base that is another one in the file is called so wherever it stands", a
 test("nothing is cut in a small window, also with a long reason", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 360, height: 420 });
+	await page.setViewportSize({ width: 360, height: 592 });
 	await opens(page, "broken,missing2d");
 	await expect(flat(page)).toContainText("The file is missing");
 	await page.getByRole("button", { name: /^3D/ }).click();
@@ -474,7 +478,7 @@ test("nothing is cut in a small window, also with a long reason", async ({
 test("the model is there while the drawing is read, and nothing of it is lost when that comes", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 480, height: 640 });
+	await page.setViewportSize({ width: 480, height: 812 });
 	await opens(page, "once2d");
 	await expect(flat(page)).toContainText(
 		"The file is missing or cannot be read.",
@@ -486,7 +490,7 @@ test("the model is there while the drawing is read, and nothing of it is lost wh
 	await page.keyboard.press("Shift+ArrowRight");
 	const two = "2 nt of HP-001 (1–2)";
 	await expect(selection(page)).toHaveText(two);
-	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.setViewportSize({ width: 1280, height: 892 });
 	await page.clock.install({ time: 0 });
 	const canvas = await model(page).elementHandle();
 	await flat(page).getByRole("button", { name: "Read it again" }).click();
@@ -500,7 +504,7 @@ test("the model is there while the drawing is read, and nothing of it is lost wh
 		"hairpin.dbn is still being read, so nothing is paired",
 	);
 	// In a small window the person stays in the view that they are in.
-	await page.setViewportSize({ width: 480, height: 640 });
+	await page.setViewportSize({ width: 480, height: 812 });
 	await expect(flat(page)).toHaveCount(0);
 	await page.clock.runFor(2000);
 	await expect(heard(page)).toContainText("hairpin.dbn is shown");
@@ -687,11 +691,11 @@ test("of the names only those of files are cut, and nothing goes out of a pane a
 		"ok,no2d,long,named,doubts,gone",
 		"ok,long",
 	]) {
-		await page.setViewportSize({ width: 1280, height: 640 });
+		await page.setViewportSize({ width: 1280, height: 812 });
 		await opens(page, cases);
 		await expect(model(page)).toBeVisible();
 		for (const width of [1280, 1000, 900, 768, 700, 600, 480, 360, 320]) {
-			await page.setViewportSize({ width, height: 640 });
+			await page.setViewportSize({ width, height: 812 });
 			// Measured before it has settled it would be that of the last size.
 			await page.waitForTimeout(200);
 			const at = `${cases} at ${width}`;
@@ -764,7 +768,7 @@ test("the record has its name beside whatever else is in the header", async ({
 	const heading = page.getByRole("heading", { name: /^SAM-I/ });
 	const colour = page.getByRole("button", { name: /^Colour by/ });
 	for (const width of [1280, 900, 700, 600, 480, 360]) {
-		await page.setViewportSize({ width, height: 640 });
+		await page.setViewportSize({ width, height: 812 });
 		await page.waitForTimeout(200);
 		const [name, menu] = await Promise.all(
 			[heading, colour].map((one) => one.boundingBox()),
@@ -992,7 +996,7 @@ test("whoever is in the table of the model, or in a menu of it, goes on there wi
 test("in a small window a file that comes later does not take the place of the one that is looked at", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 480, height: 640 });
+	await page.setViewportSize({ width: 480, height: 812 });
 	await opens(page, "ok,no2d");
 	await model(page).focus();
 	await page.keyboard.press("Home");
@@ -1471,6 +1475,7 @@ test("the number on a line tells the rest under the pointer, and is written belo
 		.filter({ hasText: "C3 to C5: " });
 	await expect(near).toHaveCount(1);
 	await page.setViewportSize({ width: 700, height: 300 });
+	await page.getByRole("button", { name: "3D", exact: true }).click();
 	await model(page).focus();
 	for (let i = 0; i < 14; i++) await page.keyboard.press("-");
 	await expect(numbers).toHaveCount(0);
@@ -1563,9 +1568,12 @@ test("a colour that is chosen with the pointer leads to no base, and what is the
 	await goes(page, "Stem 1");
 	await expect(await partners()).toHaveCount(0);
 	await page.keyboard.press("Escape");
-	// A view is never empty without a word.
+	// Without a file of its structure it is its sequence and what was measured.
 	await opens(page, "no2d,no3d");
-	await expect(page.getByText("No structure file")).toBeVisible();
+	await expect(
+		page.getByRole("application", { name: /sequence$/ }),
+	).toBeVisible();
+	await expect(page.locator("[data-view]")).toHaveCount(1);
 });
 
 test("the drawing fills its pane, and a button that cannot go on is greyed", async ({
@@ -1632,7 +1640,7 @@ test("one line tells what is selected and what the person is on, and nothing twi
 	expect(await isSeen()).toBe(true);
 	expect((await bar.boundingBox())?.height).toBe(height);
 	// Where there is no room for both, what is selected stays, but for a word on why a key did nothing.
-	await page.setViewportSize({ width: 360, height: 640 });
+	await page.setViewportSize({ width: 360, height: 812 });
 	const isInSight = async (one: Locator) => {
 		const [line, all] = [await one.boundingBox(), await bar.boundingBox()];
 		return line !== null && all !== null && line.y < all.y + 20;
@@ -1646,7 +1654,7 @@ test("one line tells what is selected and what the person is on, and nothing twi
 });
 
 test("Go to moves no drawing that is seen whole", async ({ page }) => {
-	await page.setViewportSize({ width: 320, height: 560 });
+	await page.setViewportSize({ width: 320, height: 732 });
 	await opens(page, "ok");
 	await expect(drawing(page)).toBeVisible();
 	const place = () =>
@@ -1661,7 +1669,7 @@ test("in a small window nothing leaves it, and the notes wait behind one button"
 	page,
 }) => {
 	for (const width of [320, 360, 480]) {
-		await page.setViewportSize({ width, height: 640 });
+		await page.setViewportSize({ width, height: 812 });
 		await opens(page, "ok");
 		await expect(drawing(page)).toBeVisible();
 		// Only the model has it: it opens for it.
@@ -1674,7 +1682,7 @@ test("in a small window nothing leaves it, and the notes wait behind one button"
 			expect(box?.x).toBeGreaterThanOrEqual(0);
 		}
 	}
-	await page.setViewportSize({ width: 760, height: 560 });
+	await page.setViewportSize({ width: 760, height: 732 });
 	await opens(page, "doubts");
 	await expect(model(page)).toBeVisible();
 	await goes(page, "Stem 1");
