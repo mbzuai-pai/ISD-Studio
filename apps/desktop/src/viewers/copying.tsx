@@ -3,6 +3,7 @@
 import { Check, Copy, LoaderCircle } from "lucide-react";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
+import { cn } from "@/lib/utils";
 import { SOON } from "./reading";
 import { Tool } from "./structure/Tool";
 
@@ -87,18 +88,26 @@ export function useCopying() {
 
 export function CopyTool({
 	label,
+	size,
 	isCopied,
 	isCopying,
+	className,
 	...props
-}: { label: string; isCopied: boolean; isCopying: boolean } & Omit<
-	ComponentProps<typeof Tool>,
-	"children"
->) {
+}: {
+	label: string;
+	/** How much it is, where that is more than one thing: it stands beside the sign. */
+	size?: string;
+	isCopied: boolean;
+	isCopying: boolean;
+} & Omit<ComponentProps<typeof Tool>, "children" | "size">) {
 	return (
 		<Tool
 			label={isCopied ? "Copied" : isCopying ? "Copying…" : label}
+			size={size ? "sm" : "icon-sm"}
+			className={cn(size && "px-1.5 font-normal tabular-nums", className)}
 			{...props}
 		>
+			{size}
 			{isCopied ? (
 				<Check aria-hidden />
 			) : isCopying ? (

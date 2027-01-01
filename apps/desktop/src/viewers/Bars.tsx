@@ -103,8 +103,8 @@ function Bar({
 			<i
 				data-slot="bar-thumb"
 				className={cn(
-					// Seen on a white figure and on a black one.
-					"absolute rounded-full bg-[#74777c] group-hover/bar:bg-[#5d6065] forced-colors:bg-[ButtonText]",
+					// Seen on a white figure and on a black one. A viewer whose ground is the pane's own may have them quieter.
+					"absolute rounded-full bg-(--bar,#74777c) group-hover/bar:bg-[#5d6065] forced-colors:bg-[ButtonText]",
 					isHeld && "bg-[#5d6065]",
 					isAcross ? "bottom-1 h-1.5" : "right-1 w-1.5",
 				)}

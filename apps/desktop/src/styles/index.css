@@ -53,6 +53,15 @@
 	--animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 	--animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
 
+	/* What stands for something that has not come yet: what comes at once never has it flash. */
+	--animate-late: late 1ms 300ms both;
+
+	@keyframes late {
+		from {
+			opacity: 0;
+		}
+	}
+
 	@keyframes indeterminate {
 		0% {
 			transform: translateX(-100%);
