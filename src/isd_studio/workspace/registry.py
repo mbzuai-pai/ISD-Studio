@@ -66,13 +66,14 @@ __all__ = [
 ]
 
 DATABASE: Final = "workspace.sqlite3"
+_JOBS: Final = "jobs.sqlite3"  # which ``jobs.Jobs`` keeps beside it
 _BUSY_SECONDS: Final = 10  # how long the registry waits for whoever is in the database
 _BUSY: Final = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED: someone else is in it
 
 
 def is_studio_database(path: Path, data_dir: Path) -> bool:
     """Whether ``path`` names a database Studio keeps: a project's ``.isd/studio.sqlite3``, the
-    registry, or the ``-shm`` file beside either.
+    registry, the job queue, or the ``-shm`` file beside one of them.
 
     Nothing may open such a file by hand, to hash it or to copy it: closing any descriptor of a
     file drops every lock the process holds on it, and SQLite's are such locks. Without them
@@ -83,7 +84,7 @@ def is_studio_database(path: Path, data_dir: Path) -> bool:
         name = path.name.casefold().removesuffix("-shm")
         if name == STORE_FILE:
             return path.parent.name.casefold() == ISD_FOLDER
-        return name == DATABASE and os.path.samefile(path.parent, data_dir)
+        return name in (DATABASE, _JOBS) and os.path.samefile(path.parent, data_dir)
     except (
         OSError,
         RuntimeError,
