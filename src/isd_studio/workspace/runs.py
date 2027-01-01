@@ -103,6 +103,7 @@ class Run(BaseModel):
     status: str
     progress: float = 0.0
     message: str = ""
+    queued: str | None = None
     started: str | None = None
     finished: str | None = None
     inputs: list[Pin] = []
@@ -141,6 +142,7 @@ class Runs:
             job=job,
             operation=operation,
             status="queued",
+            queued=_now(),
             inputs=_pinned(inputs),
             models=_pinned(models),
             code=_pinned(code),

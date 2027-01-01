@@ -804,6 +804,180 @@
       "title": "Job",
       "type": "object"
     },
+    "JobInfo": {
+      "description": "A job of the project, or its run, which are one computation (ADR 0003, section 6).\nNo value in it names a place on a computer beyond a file's name, and what is shaped\nlike a secret is left out.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "job",
+            "run"
+          ],
+          "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null where no number of this project's jobs reads this run back."
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a job that has no run record."
+        },
+        "operation": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "progress": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it failed."
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor",
+          "description": "Who asked for it; of the kind ``unknown`` where that was not recorded."
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was asked for, and then when it started and ended. Null where it has not\nhappened or was not recorded."
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "description": "What it read of the project, as pinned when it was asked for.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "outputs": {
+          "description": "The experiments and artifacts that it made in the project.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it answered, whole; null where it has answered nothing."
+        }
+      },
+      "required": [
+        "kind",
+        "job",
+        "run",
+        "operation",
+        "status",
+        "progress",
+        "message",
+        "error",
+        "actor",
+        "queued",
+        "started",
+        "finished",
+        "device",
+        "inputs",
+        "models",
+        "parameters",
+        "outputs",
+        "result"
+      ],
+      "title": "JobInfo",
+      "type": "object"
+    },
     "Label": {
       "properties": {
         "text": {
@@ -924,6 +1098,66 @@
         "dataset"
       ],
       "title": "ListedExperiment",
+      "type": "object"
+    },
+    "ListedJob": {
+      "description": "A job without its parameters and result, which ``resource`` gives.",
+      "properties": {
+        "kind": {
+          "const": "job",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The job's reference; its run's where no job reference reads the run back."
+        },
+        "run": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "run",
+        "operation",
+        "status",
+        "actor",
+        "queued"
+      ],
+      "title": "ListedJob",
       "type": "object"
     },
     "ListedRecord": {
@@ -1048,6 +1282,9 @@
               },
               {
                 "$ref": "#/$defs/ListedSelection"
+              },
+              {
+                "$ref": "#/$defs/ListedJob"
               }
             ]
           },
@@ -1818,6 +2055,9 @@
             },
             {
               "$ref": "#/$defs/SelectionInfo"
+            },
+            {
+              "$ref": "#/$defs/JobInfo"
             }
           ]
         },

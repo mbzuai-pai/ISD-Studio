@@ -588,6 +588,7 @@ def test_a_run_as_a_version_1_project_is_given_it_reads_back(
         "status": "succeeded",
         "progress": 1.0,
         "message": "",
+        "queued": None,
         "started": None,
         "finished": None,
         "inputs": [],

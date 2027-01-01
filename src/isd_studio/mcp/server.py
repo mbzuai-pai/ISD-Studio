@@ -27,7 +27,7 @@ def _reserved_name(name: PureWindowsPath) -> bool:
 
 
 @contextmanager
-def _service_errors() -> Iterator[None]:
+def service_errors() -> Iterator[None]:
     # The MCP SDK hides the text of unexpected exceptions from the client. Pass on
     # the service's reason, such as an invalid device, so an agent can correct it.
     try:
@@ -119,7 +119,7 @@ def build_server(
             description=f"Submit {operation} in the authorized project using its JSON parameters. Poll the returned job ID.",
         )
         def submit(parameters: dict[str, Any], device: str = "cpu") -> dict[str, Any]:
-            with _service_errors():
+            with service_errors():
                 job = client.submit(
                     operation, parameters, project_id=project_id, device=device
                 )

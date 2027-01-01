@@ -1,0 +1,380 @@
+"""What a read answers of a project's jobs and runs (ADR 0003, sections 1 and 6; ADR 0023).
+
+The harness and the stand-in job are those of ``test_job_commands.py``.
+"""
+
+# ruff: noqa: F811 (the fixtures of that module are named again as parameters)
+
+import json
+import threading
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+from test_job_commands import (  # noqa: F401
+    PREDICT,
+    Lab,
+    Worker,
+    lab,
+    number_of,
+    submit,
+    worker,
+)
+from test_project_routes import DESKTOP, desktop, looked_at_often, until  # noqa: F401
+from test_workspace_preview import own_folders, previews  # noqa: F401
+
+from isd_studio import runtime, safeguards, workspace
+from isd_studio.jobs import Commanded, JobContext, Jobs
+from isd_studio.paths import data_directory
+from isd_studio.workspace.runs import Run, Runs
+from isd_workspace_protocol import Actor
+
+TOKEN = "sk-" + "a1B2" * 8
+
+
+def read(lab: Lab, ref: str, credential: str = DESKTOP) -> tuple[int, Any]:
+    path = f"/workspace/projects/{lab.number}/resource?ref={quote(ref, safe='')}"
+    return lab.window.ask(credential, "GET", path)
+
+
+def info(lab: Lab, ref: str, credential: str = DESKTOP) -> dict[str, Any]:
+    status, said = read(lab, ref, credential)
+    assert status == 200, said
+    return dict(said["info"])
+
+
+def state_of(lab: Lab, ref: str, credential: str = DESKTOP) -> str:
+    path = f"/workspace/projects/{lab.number}/resolve?q={quote(ref, safe='')}"
+    status, said = lab.window.ask(credential, "GET", path)
+    assert status == 200, said
+    return str(said["matches"][0]["state"])
+
+
+def listed(lab: Lab, credential: str = DESKTOP, query: str = "") -> dict[str, Any]:
+    path = f"/workspace/projects/{lab.number}/resources?kind=job{query}"
+    status, said = lab.window.ask(credential, "GET", path)
+    assert status == 200, said
+    return dict(said)
+
+
+def started(lab: Lab, **sent: Any) -> tuple[str, str, int]:
+    """The references of a job that the person submitted, and its number."""
+    status, said = lab.person(submit(**sent))
+    assert status == 201 and said["status"] == "applied", said
+    job, run = (ref["uri"] for ref in said["refs"])
+    return job, run, number_of(job)
+
+
+def test_a_job_is_read_while_it_runs_and_after(lab: Lab, worker: Worker) -> None:
+    lab.grant("models.predict")
+    worker.go.clear()
+    sent = submit()
+    _, said = lab.agent(sent)
+    job, run = (ref["uri"] for ref in said["refs"])
+    worker.started.wait(5)
+
+    now = info(lab, job, lab.token)
+    assert (now["kind"], now["operation"]) == ("job", "models.predict")
+    assert now["status"] == "running"
+    assert now["actor"] == {"kind": "agent", "session": "s1"}
+    assert now["queued"] <= now["started"]
+    assert (now["finished"], now["result"], now["error"]) == (None, None, None)
+    assert now["parameters"] == PREDICT and now["device"] == "cpu"
+    assert now["models"][0]["uri"].startswith("isd:model/10M-Alpha?v=")
+    assert (now["job"]["uri"], now["run"]["uri"]) == (job, run)
+    assert state_of(lab, job, lab.token) == state_of(lab, run) == "current"
+
+    worker.go.set()
+    lab.finished(number_of(job))
+    after = info(lab, job, lab.token)
+    assert after["status"] == "succeeded" and after["result"] == {"predictions": 1}
+    assert after["started"] <= after["finished"]
+    assert info(lab, run, lab.token) == {**after, "kind": "run"}
+    assert after == info(lab, job)  # the person is told the same
+    # a job has no versions, so nothing is named by a pinned one
+    assert read(lab, f"{job}?v=r1.abcdefgh")[0] == 404
+
+
+def test_a_running_job_tells_its_progress(lab: Lab, worker: Worker) -> None:
+    said, go = threading.Event(), threading.Event()
+
+    def halfway(parameters: dict[str, Any], context: JobContext) -> Any:
+        context.progress(0.5, "Half done")
+        said.set()
+        go.wait(15)
+        return {}
+
+    runtime.app.state.jobs.handlers["models.predict"] = halfway
+    job, run, number = started(lab)
+    assert said.wait(5)
+    for ref in (job, run):
+        now = info(lab, ref, lab.token)
+        assert (now["progress"], now["message"]) == (0.5, "Half done")
+    assert listed(lab)["items"][0]["status"] == "running"
+    go.set()
+    lab.finished(number)
+
+
+def test_what_was_read_and_made_are_pinned_references(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def saves(parameters: dict[str, Any], context: JobContext) -> Any:
+        report = data_directory() / "report.json"
+        report.write_text("{}")
+        assert context.project_id is not None
+        workspace.save_experiment(
+            context.project_id,
+            parameters["dataset_id"],
+            "Probe",
+            [("report.json", "report", report)],
+            actor=Actor(kind="studio"),
+        )
+        return {"artifact_path": str(report), "dataset": {"source": str(report)}}
+
+    monkeypatch.setitem(runtime.JOB_HANDLERS, "models.train_probe", saves)
+    runtime.app.state.jobs.handlers["models.train_probe"] = saves
+    runtime.app.state.jobs.checks.pop("models.train_probe")
+    dataset = lab.window.dataset(lab.number, lab.uuid)
+    number = int(dataset.split("/dataset/")[1].split("?")[0])
+    parameters = {"dataset_id": number, "task": "classification"}
+    status, said = lab.person(
+        submit(parameters, dataset, operation="models.train_probe")
+    )
+    assert status == 201, said
+    job = said["refs"][0]["uri"]
+    lab.finished(number_of(job))
+
+    now = info(lab, job, lab.token)
+    assert [ref["uri"] for ref in now["inputs"]] == [dataset]
+    kinds = sorted(ref["uri"].split("/")[3] for ref in now["outputs"])
+    assert kinds == ["artifact", "experiment"]
+    for ref in now["outputs"]:
+        assert state_of(lab, ref["uri"]) == "current"
+    # a file that the result names is named, and where it is not
+    assert now["result"]["artifact_path"] == "<studio>/report.json"
+
+
+def test_no_place_on_the_computer_and_no_secret_is_told(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = Path.home()
+    folder = lab.project.folder
+    known = "k" * 40  # a secret that the service holds, of no shape of its own
+    safeguards.SECRETS.add(known)
+    said = (
+        f'File "/opt/venv/lib/site-packages/m.py", line 3: cannot open '
+        f"{folder}/results/a.csv, {home}/My Notes/b.csv or "
+        f"'/Volumes/Acme Data/c.csv' ({data_directory()}/x/y.bin). "
+        f"Key {TOKEN}, token {known}. See https://example.org/a/b and "
+        "file:///private/etc/hosts"
+    )
+
+    def fails(parameters: dict[str, Any], context: JobContext) -> Any:
+        raise ValueError(said)
+
+    runtime.app.state.jobs.handlers["models.predict"] = fails
+    records = [{"id": f"{home}/Lab Book/r.fa", "sequence": "GGGAAACCC"}]
+    job, _, number = started(lab, parameters={**PREDICT, "records": records})
+    lab.finished(number)
+
+    for credential in (DESKTOP, lab.token):
+        now = info(lab, job, credential)
+        assert now["status"] == "failed"
+        text = json.dumps(now)
+        for hidden in (
+            str(home),
+            str(folder),
+            str(data_directory()),
+            "Acme",
+            "/opt/",
+            "/private/",
+            TOKEN,
+            known,
+        ):
+            assert hidden not in text, hidden
+        for kept in (
+            "m.py",
+            "<project>/results/a.csv",
+            "'c.csv'",
+            "<studio>/x/y.bin",
+            "https://example.org/a/b",
+        ):
+            assert kept in now["error"], kept
+        assert now["parameters"]["records"][0] == {
+            "id": "r.fa",  # a text that is a path, spaces and all, is its file's name
+            "sequence": "GGGAAACCC",
+        }
+
+
+def test_another_projects_job_and_run_are_not_there(lab: Lab, worker: Worker) -> None:
+    job, run, number = started(lab)
+    lab.finished(number)
+    other = Lab.__new__(Lab)
+    other.window = lab.window
+    other.number, other.uuid = lab.window.project("Other")
+    for ref in (job, run):
+        theirs = ref.replace(lab.uuid, other.uuid)
+        assert read(other, theirs)[0] == 404
+        assert state_of(other, theirs) == "unresolved"
+        assert (
+            read(other, ref)[0] == 404
+        )  # another project's reference is not looked up
+    assert listed(other) == {**listed(other), "total": 0, "items": []}
+    # the session of one project is no reader of another
+    assert read(other, job.replace(lab.uuid, other.uuid), lab.token)[0] == 401
+    assert read(lab, f"isd://{lab.uuid}/job/999999")[0] == 404
+    assert read(lab, f"isd://{lab.uuid}/run/{'0' * 26}")[0] == 404
+
+
+def test_a_job_of_version_1_is_read_in_its_own_project_alone(
+    lab: Lab, worker: Worker
+) -> None:
+    queue: Jobs = runtime.app.state.jobs
+    other, _ = lab.window.project("Other")
+    theirs, nobodys = (
+        queue.submit("models.predict", PREDICT, "cpu", owner)["id"]
+        for owner in (other, None)
+    )
+    for number in (theirs, nobodys):
+        ref = f"isd://{lab.uuid}/job/{number}"
+        assert read(lab, ref)[0] == 404
+        assert state_of(lab, ref, lab.token) == "unresolved"
+
+
+def test_a_job_whose_command_is_not_stored_is_not_there(
+    lab: Lab, worker: Worker
+) -> None:
+    queue: Jobs = runtime.app.state.jobs
+    record = Run(
+        id="0" * 26,
+        actor={"kind": "person"},
+        operation="models.predict",
+        status="queued",
+    )
+    held = queue.hold(
+        "models.predict",
+        PREDICT,
+        "cpu",
+        lab.number,
+        commanded=Commanded(lab.uuid, "C" * 26, "digest", record.model_dump_json()),
+    )
+    assert read(lab, f"isd://{lab.uuid}/job/{held}")[0] == 404
+    queue.drop(held)
+
+
+def test_a_run_that_the_queue_does_not_hold_is_read_from_the_project(
+    lab: Lab, worker: Worker
+) -> None:
+    job, run, number = started(lab)
+    lab.finished(number)
+    worker.fails = True
+    failed_job, _, failed = started(lab)
+    lab.finished(failed)
+    before = info(lab, job), info(lab, failed_job)
+    with runtime.app.state.jobs._db() as db:  # as on another computer
+        db.execute("DELETE FROM jobs")
+
+    after = info(lab, job, lab.token), info(lab, failed_job, lab.token)
+    assert after[0] == {**before[0], "actor": after[0]["actor"]}
+    assert after[0]["actor"] == {"kind": "person", "session": None}
+    assert after[1]["status"] == "failed"
+    assert after[1]["error"] == before[1]["error"] == "The model could not be run."
+    assert info(lab, run)["job"]["uri"] == job
+    assert [item["ref"]["uri"] for item in listed(lab)["items"]] == [job, failed_job]
+
+
+def test_jobs_are_listed_oldest_first_by_pages(lab: Lab, worker: Worker) -> None:
+    made = []
+    for _ in range(3):
+        job, run, number = started(lab)
+        lab.finished(number)
+        made.append((job, run))
+    Runs(lab.project).create_session(actor=Actor(kind="agent", session="s1"))
+
+    first = listed(lab, lab.token, "&limit=2")
+    assert (first["total"], first["next"]) == (3, 2)
+    rest = listed(lab, lab.token, "&limit=2&after=2")
+    assert (rest["total"], rest["next"]) == (3, None)
+    items = first["items"] + rest["items"]
+    assert [(i["ref"]["uri"], i["run"]["uri"]) for i in items] == made
+    assert items[0]["ref"]["label"] == "Job-1"
+    assert {i["status"] for i in items} == {"succeeded"}
+    assert items[0]["actor"]["kind"] == "person" and items[0]["queued"]
+    assert "parameters" not in items[0] and "result" not in items[0]
+
+
+def test_a_number_that_another_computer_used_is_not_joined(lab: Lab) -> None:
+    runs = Runs(lab.project)
+    person = Actor(kind="person")
+    queue: Jobs = runtime.app.state.jobs
+    # a job of version 1 of this project, which no command asked for and no run records
+    sent = queue.submit("models.predict", PREDICT, "cpu", lab.number, submitter=person)
+    mine = int(str(sent["id"]))
+    until(lambda: queue.get(mine)["status"] == "succeeded")
+    theirs = runs.create(
+        "models.predict", actor=person, job=mine, config={"parameters": {"a": 1}}
+    )
+    older, newer = (
+        runs.create("models.embed", actor=person, job=mine + 7) for _ in range(2)
+    )
+
+    ref = f"isd://{lab.uuid}/job/{mine}"
+    now = info(lab, ref, lab.token)
+    assert (now["run"], now["inputs"], now["queued"]) == (None, [], None)
+    assert now["actor"]["kind"] == "person"
+    assert now["parameters"] == PREDICT and now["status"] == "succeeded"
+    other = info(lab, f"isd://{lab.uuid}/run/{theirs.id}", lab.token)
+    assert other["job"] is None and other["parameters"] == {"a": 1}
+    assert other["status"] == "queued"  # as its record says, not the queue's job
+    # of two runs with a number that the queue does not hold, the newer has it
+    assert info(lab, f"isd://{lab.uuid}/job/{mine + 7}")["run"]["uri"].endswith(
+        newer.id
+    )
+    assert info(lab, f"isd://{lab.uuid}/run/{older.id}")["job"] is None
+    refs = [item["ref"]["uri"] for item in listed(lab)["items"]]
+    assert refs == [
+        f"isd://{lab.uuid}/run/{theirs.id}",
+        f"isd://{lab.uuid}/run/{older.id}",
+        f"isd://{lab.uuid}/job/{mine + 7}",
+    ]
+
+    # the run that migration makes of such a job says what the queue says: they are one
+    same = runs.create(
+        "models.predict", actor=person, job=mine, config={"parameters": PREDICT}
+    )
+    assert info(lab, ref)["run"]["uri"].endswith(same.id)
+    assert info(lab, f"isd://{lab.uuid}/run/{same.id}")["job"]["uri"] == ref
+
+
+def test_a_sessions_own_run_is_not_read_here(lab: Lab) -> None:
+    record = Runs(lab.project).create_session(actor=Actor(kind="agent", session="s1"))
+    ref = f"isd://{lab.uuid}/run/{record.id}"
+    assert read(lab, ref)[0] == 404
+    assert state_of(lab, ref, lab.token) == "unresolved"
+
+
+def test_a_run_file_that_something_else_wrote_is_not_trusted(
+    lab: Lab, worker: Worker
+) -> None:
+    _, run, number = started(lab)
+    lab.finished(number)
+    with runtime.app.state.jobs._db() as db:
+        db.execute("DELETE FROM jobs")
+    path = lab.project.folder / ".isd" / "runs" / run.rsplit("/", 1)[1] / "run.json"
+    record = json.loads(path.read_text())
+    record["actor"] = {"kind": "agent"}  # an agent without a session
+    record["inputs"] = [{"uri": "/etc/passwd"}]
+    record["config"] = {"parameters": ["no", "object"], "device": 7}
+    record["operation"] = f"x {TOKEN}"
+    record["status"] = "odd"
+    path.write_text(json.dumps(record))
+
+    now = info(lab, run, lab.token)
+    assert now["actor"]["kind"] == "unknown"
+    assert (now["inputs"], now["parameters"], now["device"]) == ([], {}, None)
+    assert TOKEN not in now["operation"] and now["status"] == "odd"
+
+    path.write_text("{")
+    assert read(lab, run)[0] == 404
+    assert listed(lab)["items"] == []

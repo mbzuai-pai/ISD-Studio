@@ -15,12 +15,12 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from time import monotonic
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, Protocol
 
 from isd_studio.workspace import near
 from isd_studio.workspace.operations import folded_label
@@ -39,10 +39,12 @@ from isd_workspace_protocol.reads import (
     Attribution,
     DatasetInfo,
     ExperimentInfo,
+    JobInfo,
     Label,
     ListedArtifact,
     ListedDataset,
     ListedExperiment,
+    ListedJob,
     ListedKind,
     ListedRecord,
     ListedSelection,
@@ -66,6 +68,7 @@ from isd_workspace_protocol.state import Actor
 from isd_workspace_protocol.v1 import DatasetRecord
 
 __all__ = [
+    "Computations",
     "View",
     "completed",
     "get",
@@ -150,8 +153,31 @@ _NOT_ASCII: Final = "length(records.id) < length(CAST(records.id AS BLOB))"
 _HELD: Final = "NOT instr(CAST(records.id AS BLOB), x'00') AND records.id <> ''"
 
 _Info = (
-    DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo
+    DatasetInfo
+    | RecordInfo
+    | ExperimentInfo
+    | ArtifactInfo
+    | MarkInfo
+    | SelectionInfo
+    | JobInfo
 )
+
+
+class Computations(Protocol):
+    """The jobs and runs of a project, which are not in its database (ADR 0003, section
+    6). ``db`` is the snapshot that the rest of the answer is read from."""
+
+    def find(
+        self, db: sqlite3.Connection, kind: str, name: str
+    ) -> tuple[str, Callable[[], JobInfo]] | None:
+        """The name to show for the job or run, and what reads it; None where the
+        project has no such job or run."""
+
+    def listed(
+        self, db: sqlite3.Connection, after: int, limit: int
+    ) -> tuple[list[ListedJob], int]:
+        """``limit`` jobs after the first ``after``, oldest first, and how many there
+        are."""
 
 
 @dataclass(frozen=True)
@@ -168,6 +194,8 @@ class View:
     sees_view: Callable[[], bool] = lambda: False
     """Whether an agent session holds ``workspace.view`` now; not used for another
     actor."""
+    computations: Computations | None = None
+    """Where there are none, a job or a run is ``unresolved``."""
 
     @property
     def sees_outside(self) -> bool:
@@ -1195,6 +1223,19 @@ def listing(
     # A frozen selection is the person's until it is sent with a message.
     if kind == "selection" and view.actor.kind != "person":
         return Listing(lineage=view.lineage, rev=view.rev, total=0, items=[], next=None)
+    if kind == "job":
+        jobs: list[ListedJob] = []
+        total = 0
+        if view.computations is not None:
+            jobs, total = view.computations.listed(view.db, after, limit)
+        on = after + len(jobs)
+        return Listing(
+            lineage=view.lineage,
+            rev=view.rev,
+            total=total,
+            items=list(jobs),
+            next=on if on < total else None,
+        )
     table, order, parent = _LISTS[kind]
     where = ""
     held: tuple[int, ...] = ()
@@ -1221,14 +1262,14 @@ def listing(
         lineage=view.lineage,
         rev=view.rev,
         total=total,
-        items=_items(view, kind, page),
+        items=list(_items(view, kind, page)),
         next=page[-1][order] if len(rows) > limit else None,
     )
 
 
 def _items(
     view: View, kind: ListedKind, rows: list[sqlite3.Row]
-) -> list[
+) -> Sequence[
     ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection
 ]:
     def shown(number: int, name: str) -> ResourceRef:
@@ -1317,6 +1358,8 @@ def _items(
                 )
                 for row in rows
             ]
+        case "job":
+            raise AssertionError("jobs are listed by the project's computations")
 
 
 def _resolved(view: View, ref: ParsedRef) -> Resolved:
@@ -1363,6 +1406,9 @@ def _find(view: View, ref: ParsedRef) -> _Found | None:
             return _mark(view, ids[0])
         case ("selection",):
             return _selection(view, ids[0])
+        case ("job" | "run",) if view.computations is not None:
+            found = view.computations.find(view.db, kinds[0], ids[0])
+            return None if found is None else _Found(found[0], None, found[1])
     return None
 
 

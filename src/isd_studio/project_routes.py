@@ -25,6 +25,7 @@ from isd_studio import caller
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
 from isd_studio.job_commands import ProjectJobs
+from isd_studio.job_reads import JobReads
 from isd_studio.policy.state import VIEW, SettingsStore
 from isd_studio.reads_api import reads_router
 from isd_studio.structures_api import structures_router
@@ -77,7 +78,9 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
     try:
         app.include_router(command_router(commands, projects, caller.sender))
         app.include_router(changes_router(projects, caller.reader))
-        app.include_router(reads_router(projects, caller.reader))
+        app.include_router(
+            reads_router(projects, caller.reader, partial(JobReads, app.state.jobs))
+        )
         app.include_router(structures_router(projects, caller.reader))
         app.include_router(caller.session_router())
         app.state.sessions, app.state.permissions = sessions, settings

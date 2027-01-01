@@ -7,11 +7,11 @@ sections 1 and 3): ``workspace.resolve``, ``workspace.get`` and ``workspace.list
 may become, best first, and ``more`` says that there is more.
 
 ``GET /workspace/projects/{project}/resource?ref=<reference>`` answers with the dataset,
-record, experiment or artifact itself.
+record, experiment, artifact, job or run itself.
 
 ``GET /workspace/projects/{project}/resources?kind=<kind>&after=<next>&limit=<n>`` answers
-with one page of the datasets, experiments or artifacts, or, with ``dataset=<id>``, of the
-records of a dataset. ``experiment=<id>`` lists the artifacts of one experiment.
+with one page of the datasets, experiments, artifacts or jobs, or, with ``dataset=<id>``,
+of the records of a dataset. ``experiment=<id>`` lists the artifacts of one experiment.
 
 All three only read: nothing migrates and nothing is written. The released app includes
 them only in a preview (``project_routes.py``).
@@ -25,8 +25,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 
 from isd_studio.changes_api import Reader, open_to_read, readable
-from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.reads import (
+    Computations,
     View,
     completed,
     get,
@@ -72,9 +73,14 @@ _Query = Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)]
 _Complete = Annotated[int | None, Query(ge=1, le=MOST_COMPLETIONS)]
 
 
-def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
+def reads_router(
+    projects: Projects,
+    reader: Callable[..., Reader],
+    computations: Callable[[Project], Computations] | None = None,
+) -> APIRouter:
     """The three routes. ``reader`` is the dependency that says who reads, as
-    :func:`~isd_studio.changes_api.changes_router` takes it."""
+    :func:`~isd_studio.changes_api.changes_router` takes it, and ``computations`` gives
+    the jobs and runs of a project."""
     router = APIRouter(prefix="/workspace/projects/{project}")
     Reading = Annotated[Reader, Depends(reader)]
 
@@ -99,7 +105,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
             )
         asked = None if mention else asked_for(q)
         typed = q[1:].rstrip(" ")  # a space at the end of a mention counts for nothing
-        with view_of(projects, project, reading) as view:
+        with view_of(projects, project, reading, computations) as view:
             more = False
             meant: list[Resolved] = []
             if asked is not None:
@@ -121,7 +127,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
     @router.get("/resource")
     def resource(project: str, reading: Reading, ref: _Query) -> Resource:
         asked = asked_for(ref)
-        with view_of(projects, project, reading) as view:
+        with view_of(projects, project, reading, computations) as view:
             found = get(view, asked.parsed())
         if found is None:
             raise HTTPException(404, say("target_not_there"))
@@ -141,7 +147,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
             raise HTTPException(422, "Send 'dataset' with kind=record, and only then.")
         if experiment is not None and kind != "artifact":
             raise HTTPException(422, "Send 'experiment' only with kind=artifact.")
-        with view_of(projects, project, reading) as view:
+        with view_of(projects, project, reading, computations) as view:
             page = listing(
                 view, kind, within=dataset or experiment, after=after, limit=limit
             )
@@ -160,11 +166,23 @@ def asked_for(text: str) -> ResourceRef:
 
 
 @contextlib.contextmanager
-def view_of(projects: Projects, name: str, reader: Reader) -> Iterator[View]:
+def view_of(
+    projects: Projects,
+    name: str,
+    reader: Reader,
+    computations: Callable[[Project], Computations] | None = None,
+) -> Iterator[View]:
     """One snapshot of the project that the path names, as ``reader`` reads it."""
     found = open_to_read(projects, name)  # a read: nothing migrates
     with readable(found), found.store.read() as db:
         lineage, rev = head(db)
         yield View(
-            db, lineage, rev, found.uuid, found.folder, reader.actor, reader.sees_view
+            db,
+            lineage,
+            rev,
+            found.uuid,
+            found.folder,
+            reader.actor,
+            reader.sees_view,
+            None if computations is None else computations(found),
         )

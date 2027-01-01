@@ -43,7 +43,7 @@ from isd_studio.workspace.jobscope import CURRENT, JobScope
 from isd_studio.workspace.projects import Project, ProjectMissing, Projects
 from isd_studio.workspace.registry import UnknownProject
 from isd_studio.workspace.runs import ModelPin, Pin, Run, RunOver, Runs
-from isd_studio.workspace.store import JOBS_FINISH, Maker, Transaction
+from isd_studio.workspace.store import JOBS_FINISH, Maker, Transaction, timestamp
 from isd_studio.workspace.versions import details_revision
 from isd_studio.workspace.words import say
 from isd_workspace_protocol import Actor
@@ -226,6 +226,7 @@ class ProjectJobs:
             actor=sent.actor.model_dump(exclude_none=True),
             operation=args.operation,
             status="queued",
+            queued=timestamp(),
             inputs=[Pin(uri=str(ref)) for ref in targets],
             models=ready.models,
             config=config,

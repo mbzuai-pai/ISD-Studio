@@ -205,6 +205,43 @@ export type Job = {
 	parameters: { [key: string]: unknown };
 };
 
+/**
+ * A job of the project, or its run, which are one computation (ADR 0003, section 6).
+ * No value in it names a place on a computer beyond a file's name, and what is shaped
+ * like a secret is left out.
+ */
+export type JobInfo = {
+	kind: "job" | "run";
+	/** Null where no number of this project's jobs reads this run back. */
+	job: ResourceRef | null;
+	/** Null for a job that has no run record. */
+	run: ResourceRef | null;
+	operation: string;
+	status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | (string & Record<never, never>);
+	progress: number;
+	message: string;
+	/** Why it failed. */
+	error: string | null;
+	/** Who asked for it; of the kind `unknown` where that was not recorded. */
+	actor: Actor;
+	/**
+	 * When it was asked for, and then when it started and ended. Null where it has not
+	 * happened or was not recorded.
+	 */
+	queued: string | null;
+	started: string | null;
+	finished: string | null;
+	device: string | null;
+	/** What it read of the project, as pinned when it was asked for. */
+	inputs: ResourceRef[];
+	models: ResourceRef[];
+	parameters: { [key: string]: unknown };
+	/** The experiments and artifacts that it made in the project. */
+	outputs: ResourceRef[];
+	/** What it answered, whole; null where it has answered nothing. */
+	result: { [key: string]: unknown } | null;
+};
+
 export type Label = {
 	text: string;
 	/**
@@ -240,6 +277,18 @@ export type ListedExperiment = {
 	dataset: ResourceRef;
 };
 
+/** A job without its parameters and result, which `resource` gives. */
+export type ListedJob = {
+	kind: "job";
+	/** The job's reference; its run's where no job reference reads the run back. */
+	ref: ResourceRef;
+	run: ResourceRef;
+	operation: string;
+	status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | (string & Record<never, never>);
+	actor: Actor;
+	queued: string | null;
+};
+
 /** A record without its sequence, which `resource` gives. */
 export type ListedRecord = {
 	kind: "record";
@@ -268,7 +317,7 @@ export type Listing = {
 	/** How many the whole list holds, on this and other pages. */
 	total: number;
 	/** Records in the order of their dataset, others in the order they were made. */
-	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection)[];
+	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection | ListedJob)[];
 	/** Send it as `after` for the next page; null on the last. */
 	next: number | null;
 };
@@ -490,7 +539,7 @@ export type Resource = {
 	/** Of the reference that was asked. What follows is the latest, whatever it says. */
 	state: "current" | "stale" | "gone" | "missing" | "unresolved";
 	label: Label | null;
-	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo;
+	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo | JobInfo;
 	/**
 	 * The marks on the resource, or on the one the part is in, in the order they were
 	 * made: those that stand, and those that the person hid.

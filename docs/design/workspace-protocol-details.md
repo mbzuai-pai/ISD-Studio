@@ -73,6 +73,7 @@ While a mention is still being typed, `workspace.resolve` with `complete` matche
   "actor": {"kind": "agent", "session": "…"},
   "job": 12, "operation": "models.train_probe", "status": "succeeded",
   "progress": 1.0, "message": "",           // as the job ended
+  "queued": "…",                            // when the job was asked for
   "started": "…", "finished": "…",
   "inputs":  [{"uri": "isd://6f1e…/dataset/7?v=sha256:5f1a…"}],
   "models":  [{"uri": "isd:model/10M-Alpha?v=<commit>", "runtime_revision": "…"}],
@@ -174,11 +175,13 @@ The operations that only set the view answer with an `effect`, and none of them 
 
 ## Resolving, getting and listing (section 1)
 
-`GET /workspace/projects/{project}/resolve?q=<reference or mention>` answers with `{lineage, rev, matches}`, each match a `{ref, state}`: one for a reference, any number for a mention. `GET /workspace/projects/{project}/resource?ref=<reference>` is `workspace.get`: `{lineage, rev, ref, state, label, info}`, where `info` is the dataset, record, experiment, artifact, mark or selection, told apart by its `kind`. It answers 404 for what is `unresolved`, and for the project itself, which only resolves.
+`GET /workspace/projects/{project}/resolve?q=<reference or mention>` answers with `{lineage, rev, matches}`, each match a `{ref, state}`: one for a reference, any number for a mention. `GET /workspace/projects/{project}/resource?ref=<reference>` is `workspace.get`: `{lineage, rev, ref, state, label, info}`, where `info` is the dataset, record, experiment, artifact, mark, selection, job or run, told apart by its `kind`. It answers 404 for what is `unresolved`, and for the project itself, which only resolves.
 
 - **Pins.** A reference with no pin comes back pinned at the latest version, in the form that a command's target takes: a dataset's fingerprint, and an experiment's or an artifact's revision. A current pin is left as asked, so an artifact's content pin stays one. In `resource`, `ref` is always the latest, `state` is of the reference asked, and the rest is the latest whatever `state` says.
 - **States.** Studio keeps no earlier version of these yet, so another pin than the latest is `gone`, with one exception. A label moves an experiment's and an artifact's revision, so that the second of two renames from one pin is refused; a pin from before a rename has lost nothing of what it named, and is `stale` where only the label has changed since. `resource` answers with the thing as it is. "Changed" here means the thing's details: whoever writes new bytes has to name the details too, or an older revision pin stays `current`. A restored backup starts a new lineage, so every revision pin of an experiment or artifact from before it reads `gone`, although the thing may be the same; a dataset's pin and a content pin stay `current`.
-- **Read so far.** A dataset, its records and their regions and pairs, an experiment, an artifact, a mark, a selection and the project's own reference. A file, what is inside a file, a job, a run and the installation's resources are `unresolved`.
+- **Read so far.** A dataset, its records and their regions and pairs, an experiment, an artifact, a mark, a selection, a job and its run, and the project's own reference. A file, what is inside a file, the run of an agent session and the installation's resources are `unresolved`.
+- **Jobs and runs.** `job/<n>` and a job's `run/<id>` answer the same `info`: `status`, `progress` and `message`; `actor`, who asked; `queued`, `started` and `finished`; `device`; `inputs` and `models`, pinned as the job was asked for; `parameters`; `outputs`, the experiments and artifacts that it made; `result`, whole; and `error`. A job has no version, so it resolves as `current` and no pinned reference names it. The queue of the data folder answers for a job that it holds of this project, and the project's run record for one that it no longer holds, as on another computer or in a copy. Another computer numbers its jobs too, so a run that came with a copy names its `job/<n>` only where that reads the same run back. A job of another project is `unresolved`, and so is one whose command the project never stored. Every reader of the project reads them all (ADR 0006, section 4, rule R8). No path of the computer is given beyond a file's name: one in the project or the data folder is written from `<project>` or `<studio>`, and one in the home folder from `~`. A secret that Studio knows, or that has a known shape, is left out.
+- **No job log.** No job writes one yet. Where a worker fails, `error` ends with the last of what it printed, up to 2,000 characters. The `log` of a run is the log of an agent session, which no read of the project gives.
 - **Marks and selections** have no pin. A mark reads for everyone, whether it stands or not, and `resource` gives with a resource the `marks` on it, those that the person hid included. `selection/current` reads for whoever sees the person's view, and a frozen selection for the person alone.
 - **An artifact's file** is looked for, and not hashed: its `content` is what Studio last recorded. It is `missing` when the file is not there to be read. A path that `.isd/` names is followed only to a file inside the folder and outside `.isd/`, and an external file is looked at for the person and `local` only (ADR 0006, section 4).
 - **For an agent session**, besides: an external artifact is `missing` and its `path` null, and a dataset's `source` is the file name alone.
@@ -209,10 +212,11 @@ The operations that only set the view answer with an `effect`, and none of them 
   - Order: the fewest slips first; then labels, names, numbered names and record IDs; things newest first; records of the newest dataset first, each dataset's in its own order. At most 20 of them are tried: what `resolve` does not find for the reader is left out, and `shared` says the same as in `matches`.
   - Bounds: nothing for a mention of more than 100 characters, and no record whose ID has more bytes than four times those of the mention's characters and 64. Records are not looked through in a project of more than 1,000,000, nor where more than 10,000 would have to be compared, nor for longer than about a second. Then none of them is offered, never a part of them; things still are, unless the time ran out over them.
 
-`GET /workspace/projects/{project}/resources?kind=<dataset|record|experiment|artifact|selection>` is `workspace.list`: `{lineage, rev, total, items, next}`, one page of the list.
+`GET /workspace/projects/{project}/resources?kind=<dataset|record|experiment|artifact|selection|job>` is `workspace.list`: `{lineage, rev, total, items, next}`, one page of the list.
 
 - **Pages.** `limit` is 100 unless asked, at most 1,000. `next` is what to send as `after` for the next page, and null on the last. `total` counts the whole list.
-- **Order.** Records come in their dataset's order, and `after` is a position, so a page can start anywhere. Datasets, experiments, artifacts and frozen selections come in the order they were made, and `after` is an ID, or for a selection its number in that order. Neither is ever another's, so what is written between two pages is on a later page or on none, and nothing comes twice. If `lineage` changes between two pages, the client starts again.
+- **Order.** Records come in their dataset's order, and `after` is a position, so a page can start anywhere. Datasets, experiments, artifacts and frozen selections come in the order they were made, and `after` is an ID, or for a selection its number in that order, Neither is ever another's, so what is written between two pages is on a later page or on none, and nothing comes twice. If `lineage` changes between two pages, the client starts again.
+- **Jobs listed** are those with a run record in the project, oldest first by their run's ID, without parameters and results. `after` is the number already listed.
 - **Within.** `kind=record` needs `dataset=<id>`; `kind=artifact` takes `experiment=<id>`.
 - A listed record has its length and not its sequence, which `resource` gives: a page of long records is not read out to be listed.
 
@@ -269,6 +273,8 @@ The name is the `viewer` of a tab and the one that `workspace.open` takes. It al
 | `jobs_status`, `jobs_result`, `jobs_logs`, `jobs_list` | read | `job_status`, `job_result` |
 | `jobs_cancel` | write | none; v1 MCP cannot cancel |
 | `permission_prompt` | none; Claude Code's permission prompt tool, used only through `--permission-prompt-tool` (ADR 0002) | |
+
+Served so far, to a session's token ([A session's server](../development/mcp.md#a-sessions-server)): the `workspace_*` reads, `workspace_command` and the `jobs_*` tools without `jobs_logs`, since no job writes a log yet. `workspace_describe` does not give the grants yet: no route that a token may call says them.
 
 ## What changed in the folder during a turn (C06; ADR 0021)
 
