@@ -537,7 +537,7 @@ test.describe("what is drawn where", () => {
 });
 
 test.describe("by hand", () => {
-	test.use({ baseURL: DEV, viewport: { width: 900, height: 640 } });
+	test.use({ baseURL: DEV, viewport: { width: 900, height: 812 } });
 	const MOD = process.platform === "darwin" ? "Meta" : "Control";
 	const drawing = (page: Page) =>
 		page.getByRole("application", { name: /secondary structure$/ });
@@ -547,7 +547,7 @@ test.describe("by hand", () => {
 	const selection = (page: Page) => page.locator("[data-slot=selection]");
 	const outline = (page: Page) => page.locator("[data-slot=drawing-outline]");
 	const button = (page: Page, name: string) =>
-		page.getByRole("button", { name, exact: true });
+		page.locator('[data-view="2D"]').getByRole("button", { name, exact: true });
 	const placeOf = async (page: Page, position: number) => {
 		const box = await base(page, position).boundingBox();
 		if (!box) throw new Error(`base ${position} is not drawn`);
@@ -608,7 +608,7 @@ test.describe("by hand", () => {
 		page,
 	}) => {
 		await opens(page);
-		await page.getByText("Stem 3", { exact: true }).click();
+		await drawing(page).getByText("Stem 3", { exact: true }).click();
 		await expect(selection(page)).toContainText("Stem 3 of RNA-001: ");
 		await changes(page, "Arc diagram", "Drawing");
 		await expect(button(page, "Move the view left")).toHaveCount(0);
@@ -714,7 +714,7 @@ test.describe("by hand", () => {
 	}) => {
 		await opens(page);
 		const arcs = page.locator("[data-slot=selected-arcs]");
-		await page.getByText("Stem 2", { exact: true }).click();
+		await drawing(page).getByText("Stem 2", { exact: true }).click();
 		const curves = async () =>
 			((await arcs.getAttribute("d")) ?? "").split("M").length - 1;
 		const text = (await selection(page).textContent()) ?? "";
@@ -779,7 +779,7 @@ test.describe("by hand", () => {
 		page,
 	}) => {
 		await opens(page);
-		await page.getByText("Stem 3", { exact: true }).click();
+		await drawing(page).getByText("Stem 3", { exact: true }).click();
 		const said = page.locator("[aria-live=polite].sr-only");
 		await expect(said).toContainText("Stem 3 of RNA-001");
 		const [a, b] = [await placeOf(page, 14), await placeOf(page, 29)];
@@ -1149,7 +1149,7 @@ test.describe("by hand", () => {
 	test("in a narrow window both strands of a stem are named, and the mean is left out before it is cut", async ({
 		page,
 	}) => {
-		await page.setViewportSize({ width: 480, height: 700 });
+		await page.setViewportSize({ width: 480, height: 872 });
 		await opens(page, "large");
 		await drawing(page).focus();
 		await page.keyboard.press("g");
@@ -1172,7 +1172,7 @@ test.describe("by hand", () => {
 			isMeanSeen: false,
 			isMeanCut: false,
 		});
-		await page.setViewportSize({ width: 1280, height: 640 });
+		await page.setViewportSize({ width: 1280, height: 812 });
 		await expect
 			.poll(seen)
 			.toEqual({ isCut: false, isMeanSeen: true, isMeanCut: false });
@@ -1321,12 +1321,12 @@ test.describe("by hand", () => {
 	test("in a pane that gets lower something is in sight whatever was looked at", async ({
 		page,
 	}) => {
-		await page.setViewportSize({ width: 900, height: 1000 });
+		await page.setViewportSize({ width: 900, height: 1172 });
 		await opens(page);
 		for (let i = 0; i < 3; i++) await button(page, "Zoom in").click();
 		await drawing(page).focus();
 		for (let i = 0; i < 40; i++) await page.keyboard.press("Alt+ArrowUp");
-		await page.setViewportSize({ width: 900, height: 480 });
+		await page.setViewportSize({ width: 900, height: 652 });
 		const isSeen = () =>
 			drawing(page).evaluate((svg) => {
 				const pane = svg.getBoundingClientRect();
@@ -1427,9 +1427,9 @@ test.describe("by hand", () => {
 		await page.mouse.move(x + width / 2 - 90, y + 65, { steps: 5 });
 		await page.mouse.up();
 		expect(await under()).toBeCloseTo(60, 0);
-		await page.setViewportSize({ width: 900, height: 480 });
+		await page.setViewportSize({ width: 900, height: 652 });
 		await expect.poll(under).toBeCloseTo(60, 0);
-		await page.setViewportSize({ width: 900, height: 640 });
+		await page.setViewportSize({ width: 900, height: 812 });
 		await expect.poll(under).toBeCloseTo(60, 0);
 		// Moved on purpose it goes at once, and stays there.
 		await drawing(page).focus();

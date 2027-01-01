@@ -117,6 +117,25 @@ export const RECORDS = {
 };
 export type RecordName = keyof typeof RECORDS;
 
+/** More of them, as a model gives a value for each of its features. */
+export function featuresOf({ sequence }: Record, count: number): Track[] {
+	return Array.from({ length: count }, (_, i) => {
+		const random = chance(100 + i);
+		let left = 0;
+		return {
+			name: `Feature ${(i + 1) * 731}`,
+			// It answers to a few stretches, and to nothing else.
+			values: Array.from({ length: sequence.length }, () => {
+				if (random() < 0.03) left = 3 + Math.floor(random() * 9);
+				left -= 1;
+				return left < 0 ? 0 : Math.round(random() * 800) / 100;
+			}),
+			least: 0,
+			most: 8,
+		};
+	});
+}
+
 /** Values that look like a measurement: high in loops and low in stems; some bases were not measured. */
 export function tracksOf({ name, sequence, pairs }: Record): Track[] {
 	if (name === "ODD-1")

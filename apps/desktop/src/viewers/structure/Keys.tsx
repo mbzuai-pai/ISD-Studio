@@ -32,13 +32,20 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["+  −  0", "Closer, further away, all of it"],
 	[`${ALT} with an arrow`, "Move the drawing that way"],
 ];
+const CLICK = "Click";
+const TWICE = "Double click";
 const POINTER: readonly (readonly [string, string])[] = [
-	["Click", "Select a base; on a name, on an arc or in a loop, all of it"],
-	["Double click", "Select the stem or loop"],
+	[CLICK, "Select a base; on a name, on an arc or in a loop, all of it"],
+	[TWICE, "Select the stem or loop"],
 	["Shift and click", "Select from the last base to this one"],
 	[`${MOD} and click`, "Add a base, or take it out"],
-	["Drag along the line of an arc diagram", "Select from here to there"],
+	["Drag along the tracks or an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
+];
+/** In the tracks there is another row below, and not the partner. */
+const TRACKS: readonly (readonly [string, string])[] = [
+	["↑ ↓", "The track above, the track below"],
+	[`${ALT} with ← →`, "Move along the sequence"],
 ];
 /** What the hand and the keyboard do in the 3D model and nowhere else. */
 const MODEL: readonly (readonly [string, string])[] = [
@@ -121,6 +128,7 @@ export function Keys({
 	onClosed,
 	withModel,
 	withPairs,
+	withTracks,
 }: {
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
@@ -130,6 +138,8 @@ export function Keys({
 	withModel: boolean;
 	/** Its secondary structure is known, so there is a drawing of it. */
 	withPairs: boolean;
+	/** Something was measured at its bases. */
+	withTracks: boolean;
 }) {
 	return (
 		<Popover open={isOpen} onOpenChange={onOpenChange}>
@@ -172,7 +182,16 @@ export function Keys({
 						)}
 					</div>
 					<div className="grid content-start gap-4">
-						{withPairs && <List title="With the pointer" rows={POINTER} />}
+						<List
+							title="With the pointer"
+							rows={POINTER.filter(
+								([how]) => withPairs || ![CLICK, TWICE].includes(how),
+							)}
+						/>
+						<List
+							title="In the tracks"
+							rows={TRACKS.slice(withTracks ? 0 : 1)}
+						/>
 						{withModel && <List title="In the 3D model" rows={MODEL} />}
 						{withModel && (
 							<List

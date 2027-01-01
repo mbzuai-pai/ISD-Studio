@@ -13,7 +13,7 @@ import { middleOf, stacksOf } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, viewport: { width: 1200, height: 640 } });
+test.use({ baseURL: DEV, viewport: { width: 1200, height: 812 } });
 // GitHub's machine has no graphics card: there each picture of the model takes its processor a good part of a second.
 test.describe.configure({ timeout: process.env.CI ? 180_000 : 30_000 });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -607,7 +607,7 @@ test("the distances are copied for a spreadsheet", async ({
 test("in the table it is a row like any other, and what touches a base has a column", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 1700, height: 640 });
+	await page.setViewportSize({ width: 1700, height: 812 });
 	await opens(page);
 	await goesTo(page, "BNZ");
 	await shows(page, "Ribbon", "Table");
@@ -650,13 +650,13 @@ test("in the table it is a row like any other, and what touches a base has a col
 		rows.locator("[role=row][data-position='21']").first(),
 	).toContainText("BNZ 201 (3.3)");
 	// Where there is no room the column is not there, but the line below still says it.
-	await page.setViewportSize({ width: 900, height: 640 });
+	await page.setViewportSize({ width: 900, height: 812 });
 	await expect(rows.getByText("Within 4 Å")).toBeHidden();
 	await expect(readout(page)).toHaveText(/ · 3\.3 Å from BNZ 201$/);
 	await goesTo(page, "BNZ");
 	// Its own row has what it touches at every width, once.
 	for (const width of [900, 1100, 1700]) {
-		await page.setViewportSize({ width, height: 640 });
+		await page.setViewportSize({ width, height: 812 });
 		// Before the page has this size it is still right.
 		await page.waitForTimeout(200);
 		await expect(
@@ -669,7 +669,7 @@ test("in the table it is a row like any other, and what touches a base has a col
 		).toHaveCount(1);
 	}
 	// And of a model with nothing beside the record there is none at all.
-	await page.setViewportSize({ width: 1700, height: 640 });
+	await page.setViewportSize({ width: 1700, height: 812 });
 	await opens(page, "complex");
 	await shows(page, "Ribbon", "Table");
 	await expect(rows.getByText("Within 4 Å")).toHaveCount(0);
@@ -944,7 +944,7 @@ test("in a narrow table what touches a ligand stands beside its name", async ({
 		[1200, ["L", "201", "BNZ", "within 4 Å: A21 (3.3), C22 (3.4)"]],
 		[840, ["L", "201", "BNZ", "within 4 Å: A21 (3.3), C22 (3.4)"]],
 	] as const) {
-		await page.setViewportSize({ width, height: 640 });
+		await page.setViewportSize({ width, height: 812 });
 		await page.waitForTimeout(200);
 		await goesTo(page, "BNZ");
 		// The first is the box.
