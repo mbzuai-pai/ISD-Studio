@@ -1206,6 +1206,17 @@ def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
         assert (found["state"], found["more"]) == ("stale", True)
 
 
+def test_a_log_that_was_empty_is_read_on(lab: Lab) -> None:
+    ref, file = lab.add("run.log", b"")
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    added_to(file, b"1\n")
+    found = ask(lab, pinned, client=client, limit=1).json()
+    assert (found["ref"]["uri"], found["lines_in_file"]) == (pinned, 0)
+    assert (found["lines"], found["state"], found["more"]) == ([], "stale", True)
+    assert ask(lab, ref, client=client).json()["lines"] == [{"text": "1"}]
+
+
 @pytest.mark.parametrize(
     ("pin", "state"),
     [(sha256(b"1\n"), "stale"), ("", "current"), ("sha256:" + "0" * 64, "gone")],
@@ -1400,8 +1411,8 @@ def test_reading_a_file_again_and_again_as_it_grows_keeps_no_memory(
     tmp_path: Path, how: str
 ) -> None:
     # In a process of its own, whose peak is then of this alone. The file has some
-    # 13 MB, and so has what is shown of it: a smaller block than 8 MB is not kept in
-    # this way. Kept at each read, sixteen reads would be far over the bound.
+    # 13 MB, and so has what is shown of it. Kept at each read, sixteen reads would be
+    # far over the bound.
     source = str(Path(textfiles.__file__).parents[2])
     done = subprocess.run(
         [sys.executable, "-c", FOLLOWED, str(tmp_path / "run.log"), how],
