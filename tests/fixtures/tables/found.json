@@ -86,6 +86,8 @@
 		["10 \u00b5M", "text", "10 \u03bcm", ".", true],
 		["10 \u03bcM", "text", "\u00b5M", ".", true],
 		["5 \u212b", "text", "5 \u00e5", ".", true],
+		["5 \u00b5M", "number", "5 \u03bcm", ".", true],
+		["5 \u03bcM", "number", "\u00b5m", ".", true],
 		["\ufb01bre", "text", "fib", ".", false]
 	]
 }

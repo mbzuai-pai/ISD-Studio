@@ -152,9 +152,9 @@ export const isFound = (
 	decimal: TablePage["decimal"] = ".",
 ) =>
 	kind === "number"
-		? plain(shortened(text), "").includes(find.toLowerCase()) ||
+		? small(shortened(text)).includes(small(find)) ||
 			[text, text.replace(/^[-+]/, "")].some((one) =>
-				one.toLowerCase().startsWith(find.toLowerCase()),
+				small(one).startsWith(small(find)),
 			) ||
 			isRounded(pointed(text, decimal), pointed(find, decimal))
 		: plain(text, find).includes(plain(find, find));
