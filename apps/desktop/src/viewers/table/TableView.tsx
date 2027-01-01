@@ -267,10 +267,7 @@ export function TableView({
 		// What is being drawn stays as far as it has come.
 		const { blocks, held } = latest.current;
 		if (held) tellsFewer(held.was, latest.current);
-		becomes({
-			...chosen.lets(latest.current),
-			...(isFirst && { before: blocks }),
-		});
+		becomes(chosen.lets(latest.current));
 		// Whoever has gone to a row that was found, and looks at all of them again, stays with it.
 		const row = query.find && now.isAt ? pages.rowAt(place.at)?.row : undefined;
 		const isAll = taken?.of === "rows" && taken.rows === total;
@@ -364,6 +361,10 @@ export function TableView({
 		const { current: was } = latest;
 		becomes(chosen.lands(was, { ...rest, extent, at, name, back: from }));
 		if (chosen.hasLost(was, latest.current, rest)) saysFew();
+		else if (was.isCut)
+			onSay(
+				"Only whole rows and columns stay selected through a search or another order.",
+			);
 		setTop(at === null ? (back?.top ?? 0) : at * ROW - room.height / 2);
 		if (at === null && back) setLeft(back.left);
 		if (name !== undefined) brings(name);

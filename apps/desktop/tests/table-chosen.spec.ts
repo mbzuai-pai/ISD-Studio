@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
 	type Block,
 	blockOf,
+	isRows,
 	type Place,
 	rowsAt,
 	sizeText,
@@ -171,8 +172,16 @@ const anew = {
 };
 test("one cell alone goes where the keys go", () => {
 	const alone = after(...press(cell(4, 2)));
-	const named = { ...anew, name: 6, back: { at: 4, column: 2 }, isBack: true };
-	const found = chosen.lands({ ...alone, before: alone.blocks }, named);
+	// The rows are the same ones.
+	const named = (now: Chosen) =>
+		chosen.lands(now, {
+			...anew,
+			rows: now.blocks,
+			name: 6,
+			back: { at: 4, column: 2 },
+			isBack: true,
+		});
+	const found = named(alone);
 	expect(found.place).toEqual({ at: 4, column: 6 });
 	expect(found.blocks).toEqual([cell(4, 6)]);
 	// Also to a row that was found and where somebody is.
@@ -196,7 +205,7 @@ test("one cell alone goes where the keys go", () => {
 		[after(...press(cell(4, 2)), ...press(cell(7, 3), "more")), 2],
 		[after(...press(row(4))), 1],
 	] as const) {
-		const next = chosen.lands({ ...now, before: now.blocks }, named);
+		const next = named(now);
 		if (typeof blocks === "number") {
 			expect(next.blocks).toEqual(now.blocks);
 			expect(next.blocks).toHaveLength(blocks);
@@ -269,23 +278,46 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		rows: rowsAt([7], 2),
 		isBack: true,
 	});
-	expect(less.blocks).toEqual(rowsAt([7], 2));
-	// But cells from before that are more than one are there again: nobody has meant them.
-	const more9 = { ...found, before: [cell(1, 1), cell(2, 2), row(2)] };
-	const again = chosen.lands(chosen.toggles(more9, row(0)), {
-		...anew,
-		rows: rowsAt([7], 2),
-		isBack: true,
-	});
-	expect(again.blocks).toEqual([cell(1, 1), cell(2, 2), ...rowsAt([7], 2)]);
+	// Cells from before are there again: nobody has meant them.
+	expect(less.blocks).toEqual([cell(1, 1), ...rowsAt([7], 2)]);
 	// Where only rows were taken they wait by their numbers alone.
 	const rows = { ...found, before: [row(2), row(3)] };
 	expect(chosen.toggles(chosen.adds(rows, row(1)), row(1)).before).toEqual([]);
-	// One cell alone does not count beside them, as where nobody has looked for anything; beside nothing it does.
-	const lone = { ...found, before: [cell(5, 1)] };
+	// One cell alone does not count beside them, as where nobody has looked for anything; beside nothing it does, and where it was taken
+	// beside a row.
+	const extentOfFive = { total: 5, columns: 9 };
+	const looks = { ...anew, extent: extentOfFive, isLooking: true };
+	const lone = chosen.lands(after(...press(cell(5, 1))), looks);
+	const two = after(...press(row(9)), ...press(cell(5, 1), "more"));
+	const beside = chosen.lands(two, { ...looks, away: [10] });
+	const among = chosen.lands(two, { ...looks, rows: rowsAt([3], 2) });
+	const cells = after(...press(cell(5, 1)), ...press(cell(6, 3), "more"));
+	const several = chosen.lands(cells, looks);
 	for (const [now, rows, blocks] of [
 		[chosen.adds(lone, row(1)), rowsAt([30], 2), rowsAt([30], 2)],
+		[
+			chosen.reaches(lone, { at: 1, column: 0 }, true),
+			rowsAt([30], 2),
+			rowsAt([30], 2),
+		],
 		[lone, [], [cell(2, 1)]],
+		[chosen.adds(lone, cell(1, 3)), [], [cell(2, 1)]],
+		[
+			chosen.adds(several, row(1)),
+			rowsAt([30], 2),
+			[cell(5, 1), cell(6, 3), ...rowsAt([30], 2)],
+		],
+		[
+			chosen.adds(among, row(1)),
+			rowsAt([9, 30], 2),
+			[cell(5, 1), ...rowsAt([9, 30], 2)],
+		],
+		[beside, [row(9)], [cell(5, 1), row(9)]],
+		[
+			chosen.adds(beside, row(1)),
+			rowsAt([9, 30], 2),
+			[cell(5, 1), ...rowsAt([9, 30], 2)],
+		],
 	] as const)
 		expect(
 			chosen.lands(now, {
@@ -314,39 +346,97 @@ test("a row that is added among those that were found, and let go of again, has 
 	const backs = (now: Chosen, rows: readonly Block[] = []) =>
 		chosen.lands(now, { ...anew, rows, isBack: true }).blocks;
 	// Whole columns, over which it lay.
-	const taken = { ...after(...press(name)), before: [name] };
-	expect(backs(addsAndNot(chosen.lands(taken, looks)))).toEqual([name]);
+	const taken = after(...press(name));
+	const found = chosen.lands(taken, looks);
+	expect(backs(addsAndNot(found))).toEqual([name]);
+	// Of cells it takes its own out, and of all that there is where nobody looks for anything.
+	expect(addsAndNot(chosen.adds(found, cell(1, 5))).blocks).toEqual([name]);
+	expect(size(addsAndNot(taken))).toBe(`${extent.total - 1} cells`);
 	// Also where they were taken while somebody looked, after something else.
-	const there = chosen.at(chosen.lands(taken, looks), { at: 2, column: 2 });
+	const there = chosen.at(found, { at: 2, column: 2 });
 	expect(backs(addsAndNot(chosen.adds(there, name)))).toEqual([name]);
 	// But who lets go of a cell of one of them means that one.
-	const two = { ...after(...press(name), ...press(other, "more")) };
-	const found = chosen.lands({ ...two, before: two.blocks }, looks);
-	expect(backs(chosen.toggles(found, cell(1, 4)))).toEqual([name]);
-	expect(backs(chosen.toggles(addsAndNot(found), cell(0, 4)))).toEqual([name]);
+	const two = after(...press(name), ...press(other, "more"));
+	const both = chosen.lands(two, looks);
+	expect(backs(chosen.toggles(both, cell(1, 4)))).toEqual([name]);
+	expect(backs(chosen.toggles(addsAndNot(both), cell(0, 4)))).toEqual([name]);
 	// Rows that were drawn as cells are rows: what was let go of does not come back.
 	const drawn = blockOf({ at: 2, column: 0 }, { at: 4, column: 8 });
-	const rows = chosen.lands(
-		{ ...after(...press(drawn)), before: [drawn] },
-		{ ...looks, rows: rowsAt([0, 1, 2], 0) },
-	);
+	const rows = chosen.lands(after(...press(drawn)), {
+		...looks,
+		rows: rowsAt([0, 1, 2], 0),
+	});
 	expect(backs(chosen.toggles(rows, row(1)), rowsAt([2, 4], 0))).toEqual(
 		rowsAt([2, 4], 0),
 	);
+	// So is what somebody takes back with Shift, here and in another order.
+	const fewer = chosen.reaches(rows, { at: 1, column: 8 }, true);
+	expect(rowsOf(fewer)).toEqual([0, 1]);
+	expect(backs(fewer, rowsAt([2, 3], 0))).toEqual(rowsAt([2, 3], 0));
+	const columns = after(
+		(now) => chosen.takesColumn(now, 1, false),
+		(now) => chosen.takesColumn(now, 4, true),
+	);
+	const one = chosen.takesColumn(chosen.lands(columns, looks), 2, true);
+	for (const isBack of [true, false])
+		expect(size(chosen.lands(one, { ...anew, isBack }))).toBe("2 columns");
+	expect(chosen.lands(addsAndNot(found), anew).blocks).toEqual([name]);
+	// What is cut out of a whole row or column among them is known as long as these rows are shown.
+	const cut = chosen.toggles(chosen.adds(both, row(1)), cell(1, 4));
+	expect(cut.isCut).toBe(true);
+	expect(chosen.toggles(chosen.adds(cut, row(0)), row(0)).isCut).toBe(true);
+	expect(chosen.lands(cut, looks).isCut).toBeUndefined();
+	expect(chosen.only(cut, row(0)).isCut).toBeUndefined();
+	for (const now of [
+		addsAndNot(both),
+		chosen.toggles(chosen.adds(both, row(1)), name),
+		chosen.toggles(two, cell(1, 4)),
+		chosen.toggles(
+			chosen.adds(found, blockOf({ at: 0, column: 5 }, { at: 2, column: 6 })),
+			cell(1, 5),
+		),
+	])
+		expect(now.isCut).toBeFalsy();
+	// So is a column that was not added over the rows, but is a part of them; also beside another one that was.
+	const five = { ...row(0), to: { at: 4, column: 2 } };
+	for (const now of [chosen.adds(there, five), chosen.adds(found, five)]) {
+		const less = chosen.toggles(now, other);
+		expect(less.isCut).toBe(true);
+		expect(size(less)).toBe("8 columns");
+	}
+	// Where all columns are taken by their names a row lies in them, and not over them.
+	const all = after(
+		(now) => chosen.takesColumn(now, 0, false),
+		(now) => chosen.takesColumn(now, 8, true),
+	);
+	const without = chosen.toggles(
+		chosen.lands(all, { ...looks, isTooMany: true }),
+		row(1),
+	);
+	expect(size(without)).toBe("4 rows");
+	expect(without.isShort).toBeUndefined();
+	// That is said at once, and not again.
+	const short = chosen.lands(all, { ...looks, isTooMany: true });
+	expect(chosen.toggles(short, cell(1, 2)).isCut).toBeFalsy();
+	expect(backs(without)).toEqual([]);
 });
 
 test("more rows than can wait are known as long as what was taken before is", () => {
 	const all = after(...press(row(0)), ...press(row(80), "further"));
 	const looking = { ...anew, isTooMany: true, isLooking: true };
-	const found = chosen.lands({ ...all, before: all.blocks }, looking);
+	const found = chosen.lands(all, looking);
 	expect(found.isShort).toBe(true);
-	const was = { ...all, before: all.blocks };
-	expect(chosen.hasLost(was, found, looking)).toBe(false);
+	expect(chosen.hasLost(all, found, looking)).toBe(false);
 	// Those that are taken among the ones that were found are in nothing else.
 	const many = chosen.adds(found, { ...row(0), to: { at: 90, column: 2 } });
 	const gone = chosen.lands(many, looking);
 	expect(gone.isShort).toBe(true);
 	expect(chosen.hasLost(many, gone, looking)).toBe(true);
+	const one = chosen.lands(start, { ...looking, isTooMany: false });
+	const alone = chosen.adds(one, { ...row(0), to: { at: 90, column: 2 } });
+	expect(chosen.hasLost(alone, chosen.lands(alone, looking), looking)).toBe(
+		true,
+	);
 	const back = { ...anew, isTooMany: true, isBack: true };
 	expect(chosen.hasLost(many, chosen.lands(many, back), back)).toBe(true);
 	const none = { ...anew, isBack: true };
@@ -365,14 +455,9 @@ test("more rows than can wait are known as long as what was taken before is", ()
 		blocks: all.blocks,
 		isShort: undefined,
 	});
-	// Where nothing was taken before, nothing is short.
-	expect(chosen.lands(start, looking).isShort).toBeUndefined();
-	// What a search that came to nothing has left behind does not keep them: in another order they are gone.
-	const gaveUp = { ...all, before: all.blocks };
+	// In another order they are gone at once.
 	const sorted = { ...anew, isTooMany: true };
-	expect(chosen.hasLost(gaveUp, chosen.lands(gaveUp, sorted), sorted)).toBe(
-		true,
-	);
+	expect(chosen.hasLost(all, chosen.lands(all, sorted), sorted)).toBe(true);
 });
 
 test("with Shift+F8 somebody goes on, looks for other rows and goes to what they have found, and it is still on", () => {
@@ -490,5 +575,89 @@ test("presses and drags at random take and let go of exactly the cells that they
 			model = was;
 		} else now = chosen.lets(now);
 		expect(has(now), `act ${i}`).toEqual([...model].sort());
+	}
+});
+
+test("rows and columns that are taken and let go of at random are the same ones after each search", () => {
+	const columns = 5;
+	const all = Array.from({ length: 12 }, (_, at) => at);
+	let seed = 7;
+	const random = (below: number) => {
+		seed = (seed * 48271) % 2147483647;
+		return seed % below;
+	};
+	const column = (n: number) =>
+		blockOf({ at: -1, column: n }, { at: -1, column: n });
+	for (let play = 0; play < 400; play++) {
+		const [rows, names] = [new Set<number>(), new Set<number>()];
+		let now = chosen.begun({ total: all.length, columns });
+		let shown: readonly number[] = all;
+		/** As the view does it: by the numbers of the rows. */
+		const shows = (next: readonly number[]) => {
+			const own = now.blocks.filter((one) => isRows(one, now.extent));
+			const taken = [
+				...now.away,
+				...(takenOf(own, now.extent)?.parts ?? []).flatMap(({ top, foot }) =>
+					shown.slice(top, foot + 1),
+				),
+			];
+			const extent = { total: next.length, columns };
+			now = chosen.lands(now, {
+				...anew,
+				extent,
+				rows: rowsAt(
+					taken.map((row) => next.indexOf(row)).filter((at) => at >= 0),
+					0,
+				),
+				away: taken.filter((row) => !next.includes(row)),
+				back: next === all ? was : undefined,
+				isBack: next === all,
+				isLooking: next !== all,
+			});
+			shown = next;
+		};
+		// Two cells that were taken before, or one.
+		const cells = [
+			[0, 1],
+			[11, 3],
+		].slice(random(3));
+		for (const [at, n] of cells) now = chosen.adds(now, cell(at, n));
+		const was = now.place;
+		const acts: string[] = [];
+		for (let search = 0; search < 3; search++) {
+			shows(all.filter(() => random(3) > 0));
+			for (let n = random(5); n > 0 && shown.length > 0; n--) {
+				const [set, one, block] =
+					random(2) === 0
+						? ([rows, random(shown.length), undefined] as const)
+						: ([names, random(columns), column] as const);
+				const is = block ? one : shown[one];
+				// A column that lies in rows as a whole is taken out of them.
+				if (block && !set.has(is) && shown.every((row) => rows.has(row)))
+					continue;
+				acts.push(`${block ? "column" : "row"} ${is}`);
+				now = chosen.toggles(now, block ? block(one) : row(one, 0));
+				if (!set.delete(is)) set.add(is);
+			}
+		}
+		shows(all);
+		const isAlone = cells.length === 1 && acts.length > 0;
+		const wanted = all.flatMap((at) =>
+			Array.from({ length: columns }, (_, n) => n)
+				.filter(
+					(n) =>
+						rows.has(at) ||
+						names.has(n) ||
+						(!isAlone && cells.some(([a, b]) => a === at && b === n)),
+				)
+				.map((n) => `${at} ${n}`),
+		);
+		const has = (takenOf(now.blocks, now.extent)?.parts ?? []).flatMap(
+			({ top, foot, columns }) =>
+				all
+					.slice(top, foot + 1)
+					.flatMap((at) => columns.map((n) => `${at} ${n}`)),
+		);
+		expect(has, `play ${play}: ${acts.join(", ")}`).toEqual(wanted);
 	}
 });

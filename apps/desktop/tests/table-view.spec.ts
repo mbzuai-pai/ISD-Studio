@@ -1872,6 +1872,75 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(button(page, "Copy 2 columns")).toBeVisible();
 	});
 
+	test("what Shift takes back among the rows that were found does not come back, nor do whole columns go with another order", async ({
+		page,
+	}) => {
+		const shows = async (find: string, count: string) => {
+			await field(page).fill(find);
+			await expect(table(page)).toHaveAttribute("aria-rowcount", count);
+		};
+		await numbers(page).nth(1).click();
+		await numbers(page)
+			.nth(3)
+			.click({ modifiers: ["Shift"] });
+		await shows("rna-00", "10");
+		await numbers(page)
+			.nth(2)
+			.click({ modifiers: ["Shift"] });
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		await shows("", "12481");
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		await table(page).focus();
+		await keys(page, "Escape");
+		for (const name of ["class", "baseMean"])
+			await column(page, name).click({ modifiers: ["ControlOrMeta"] });
+		await shows("rna-20", "111");
+		for (let n = 0; n < 2; n++)
+			await numbers(page)
+				.nth(2)
+				.click({ modifiers: ["ControlOrMeta"] });
+		await column(page, "class").click();
+		await expect(spoken(page)).toContainText("By class, ascending");
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+		await shows("", "12481");
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+	});
+
+	test("who takes a cell out of a whole column among the rows that were found is told that the rest of it goes", async ({
+		page,
+	}) => {
+		for (const name of ["class", "baseMean"])
+			await column(page, name).click({ modifiers: ["ControlOrMeta"] });
+		await field(page).fill("rna-20");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "111");
+		await page.keyboard.down("ControlOrMeta");
+		await page.mouse.click(...(await middle(page, 2, 4)));
+		await page.keyboard.up("ControlOrMeta");
+		await expect(button(page, "Copy 219 cells")).toBeVisible();
+		const told = page.locator("[data-sonner-toast]");
+		expect(await told.count()).toBe(0);
+		await field(page).fill("");
+		await expect(told).toContainText(
+			"Only whole rows and columns stay selected through a search",
+		);
+		await expect(button(page, "Copy 1 column")).toBeVisible();
+	});
+
+	test("a block that was taken beside a column found by its name is there again after a word for rows", async ({
+		page,
+	}) => {
+		await finds(page, "class", "1 column named class");
+		await page.mouse.move(...(await middle(page, 2, 2)));
+		await page.mouse.down();
+		await page.mouse.move(...(await middle(page, 4, 3)), { steps: 3 });
+		await page.mouse.up();
+		await expect(button(page, "Copy 6 cells")).toBeVisible();
+		await finds(page, "rna-20", "110 rows with rna-20");
+		await field(page).fill("");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
+		await expect(button(page, "Copy 6 cells")).toBeVisible();
+	});
+
 	test("one cell alone goes along to a column that is found, so that what is copied is what somebody is on", async ({
 		page,
 	}) => {

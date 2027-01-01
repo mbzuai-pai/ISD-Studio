@@ -21,10 +21,15 @@ export type Chosen = {
 	blocks: readonly Block[];
 	/** Rows that are taken and are not among those that are shown, by their numbers in the file. */
 	away: readonly number[];
-	/** While somebody looks for something: what was taken before, and nothing once something else is taken instead of it. */
+	/**
+	 * While not all rows are shown: what was taken before and cannot be told by the rows that are, which is cells. All else is in `blocks`
+	 * and `away`.
+	 */
 	before?: readonly Block[];
-	/** More rows were taken by then than can wait by their numbers: they are known from `before` alone. */
+	/** More rows were taken by then than can wait by their numbers: they are in `before` too. */
 	isShort?: boolean;
+	/** Of a whole row or column some cells were let go of among the rows that were found: the others are there no longer than these rows. */
+	isCut?: boolean;
 	/** Somebody has gone to one of the rows that were found. */
 	isAt: boolean;
 	/** With keys: the next block is taken beside the others, and not instead of them. */
@@ -56,9 +61,16 @@ export function isLone({ blocks, extent }: Chosen) {
 
 /** All that is taken of the rows that are shown. */
 function takes(now: Chosen, blocks: readonly Block[], to = now.place): Chosen {
+	const { before } = now;
+	const isLeft =
+		before !== undefined &&
+		blocks.some(({ of }) => of) &&
+		now.blocks.length + now.away.length === 0 &&
+		isLone({ ...now, blocks: before });
 	return {
 		...now,
 		blocks,
+		before: isLeft ? [] : before,
 		place: to,
 		isAt: to.at >= 0,
 		isAdding: false,
@@ -71,6 +83,7 @@ const alone = (now: Chosen): Chosen => ({
 	away: [],
 	before: now.before && [],
 	isShort: undefined,
+	isCut: undefined,
 });
 /** This alone. */
 export const only = (now: Chosen, block: Block, to = block.to) =>
@@ -147,23 +160,37 @@ export function takesColumn(
 		: adds(now, blockOf(from, to));
 }
 
+/** Without these cells. */
 const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => {
 	const { extent, before } = now;
-	const at = spanOf(hole, extent);
-	// Of what there was before, rows wait by their numbers. Cells are not among the rows that were found, so that nobody means them here;
-	// and a row that is let go of lay over the whole columns.
-	const isMeant = (one: Block) => {
-		if (one.of !== "columns") return isRows(one, extent);
-		const { left, right } = spanOf(one, extent);
-		return !isRows(hole, extent) && right >= at.left && left <= at.right;
-	};
-	const columns = from.filter(({ of }) => of === "columns");
+	const isLooking = before !== undefined;
+	const kindOf = (one: Block) => (isRows(one, extent) ? "rows" : one.of);
+	const begins = spanOf({ ...hole, to: hole.from }, extent);
+	// Among the rows that were found a whole row or column is kept as one. So one that was added over others goes alone, and they stay.
+	const isOver =
+		isLooking &&
+		hole.of !== undefined &&
+		from.some(
+			(one) => kindOf(one) === hole.of && isWithin(begins, spanOf(one, extent)),
+		);
+	const stays = (one: Block) =>
+		isOver && kindOf(one) !== undefined && kindOf(one) !== hole.of;
+	const cut = (blocks: readonly Block[]) =>
+		without(blocks, spanOf(hole, extent), extent);
+	const isCut =
+		isLooking &&
+		cut(from.filter((one) => kindOf(one) && !stays(one))).some(
+			(one) => !kindOf(one),
+		);
 	return {
-		...takes(now, without(from, at, extent), hole.to),
-		before:
-			before &&
-			[...new Set([...before, ...columns])].filter((one) => !isMeant(one)),
+		...takes(
+			now,
+			[...from.filter(stays), ...cut(from.filter((one) => !stays(one)))],
+			hole.to,
+		),
+		before: before?.filter((one) => kindOf(one) !== "rows"),
 		isShort: undefined,
+		isCut: (isCut && !now.isShort) || now.isCut,
 		anew: hole.of === "rows" ? "rows" : "cells",
 	};
 };
@@ -229,8 +256,9 @@ export const hasLost = (
 	now: Chosen,
 	{ isTooMany, isBack }: { isTooMany: boolean; isBack: boolean },
 ) =>
-	(isTooMany && was.blocks !== now.before) ||
-	(was.isShort === true && !now.isShort && !isBack);
+	was.isShort
+		? isTooMany || (!now.isShort && !isBack)
+		: isTooMany && !now.isShort;
 
 /** Other rows are shown: others were looked for, or the order is another one. */
 export function lands(
@@ -264,33 +292,30 @@ export function lands(
 		isLooking: boolean;
 	},
 ): Chosen {
-	const { place, before } = now;
-	const isAsBefore = isBack && before !== undefined;
+	const { place } = now;
+	const isFirst = now.before === undefined;
+	const before =
+		now.before ??
+		now.blocks.filter(
+			(one) => one.of !== "columns" && (isTooMany || !isRows(one, now.extent)),
+		);
 	const next = {
 		...lets(now),
 		extent,
-		away: isAsBefore ? [] : away,
+		away,
 		isAt: at !== null,
 		anew: undefined,
 		before: isLooking ? before : undefined,
-		isShort:
-			(isLooking && (now.isShort || (isTooMany && now.blocks === before))) ||
-			undefined,
+		isShort: (isLooking && (isFirst ? isTooMany : now.isShort)) || undefined,
+		isCut: undefined,
 	};
 	// Whole columns are the same columns, whichever rows are shown.
 	const kept = [
 		...now.blocks.filter(({ of }) => of === "columns"),
 		...(extent.total > 0 ? rows : []),
 	];
-	// What was taken beside it meanwhile is taken too; and one cell alone does not count beside rows or columns.
-	const isLeft =
-		isAsBefore &&
-		kept.some(({ of }) => of) &&
-		isLone({ ...next, place, blocks: before });
-	const blocks =
-		isAsBefore && !isLeft
-			? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
-			: kept;
+	const again = isBack ? (now.before ?? []) : [];
+	const blocks = [...again, ...kept.filter((one) => !isIn(one, again, extent))];
 	const isOnNames = extent.total === 0 || (place.at < 0 && name === undefined);
 	const to = {
 		at: at ?? (isOnNames ? -1 : (back?.at ?? 0)),
