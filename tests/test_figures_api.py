@@ -725,6 +725,12 @@ def test_a_link_is_left_out_only_where_it_stands_directly(
     )
 
 
+def test_a_mask_with_two_ids_may_name_itself_by_either(lab: Lab) -> None:
+    for name in "ab":
+        body = f'<mask id="a" xml:id="b"><rect mask="url(#{name})"/></mask>'
+        assert shown(lab, "a.svg", uses(body)).media_type == "image/svg+xml"
+
+
 def test_a_link_that_may_mean_another_too_is_counted(lab: Lab) -> None:
     # The link is one spelling of the id of the mask it stands in, and as another it
     # names the second mask.
@@ -801,13 +807,13 @@ def test_the_most_names_that_a_marker_may_stand_among(lab: Lab) -> None:
         groups = "".join(f'<g style="fill:url(#f{i})">' for i in range(names))
         return uses(groups + '<marker id="a"/>' + "</g>" * names)
 
-    assert shown(lab, "a.svg", among(16)).media_type == "image/svg+xml"
+    assert shown(lab, "a.svg", among(8)).media_type == "image/svg+xml"
     # one name, however often, is one
     same = '<g style="fill:url(#f)">' * 100 + '<marker id="a"/>' + "</g>" * 100
     assert shown(lab, "c.svg", uses(same)).media_type == "image/svg+xml"
-    assert refused(lab, "b.svg", among(17)) == (
+    assert refused(lab, "b.svg", among(9)) == (
         "The SVG has a <marker> that, with the elements around it, links to more than "
-        "16 different names, the most that are read for one."
+        "8 different names, the most that are read for one."
     )
 
 

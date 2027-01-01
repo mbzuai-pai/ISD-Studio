@@ -64,7 +64,7 @@ _MASKED: Final = 25
 _LEVELS: Final = 10_000
 # The most different names that a <marker> and the elements around it may link to,
 # which are few in a figure.
-_INHERITED: Final = 16
+_INHERITED: Final = 8
 # The longest id, link or style that is read, and the most different names that links
 # may give: far more than a figure has. A name is held while the elements are counted.
 _VALUE: Final = 1 << 20
