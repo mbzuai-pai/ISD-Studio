@@ -161,6 +161,7 @@ export function readsOf(
 	return async ({
 		from = 0,
 		row,
+		places,
 		limit,
 		sort,
 		down = false,
@@ -171,9 +172,13 @@ export function readsOf(
 		const isPlain = sort === undefined && !find;
 		const order = isPlain ? undefined : orderOf(sort, down, find.toLowerCase());
 		const total = order?.length ?? made.count;
-		const place = row === undefined ? -1 : (order?.indexOf(row - 1) ?? row - 1);
+		const placeOf = (row: number) => {
+			const at = order ? order.indexOf(row - 1) : row - 1;
+			return at < 0 || at >= total ? null : at;
+		};
+		const place = row === undefined ? null : placeOf(row);
 		const begin =
-			row === undefined ? from : Math.floor(Math.max(place, 0) / limit) * limit;
+			row === undefined ? from : Math.floor((place ?? 0) / limit) * limit;
 		const rows: TableRow[] = [];
 		for (let at = begin; at < Math.min(begin + limit, total); at++) {
 			const row = order?.[at] ?? at;
@@ -197,7 +202,8 @@ export function readsOf(
 			rows_in_file: made.count,
 			total,
 			from: begin,
-			at: place < 0 ? null : place,
+			at: place,
+			places: places?.map(placeOf) ?? null,
 			rows,
 		};
 	};

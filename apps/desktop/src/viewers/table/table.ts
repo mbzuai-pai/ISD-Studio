@@ -28,6 +28,8 @@ export type TablePage = {
 	from: number;
 	/** Where the row stands that was asked for, or null. */
 	at: number | null;
+	/** Where the `places` stand that were asked for, or null for one that is not among these rows. */
+	places?: readonly (number | null)[] | null;
 	rows: readonly TableRow[];
 };
 export type Query = { sort?: number; down?: boolean; find?: string };
@@ -37,6 +39,8 @@ export type ReadTable = (
 		from?: number;
 		/** In place of `from`: the page in which this row of the file stands. */
 		row?: number;
+		/** Rows of the file, by their numbers, whose places are wanted too. */
+		places?: readonly number[];
 		limit: number;
 		/** Cells as long as they are. */
 		whole?: boolean;
@@ -95,6 +99,25 @@ const plain = (text: string, find: string) =>
 		? text.toLowerCase().replaceAll("t", "u")
 		: text.toLowerCase();
 
+const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+/** What somebody typed, as it is looked for: with a power of ten and a minus as a paper sets them it is still a number. */
+export function meant(words: string) {
+	const text = words.trim();
+	const isRaised = /[⁺⁻⁰¹²³⁴-⁹]/.test(text);
+	const plainer = text
+		.replace(/[⁰¹²³⁴-⁹]/g, (one) => String(RAISED.indexOf(one)))
+		.replace(/⁺/g, "+")
+		.replace(/[⁻−–]/g, "-");
+	const [, value, sign, power] =
+		/^([-+]?\d+(?:\.\d+)?)\s*[x×·*]\s*10\s*(\^?\s*[-+]?)(\d+)$/i.exec(
+			plainer,
+		) ?? [];
+	// "10 x 10" can be how large something is.
+	if (value && (isRaised || sign))
+		return `${value}e${sign.includes("-") ? "-" : ""}${power}`;
+	return NUMBER.test(plainer) ? plainer : text;
+}
+
 const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
 /** Whether the number of a cell, rounded to as many digits as somebody typed, is what they typed. */
 function isRounded(text: string, find: string) {
@@ -109,22 +132,45 @@ function isRounded(text: string, find: string) {
 	return Number(Number(text).toPrecision(digits)) === Number(find);
 }
 /**
- * Whether a cell has the word in it. A number has it where that is seen: with digits that are not shown it would be found by mistake. The
- * service finds rows by the same rules.
+ * Whether a cell has the word in it. A number has it where that is seen, and where it begins with it in the file: by other digits that are
+ * not shown it would be found by mistake. The service finds rows by the same rules.
  */
 export const isFound = (text: string, kind: Column["kind"], find: string) =>
 	kind === "number"
 		? plain(shortened(text), "").includes(find.toLowerCase()) ||
+			[text, text.replace(/^[-+]/, "")].some((one) =>
+				one.toLowerCase().startsWith(find.toLowerCase()),
+			) ||
 			isRounded(text, find)
 		: plain(text, find).includes(plain(find, find));
 
-/** A text of which only so many letters have room: from a little before what was looked for, where that would not be seen. */
-export function nearTo(text: string, find: string | undefined, room: number) {
+/** So much a letter takes at least, in pixels. */
+const LEAST = 3;
+/** A text in so much room: from a little before what was looked for, where that would not be seen, and with as much of it as there is room for. */
+export function nearTo(
+	text: string,
+	find: string | undefined,
+	room: number,
+	widthOf: (text: string) => number,
+) {
 	const at = find ? plain(text, find).indexOf(plain(find, find)) : -1;
-	const from = at - 4;
-	return from > 0 && at + (find?.length ?? 0) > room - 1
-		? `…${text.slice(from)}`
-		: text;
+	if (!find || at < 1) return text;
+	const end = at + find.length;
+	const isSeen =
+		end * LEAST < room &&
+		widthOf(text.slice(0, end)) + (end < text.length ? widthOf("…") : 0) <=
+			room;
+	if (isSeen) return text;
+	// The last letters that have room together.
+	let from = text.length;
+	let left = room - widthOf("…");
+	while (from > 0) {
+		left -= widthOf(text[from - 1]);
+		if (left < 0) break;
+		from--;
+	}
+	from = Math.max(Math.min(at - 4, from), 0);
+	return from > 0 ? `…${text.slice(from)}` : text;
 }
 
 /** What is shown, in pieces: what was looked for, and what lies between. */
@@ -158,15 +204,23 @@ export const FORMED = 200_000;
 export function copyOf(
 	names: readonly string[] | undefined,
 	rows: readonly (readonly string[])[],
-): { text: string; html?: string } {
+): { text: string; html?: string; quoted: number } {
+	const all = [...(names ? [names] : []), ...rows];
+	/** So many cells got a sign that they do not have in the file. */
+	const quoted = all.reduce(
+		(sum, cells) =>
+			sum + cells.filter((cell) => noFormula(cell) !== cell).length,
+		0,
+	);
 	const line = (cells: readonly string[]) =>
 		cells.map((cell) => noFormula(cell.replace(/[\t\r\n]+/g, " "))).join("\t");
 	const row = (tag: "th" | "td", cells: readonly string[]) =>
 		`<tr>${cells.map((cell) => `<${tag} style="padding:2px 12px 2px 0;text-align:left">${escaped(noFormula(cell))}</${tag}>`).join("")}</tr>`;
-	const text = [...(names ? [names] : []), ...rows].map(line).join("\n");
-	if (rows.length * (rows[0]?.length ?? 0) > FORMED) return { text };
+	const text = all.map(line).join("\n");
+	if (rows.length * (rows[0]?.length ?? 0) > FORMED) return { text, quoted };
 	return {
 		text,
+		quoted,
 		html: `<table style="border-collapse:collapse">${names ? `<thead>${row("th", names)}</thead>` : ""}<tbody>${rows.map((one) => row("td", one)).join("")}</tbody></table>`,
 	};
 }

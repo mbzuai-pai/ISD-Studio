@@ -35,6 +35,8 @@ export class Pages {
 	};
 	version = () => this.#version;
 	rowAt = (at: number) => this.#rows.get(at);
+	/** All that are here. */
+	here = () => [...this.#rows.values()];
 
 	/** From here to there, both of them too. */
 	wants = (from: number, to: number) => {

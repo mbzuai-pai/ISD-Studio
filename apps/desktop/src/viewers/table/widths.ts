@@ -1,5 +1,6 @@
 // How wide the columns of a table are: as the words in them need, measured in the page itself, since a canvas knows neither the digits
 // of a column nor what stands between the letters.
+import { cn } from "@/lib/utils";
 import {
 	type Column,
 	isSequence,
@@ -27,14 +28,19 @@ export const clamp = (value: number, least: number, most: number) =>
 export const textOf = (text: string, kind: Column["kind"]) =>
 	kind === "number" ? shortened(text) : text;
 
-type Words = { text: string; isCode?: boolean };
+/** Names are heavier than what stands in a cell. */
+type Words = { text: string; isCode?: boolean; isCell?: boolean };
 function widthsIn(grid: Element, all: readonly Words[]) {
 	const at = document.createElement("div");
 	at.className =
 		"invisible absolute top-0 left-0 size-0 overflow-clip whitespace-pre font-medium tabular-nums";
-	for (const { text, isCode } of all) {
+	for (const { text, isCode, isCell } of all) {
 		const one = document.createElement("span");
-		one.className = isCode ? "absolute font-mono font-normal" : "absolute";
+		one.className = cn(
+			"absolute",
+			isCode && "font-mono",
+			(isCode || isCell) && "font-normal",
+		);
 		one.textContent = text;
 		at.append(one);
 	}
@@ -54,20 +60,27 @@ function longestOf(texts: readonly string[]) {
 	return texts.reduce((most, one) => (wide(one) > wide(most) ? one : most), "");
 }
 
-/** What a number takes, in pixels: each digit is as wide as the next. */
-export type WidthOf = (number: string) => number;
-const LETTERS = "0123456789.,-+eEInfinityNaN %";
-export function numbersIn(grid: Element): WidthOf {
-	const letters = [...new Set(LETTERS)];
-	const each = widthsIn(
-		grid,
+/** What a text takes in a cell, in pixels, letter by letter: each digit is as wide as the next. */
+export type WidthOf = (text: string, isCode?: boolean) => number;
+const LETTERS = [
+	...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)),
+	..."…−µ∆αβ",
+];
+/** One that was not measured is as wide as it is high. */
+const OTHER = 14;
+function lettersIn(grid: Element): WidthOf {
+	const [code, ...each] = widthsIn(grid, [
 		// Ten of them: one alone would be rounded.
-		letters.map((letter) => ({ text: letter.repeat(10) })),
-	);
-	const of = new Map(letters.map((letter, i) => [letter, each[i] / 10]));
-	const other = of.get("0") ?? 8;
-	return (number) =>
-		[...number].reduce((all, one) => all + (of.get(one) ?? other), 0);
+		{ text: "A".repeat(10), isCode: true },
+		...LETTERS.map((letter) => ({ text: letter.repeat(10), isCell: true })),
+	]);
+	const of = new Map(LETTERS.map((letter, i) => [letter, each[i] / 10]));
+	return (text, isCode) => {
+		if (isCode) return (text.length * code) / 10;
+		let all = 0;
+		for (const letter of text) all += of.get(letter) ?? OTHER;
+		return all;
+	};
 }
 
 export type Fit = {
@@ -76,13 +89,24 @@ export type Fit = {
 	codes: ReadonlySet<number>;
 	widthOf: WidthOf;
 };
-/** As wide as the words need, as far as they are known, and as somebody has made them, by their names. */
+/** What a column is known by while the file changes: its name, and which one of that name it is. */
+export function keysOf(columns: readonly Column[]) {
+	const seen = new Map<string, number>();
+	return columns.map(({ name }) => {
+		const nth = seen.get(name) ?? 0;
+		seen.set(name, nth + 1);
+		return `${nth} ${name}`;
+	});
+}
+
+/** As wide as the words need, as far as they are known, and as somebody has made them, by their keys. */
 export function fitted(
 	grid: Element,
 	page: TablePage,
 	own: ReadonlyMap<string, number>,
 ): Fit {
 	const { columns, rows } = page;
+	const keys = keysOf(columns);
 	const cells = columns.map((_, column) =>
 		rows.map(({ cells }) => cells[column] ?? ""),
 	);
@@ -111,7 +135,7 @@ export function fitted(
 		return Math.ceil(Math.max(wide + 2 * BESIDE, NARROWEST));
 	});
 	const widths = needed.map(
-		(width, column) => own.get(columns[column].name) ?? Math.min(width, WIDEST),
+		(width, column) => own.get(keys[column]) ?? Math.min(width, WIDEST),
 	);
 	// Long texts have the room that nothing else needs.
 	const free =
@@ -120,7 +144,7 @@ export function fitted(
 		BAR -
 		widths.reduce((all, one) => all + one, 0);
 	const cut = needed.flatMap((width, column) =>
-		width > WIDEST && !own.has(columns[column].name) ? [column] : [],
+		width > WIDEST && !own.has(keys[column]) ? [column] : [],
 	);
 	for (const column of cut)
 		if (free > 0)
@@ -128,19 +152,18 @@ export function fitted(
 				needed[column],
 				WIDEST + Math.floor(free / cut.length),
 			);
-	return { widths, codes, widthOf: numbersIn(grid) };
+	return { widths, codes, widthOf: lettersIn(grid) };
 }
 
-/** As wide as these cells of one column need, with its name. */
+/** As wide as a column needs, with its name: by the cells that are here, and by how long the longest one in the file is. */
 export function fits(
 	grid: Element,
-	name: string,
-	texts: readonly string[],
+	{ name, kind, longest }: Column,
+	cells: readonly string[],
 	isCode: boolean,
 ) {
-	const [words, of] = widthsIn(grid, [
-		{ text: longestOf(texts), isCode },
-		{ text: name },
-	]);
-	return Math.ceil(Math.max(words, of + SIGN) + 2 * BESIDE);
+	const most = longestOf(cells.map((text) => textOf(text, kind)));
+	const [words, of] = widthsIn(grid, [{ text: most, isCode }, { text: name }]);
+	const more = kind === "text" ? longest / Math.max(most.length, 1) : 1;
+	return Math.ceil(Math.max(words * Math.max(more, 1), of + SIGN) + 2 * BESIDE);
 }

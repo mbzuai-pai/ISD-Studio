@@ -11,6 +11,7 @@ export function Finder({
 	onWords,
 	count,
 	onEnter,
+	onDown,
 }: {
 	field: RefObject<HTMLInputElement | null>;
 	/** "12,480 rows" */
@@ -19,12 +20,17 @@ export function Finder({
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
 	count: string | undefined;
-	/** To what was found. */
-	onEnter: () => void;
+	/** To what was found, or to the one before. */
+	onEnter: (way: 1 | -1) => void;
+	/** Into the table. */
+	onDown: () => void;
 }) {
 	return (
-		<div className="relative flex min-w-0 flex-1 items-center">
-			<Search aria-hidden className="absolute left-2 size-3.5 text-quiet" />
+		<div className="relative flex w-40 shrink-0 items-center @md:w-60">
+			<Search
+				aria-hidden
+				className="pointer-events-none absolute left-2 size-3.5 text-quiet"
+			/>
 			<input
 				ref={field}
 				type="text"
@@ -37,18 +43,23 @@ export function Finder({
 					if (event.key === "Escape" && words) {
 						event.stopPropagation();
 						onWords("");
-					} else if (event.key === "Enter" || event.key === "ArrowDown") {
+					} else if (event.nativeEvent.isComposing) {
+						// Enter takes what is being written then.
+					} else if (event.key === "Enter") {
 						event.preventDefault();
-						onEnter();
+						onEnter(event.shiftKey ? -1 : 1);
+					} else if (event.key === "ArrowDown") {
+						event.preventDefault();
+						onDown();
 					}
 				}}
 				className={cn(
 					"h-7 w-full min-w-0 rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
-					words && "pr-16",
+					words && "pr-17",
 				)}
 			/>
 			{words && (
-				<span className="absolute right-0.5 flex items-center text-quiet text-xs tabular-nums">
+				<span className="absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums">
 					{count}
 					<Button
 						variant="ghost"

@@ -19,12 +19,25 @@ import { type Column, isFound, nearTo, pieces } from "./table";
 import { BESIDE, NARROWEST, textOf, type WidthOf } from "./widths";
 
 /** From where to where it lies in the pane, as far as that is in sight. */
-export type Sides = { left: number; width: number };
+export type Sides = {
+	left: number;
+	width: number;
+	/** The edge of the pane, or the column that stays, cuts it there. */
+	isCutLeft: boolean;
+	isCutRight: boolean;
+};
+/** What is taken has one line round it, which each cell draws where it ends. */
+export type Ends = {
+	top: boolean;
+	right: boolean;
+	bottom: boolean;
+	left: boolean;
+};
 
-/** About what a letter takes, in pixels. */
-const LETTER = 8;
-/** Less than this of a column is no place for words. */
-const SEEN = 2 * BESIDE + 8;
+/** Less than this of a column is no place for words: a letter and "…". */
+const SEEN = 2 * BESIDE + 24;
+/** The sign of the order takes this too. */
+const SIGN = 18;
 
 /** What is shown of a cell, with what was looked for marked. */
 export function Marked({
@@ -53,8 +66,25 @@ export function Marked({
 	);
 }
 const Mark = ({ children }: { children: string }) => (
-	<mark className="rounded-xs bg-warning/35 text-inherit">{children}</mark>
+	<mark className="rounded-xs bg-warning/35 text-inherit forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none">
+		{children}
+	</mark>
 );
+
+const Line = ({ top, right, bottom, left }: Ends) =>
+	(top || right || bottom || left) && (
+		<i
+			aria-hidden
+			data-slot="table-line"
+			className={cn(
+				"pointer-events-none absolute inset-x-0 top-0 -bottom-px border-chalk/70 forced-colors:border-[CanvasText]",
+				top && "border-t",
+				right && "border-r",
+				bottom && "border-b",
+				left && "border-l",
+			)}
+		/>
+	);
 
 const TAKEN =
 	"bg-select-wash forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none";
@@ -67,6 +97,7 @@ export function Cell({
 	isCode,
 	isStill,
 	isTaken,
+	ends,
 	isHere,
 	find,
 	text,
@@ -80,6 +111,8 @@ export function Cell({
 	/** It stays in its place while the others go by under it. */
 	isStill: boolean;
 	isTaken: boolean;
+	/** Undefined for a cell that is taken alone. */
+	ends: Ends | undefined;
 	/** The keyboard is on it. */
 	isHere: boolean;
 	find: string | undefined;
@@ -94,7 +127,7 @@ export function Cell({
 	const hasRoom = !isNumber || !whole || widthOf(whole) <= room;
 	const shown =
 		whole && !isNumber
-			? nearTo(whole, find, Math.floor(room / LETTER))
+			? nearTo(whole, find, room, (text) => widthOf(text, isCode))
 			: hasRoom
 				? whole
 				: "…";
@@ -116,10 +149,12 @@ export function Cell({
 				isHere &&
 					(isTaken
 						? "outline-1 outline-quiet -outline-offset-1 group-focus/table:outline-2 group-focus/table:outline-chalk group-focus/table:-outline-offset-2"
-						: "group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2"),
+						: // It is not copied: nothing of it is filled.
+							"group-focus/table:outline-1 group-focus/table:outline-dashed group-focus/table:outline-quiet group-focus/table:-outline-offset-1 group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2"),
 			)}
 			style={{ left, width }}
 		>
+			{ends && <Line {...ends} />}
 			{width > SEEN &&
 				(text === undefined ? (
 					<i
@@ -141,6 +176,9 @@ export function Cell({
 	);
 }
 
+/** Not all of it is there, or nothing of it where a letter has no room. */
+export const isNameShort = (name: HTMLElement) =>
+	isCut(name) || !name.querySelector("[data-name]");
 export function Name({
 	id,
 	index,
@@ -152,6 +190,7 @@ export function Name({
 	isStill,
 	isHere,
 	isTaken,
+	ends,
 	order,
 	isAsked,
 	onPress,
@@ -170,6 +209,7 @@ export function Name({
 	isHere: boolean;
 	/** It is copied with what is taken. */
 	isTaken: boolean;
+	ends: Ends | undefined;
 	/** The rows are in the order of this column. */
 	order: "up" | "down" | undefined;
 	/** Or they will be, once they are here. */
@@ -180,7 +220,7 @@ export function Name({
 	const Arrow = order === "down" ? ArrowDown : ArrowUp;
 	const isSorted = order && !isAsked;
 	return (
-		<Tooltip content={name} when={isCut}>
+		<Tooltip content={name} when={isNameShort}>
 			<div
 				id={id}
 				role="columnheader"
@@ -202,9 +242,10 @@ export function Name({
 					isHere &&
 						"group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2",
 				)}
-				style={sides}
+				style={{ left: sides.left, width: sides.width }}
 			>
-				{sides.width > SEEN && (
+				{ends && <Line {...ends} />}
+				{sides.width > SEEN + SIGN && (
 					<>
 						<span data-name className="truncate">
 							<Marked shown={name} text={name} kind="text" find={find} />

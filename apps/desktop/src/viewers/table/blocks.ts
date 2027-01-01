@@ -5,6 +5,12 @@ import { columnsText, count, rowsText } from "./table";
 export type Place = { at: number; column: number };
 /** From the cell where it was begun to the one where it ends, and all between; or whole rows, or whole columns. */
 export type Block = { from: Place; to: Place; of?: "rows" | "columns" };
+/** From one cell to another, with the names where one of the two is a name. Along the names it is whole columns. */
+export const blockOf = (from: Place, to: Place): Block => ({
+	from,
+	to,
+	of: from.at < 0 && to.at < 0 ? "columns" : undefined,
+});
 export type Span = { top: number; foot: number; left: number; right: number };
 /** How many rows there are in this order, and how many columns. */
 export type Extent = { total: number; columns: number };
@@ -18,6 +24,22 @@ export const spanOf = (
 	left: of === "rows" ? 0 : Math.min(from.column, to.column),
 	right: of === "rows" ? columns - 1 : Math.max(from.column, to.column),
 });
+/** Where there is one column each cell is as wide as its row: then it is a cell. */
+export const isRows = (block: Block, extent: Extent) => {
+	const { left, right } = spanOf(block, extent);
+	return (
+		block.of === "rows" ||
+		(extent.columns > 1 && left === 0 && right === extent.columns - 1)
+	);
+};
+/** And where there is one row, as high as its column. */
+const isColumns = (block: Block, extent: Extent) => {
+	const { top, foot } = spanOf(block, extent);
+	return (
+		block.of === "columns" ||
+		(extent.total > 1 && top <= 0 && foot === extent.total - 1)
+	);
+};
 /** All of one is in the other. */
 export const isWithin = (one: Span, other: Span) =>
 	one.top >= other.top &&
@@ -33,19 +55,20 @@ export type Taken = {
 	columns: readonly number[];
 	rows: number;
 	cells: number;
-	/**
-	 * Of what it is made, by its shape and not by how somebody took it. Whole rows and whole columns are copied with the names, and the
-	 * names are shaded then.
-	 */
+	/** Of what it is made, by its shape and not by how somebody took it. */
 	of: "rows" | "columns" | "cells";
+	/** The names of these columns are copied too, and they are shaded then: as soon as there is a whole row, a whole column or a name. */
+	isNamed: boolean;
 };
 export function takenOf(
 	blocks: readonly Block[],
-	{ total, columns }: Extent,
+	extent: Extent,
 ): Taken | undefined {
-	const spans = blocks.map((block) => spanOf(block, { total, columns }));
-	if (spans.length === 0) return undefined;
-	const cuts = [...new Set(spans.flatMap(({ top, foot }) => [top, foot + 1]))];
+	const { columns } = extent;
+	const spans = blocks.map((block) => spanOf(block, extent));
+	const cuts = [
+		...new Set(spans.flatMap(({ top, foot }) => [Math.max(top, 0), foot + 1])),
+	];
 	cuts.sort((a, b) => a - b);
 	const among = (spans: readonly Span[]) =>
 		Array.from({ length: columns }, (_, column) => column).filter((column) =>
@@ -61,26 +84,24 @@ export function takenOf(
 			),
 		}))
 		.filter(({ columns }) => columns.length > 0);
-	// Where there is one column each cell is as wide as its row, and where there is one row as high as its column: then it is a cell.
-	const isRows = ({ of }: Block, i: number) =>
-		of === "rows" ||
-		(columns > 1 && spans[i].left === 0 && spans[i].right === columns - 1);
-	const isColumns = ({ of }: Block, i: number) =>
-		of === "columns" ||
-		(total > 1 && spans[i].top === 0 && spans[i].foot === total - 1);
+	if (parts.length === 0) return undefined;
+	const rows = blocks.map((block) => isRows(block, extent));
+	const whole = blocks.map((block) => isColumns(block, extent));
 	return {
 		parts,
-		columns: among(spans),
+		// A name of which no cell is left is not copied.
+		columns: among(spans.filter(({ foot }) => foot >= 0)),
 		rows: parts.reduce((all, { top, foot }) => all + foot - top + 1, 0),
 		cells: parts.reduce(
 			(all, { top, foot, columns }) => all + (foot - top + 1) * columns.length,
 			0,
 		),
-		of: blocks.every(isRows)
+		of: rows.every(Boolean)
 			? "rows"
-			: blocks.every(isColumns)
+			: whole.every(Boolean)
 				? "columns"
 				: "cells",
+		isNamed: blocks.some((_, i) => rows[i] || whole[i] || spans[i].top < 0),
 	};
 }
 
@@ -89,8 +110,8 @@ export const without = (
 	blocks: readonly Block[],
 	hole: Span,
 	extent: Extent,
-): Block[] =>
-	blocks.flatMap((block) => {
+): Block[] => {
+	const left = blocks.flatMap((block) => {
 		const span = spanOf(block, extent);
 		const [top, foot, left, right] = [
 			Math.max(span.top, hole.top),
@@ -121,6 +142,21 @@ export const without = (
 			...piece({ top, foot, left: right + 1, right: span.right }, columns),
 		];
 	});
+	// A name alone is nothing that is taken.
+	return left.some((block) => spanOf(block, extent).foot >= 0) ? left : [];
+};
+
+/** Rows by their places, as few blocks as it can be. */
+export function rowsAt(places: readonly number[], column: number): Block[] {
+	const all = [...new Set(places)].sort((a, b) => a - b);
+	const begins = all.filter((at, i) => i === 0 || all[i - 1] !== at - 1);
+	const ends = all.filter((at, i) => all[i + 1] !== at + 1);
+	return begins.map((at, i) => ({
+		from: { at, column },
+		to: { at: ends[i], column },
+		of: "rows",
+	}));
+}
 
 /** "3 rows", "2 columns", "24 cells". */
 export const sizeText = ({ of, rows, columns, cells }: Taken) =>

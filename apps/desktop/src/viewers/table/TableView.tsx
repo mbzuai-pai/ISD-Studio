@@ -32,24 +32,28 @@ import { barOf } from "../thumb";
 import { useWheel } from "../wheel";
 import {
 	type Block,
+	blockOf,
+	isRows,
 	isWithin,
 	type Place,
+	rowsAt,
 	sizeText,
 	spanOf,
 	takenOf,
 	without,
 } from "./blocks";
-import { Cell, Edge, Name } from "./Cell";
+import { Cell, Edge, isNameShort, Name, type Sides } from "./Cell";
 import { Finder } from "./Finder";
 import { Opened } from "./Opened";
 import { PAGE, Pages } from "./pages";
-import { Round } from "./Round";
 import {
 	columnsText,
 	copyOf,
+	count,
 	FORMED,
 	isFound,
 	lastBefore,
+	meant,
 	namedSo,
 	nameOf,
 	type Query,
@@ -66,6 +70,7 @@ import {
 	type Fit,
 	fits,
 	fitted,
+	keysOf,
 	NARROWEST,
 	numbersOf,
 	textOf,
@@ -85,6 +90,14 @@ const TYPES = 250;
 const REST = 400;
 /** So often the view goes on while a block is drawn beyond its edge, in ms. */
 const HELD = 30;
+/** So much faster it goes each second. */
+const FASTER = 2;
+/** So far the pointer may stray from where a name was pressed, in pixels, until that is a drag. */
+const STRAYS = 4;
+/** So many whole rows stay taken when others are looked for or the order is another one. */
+const KEPT_AT_MOST = 500;
+/** So much of a cell is told when somebody goes to it from the field. */
+const TOLD = 100;
 /** With a key a column gets wider by this, in pixels. */
 const WIDER = 16;
 
@@ -133,6 +146,7 @@ export function TableView({
 		widthOf: () => 0,
 	});
 	const { widths } = fit;
+	const keys = useMemo(() => keysOf(columns), [columns]);
 	/** How wide somebody has made a column. */
 	const own = useRef(new Map(start?.widths));
 	useLayoutEffect(() => {
@@ -198,7 +212,16 @@ export function TableView({
 	/** Whoever pressed Enter in the field wants to be at what was found. */
 	const goes = useRef(false);
 	/** Where somebody was before they looked for something, and in which order. */
-	const before = useRef<Where & { query: Query; place: Place }>(undefined);
+	const before = useRef<
+		Where & {
+			query: Query;
+			place: Place;
+			/** What was taken, unless something else has been taken since. */
+			blocks?: readonly Block[];
+		}
+	>(undefined);
+	/** Rows that are taken and are not among those that were found, by their numbers in the file. */
+	const away = useRef<readonly number[]>([]);
 	/** They have gone to one of the rows that were found. */
 	const isAt = useRef(false);
 	/** What came, to be shown in the view as it is by then and not as it was when it was asked for. */
@@ -207,28 +230,47 @@ export function TableView({
 		page: TablePage;
 		names: readonly number[];
 		/** Where one goes back to, where that is known. */
-		back?: Where & { place: Place };
+		back?: Where & { place: Place; blocks?: readonly Block[] };
+		/** The rows that stay taken, and those of them that are not here. */
+		rows: readonly Block[];
+		away: readonly number[];
 	}>();
+	/** The rows that are taken, by their numbers in the file. */
+	const rowsTaken = async () => {
+		const own = blocks.filter((block) => isRows(block, extent));
+		const all = takenOf(own, extent);
+		if (!all) return away.current;
+		if (all.rows + away.current.length > KEPT_AT_MOST) return [];
+		const numbers = [...away.current];
+		for (const { top, foot } of all.parts)
+			for (const { row } of await pages.all(top, foot, [])) numbers.push(row);
+		return [...new Set(numbers)];
+	};
 	const asks = async (next: Query, back?: Where & { place: Place }) => {
 		isLast.current = next;
 		setAsked(next);
 		setFailed(undefined);
 		if (!query.find && !named && next.find)
-			before.current = { query, top, left, place };
+			before.current = { query, top, left, place, blocks };
 		// Whoever has gone to a row that was found, and looks at all of them again, stays with it.
 		const row =
 			query.find && !next.find && isAt.current
 				? pages.rowAt(place.at)?.row
 				: undefined;
+		const isAll = taken?.of === "rows" && taken.rows === total;
 		const gets = async (query: Query, row?: number) => {
 			const from = row === undefined ? { from: 0 } : { row };
-			const page = await read({ ...from, limit: PAGE, ...query });
+			const wanted = places.length > 0 ? { places } : {};
+			const page = await read({ ...from, ...wanted, limit: PAGE, ...query });
 			if (page.ref.uri !== first.ref.uri) becomesOther.current(next);
 			return isLast.current === next && page.ref.uri === first.ref.uri
 				? page
 				: undefined;
 		};
+		let places: readonly number[] = [];
 		try {
+			places = await rowsTaken();
+			if (isLast.current !== next) return;
 			let now = next;
 			let page = await gets(next, row);
 			if (!page) return;
@@ -252,11 +294,20 @@ export function TableView({
 					: undefined,
 			);
 			setPages(open(now, page));
+			const at = places.map((_, i) => page?.places?.[i] ?? null);
+			const isSame = isAll && now.find === query.find;
 			setLanding({
 				query: now,
 				page,
 				names,
 				back: back ?? (isBack ? was : undefined),
+				rows: isSame
+					? blocks
+					: rowsAt(
+							at.filter((at) => at !== null),
+							place.column,
+						),
+				away: isSame ? [] : places.filter((_, i) => at[i] === null),
 			});
 			tells(
 				names.length > 0
@@ -281,17 +332,17 @@ export function TableView({
 		const { query, page, names, back } = landing;
 		const { at } = page;
 		isAt.current = at !== null;
+		forgets();
 		// Whole columns are the same columns, whichever rows are shown.
-		const kept = blocks.filter(({ of }) => of === "columns");
+		const kept = [
+			...blocks.filter(({ of }) => of === "columns"),
+			...(page.total > 0 ? landing.rows : []),
+		];
+		away.current = landing.away;
 		if (at !== null) {
 			const to = { at, column: place.column };
-			const of = blocks.at(-1)?.of;
 			setPlace(to);
-			setBlocks(
-				kept.length > 0
-					? kept
-					: [{ from: to, to, of: of === "rows" ? of : undefined }],
-			);
+			setBlocks(kept.length > 0 ? kept : [{ from: to, to }]);
 			setTop(at * ROW - room.height / 2);
 		} else {
 			const isOnNames =
@@ -300,7 +351,8 @@ export function TableView({
 				at: isOnNames ? -1 : (back?.place.at ?? 0),
 				column: names[0] ?? (back ?? { place }).place.column,
 			});
-			setBlocks(kept);
+			if (back?.blocks) away.current = [];
+			setBlocks(back?.blocks ?? kept);
 			setTop(back?.top ?? 0);
 			if (back) setLeft(back.left);
 		}
@@ -395,6 +447,7 @@ export function TableView({
 		};
 		setTop(next.top);
 		setLeft(next.left);
+		moves();
 		if (next.top === top && next.left === left) return false;
 		setOpened(undefined);
 		return true;
@@ -413,23 +466,20 @@ export function TableView({
 	};
 
 	const setWidth = (column: number, width: number) => {
-		own.current.set(columns[column].name, width);
+		own.current.set(keys[column], width);
 		setFit((fit) => ({
 			...fit,
 			widths: fit.widths.map((one, i) => (i === column ? width : one)),
 		}));
 	};
-	/** As wide as the longest cell that is here, and not wider than the pane. */
+	/** As wide as its cells need, and not wider than the pane. */
 	const fitsTo = (column: number) => {
 		const at = grid.current;
 		if (!at) return;
-		const texts = lines.map((at) =>
-			textOf(pages.rowAt(at)?.cells[column] ?? "", columns[column].kind),
-		);
 		const width = fits(
 			at,
-			nameOf(columns, column),
-			texts,
+			columns[column],
+			pages.here().map(({ cells }) => cells[column]),
 			fit.codes.has(column),
 		);
 		const most = Math.max(room.width - stays, NARROWEST);
@@ -444,42 +494,106 @@ export function TableView({
 	/** The last one is the one that goes on with Shift. */
 	const [blocks, setBlocks] = useState<readonly Block[]>([]);
 	const spans = blocks.map((block) => spanOf(block, extent));
-	/** Two blocks can have become the same one: it has one line round it. */
-	const lineOf = new Map(
-		spans.map((span) => [Object.values(span).join(" "), span]),
-	);
 	const taken = useMemo(() => takenOf(blocks, extent), [blocks, extent]);
 	/** One cell alone is where somebody was last, and does not count where they take rows or columns. */
-	const isLone = taken?.of === "cells" && taken.cells === 1;
+	const isLone = taken?.of === "cells" && taken.cells === 1 && !taken.isNamed;
+	/** What is being drawn, and how it was before. */
 	const held = useRef<{
 		pointer: number;
 		blocks: readonly Block[];
 		place: Place;
+		away: readonly number[];
+		before: readonly Block[] | undefined;
+		/** This is let go of, from here on. */
+		hole?: Block;
 	}>(undefined);
+	/** A name that was pressed: if the pointer leaves it, that is a drag. */
+	const pressed = useRef<{
+		pointer: number;
+		x: number;
+		y: number;
+		column: number;
+		isMore: boolean;
+	}>(undefined);
+	const wasDrawn = useRef(false);
 	const [isDragged, setDragged] = useState(false);
 	const pointer = useRef({ x: 0, y: 0 });
 	/** With keys: the next block is taken beside the others, and not instead of them. */
 	const adds = useRef(false);
+	/** Something was let go of: with Shift a new block begins there, and the others stay as they are. */
+	const isAnew = useRef(false);
+	const moves = () => {
+		// That an order could not be made is old news by then.
+		if (failed && !isOff) setFailed(undefined);
+	};
+	/** All that is taken from now on. */
 	const takes = (next: readonly Block[], to = next.at(-1)?.to) => {
 		setBlocks(next);
 		forgets();
+		moves();
+		setOpened(undefined);
+		isAnew.current = false;
+		if (before.current) before.current.blocks = undefined;
 		if (to) {
 			setPlace(to);
-			isAt.current = true;
+			isAt.current = to.at >= 0;
 		}
 		const size = takenOf(next, extent);
 		// Of one cell it is said what stands in it.
 		if (size && (size.cells > 1 || size.of !== "cells"))
-			tellsLater(`${sizeText(size)} taken`);
+			tellsLater(
+				`${sizeText(size)} selected${size.of === "cells" && size.isNamed ? ", with the names" : ""}`,
+			);
 		else clearTimeout(rests.current);
+	};
+	/** This alone, or nothing. */
+	const takesOnly = (next?: Block, to?: Place) => {
+		away.current = [];
+		takes(next ? [next] : [], to ?? next?.to);
+	};
+	/** The last block up to there; or, where something was let go of, one from the cell with the keys. */
+	const reaches = (to: Place) => {
+		const last = adds.current || isAnew.current ? undefined : blocks.at(-1);
+		const from = last?.from ?? (place.at < 0 && to.at >= 0 ? to : place);
+		takes([
+			...(last ? blocks.slice(0, -1) : blocks),
+			last?.of === "rows"
+				? { ...last, to: { at: Math.max(to.at, 0), column: to.column } }
+				: blockOf(from, to),
+		]);
+		adds.current = false;
+	};
+	const letsGo = (from: readonly Block[], hole: Block) => {
+		const span = spanOf(hole, extent);
+		// A whole column goes with its name.
+		const top = hole.of === "columns" ? -1 : span.top;
+		takes(without(from, { ...span, top }, extent), hole.to);
+		isAnew.current = true;
 	};
 	/** Another block beside those there are; or, where all of it is taken already, those without it. Whether it was added. */
 	const toggles = (next: Block) => {
 		const span = spanOf(next, extent);
 		const isTaken = spans.some((one) => isWithin(span, one));
-		if (isTaken) takes(without(blocks, span, extent), next.to);
+		if (isTaken) letsGo(blocks, next);
 		else takes(next.of && isLone ? [next] : [...blocks, next]);
 		return !isTaken;
+	};
+	const isTakenAt = ({ at, column }: Place) =>
+		at < 0
+			? taken?.isNamed && taken.columns.includes(column)
+			: spans.some((span) =>
+					isWithin({ top: at, foot: at, left: column, right: column }, span),
+				);
+	/** Where the line round all that is taken goes along a cell or a name. */
+	const endsOf = ({ at, column }: Place, sides: Sides) => {
+		if (isLone || !isTakenAt({ at, column })) return undefined;
+		return {
+			top: at < 0 || !isTakenAt({ at: at - 1, column }),
+			right: !sides.isCutRight && !isTakenAt({ at, column: column + 1 }),
+			// Under the names are the first rows that are seen.
+			bottom: !isTakenAt({ at: at < 0 ? rows.from : at + 1, column }),
+			left: !sides.isCutLeft && !isTakenAt({ at, column: column - 1 }),
+		};
 	};
 	const placeAt = ({ x, y }: { x: number; y: number }): Place => {
 		const beside = clamp(x - numbers, 0, Math.max(room.width - 1, 0));
@@ -495,25 +609,42 @@ export function TableView({
 			),
 		};
 	};
+	/** The place for a drag: one that began on a name can go along the names. */
+	const reached = (at: { x: number; y: number }, isNamed: boolean) =>
+		isNamed && at.y < HEAD
+			? { at: -1, column: placeAt(at).column }
+			: placeAt(at);
+	const isFromName = () =>
+		(held.current?.hole ?? blocks.at(-1))?.from.at === -1;
 	const stretches = () => {
+		if (!held.current) return;
+		const { hole } = held.current;
+		const to = reached(pointer.current, isFromName());
+		if (hole) return letsGo(held.current.blocks, { ...hole, to });
 		const last = blocks.at(-1);
-		if (held.current && last)
-			takes([
-				...blocks.slice(0, -1),
-				{ ...last, to: placeAt(pointer.current) },
-			]);
+		if (!last) return;
+		takes([
+			...blocks.slice(0, -1),
+			last.of === "rows" ? { ...last, to } : blockOf(last.from, to),
+		]);
 	};
+	/** So often it has gone on beyond an edge. */
+	const times = useRef(0);
 	const goesOn = useEffectEvent(() => {
 		const { x, y } = pointer.current;
-		// The further out, the faster.
+		// The further out, the faster; and the longer it is held there, since a screen has an edge too.
+		const faster = 1 + Math.floor((times.current * HELD * FASTER) / 1000);
 		const along = (at: number, from: number, to: number) => {
 			const beyond = at < from ? from - at : at > to ? to - at : 0;
-			return Math.sign(beyond) * ROW * Math.ceil(Math.abs(beyond) / 40);
+			const steps = Math.ceil(Math.abs(beyond) / 40) * faster;
+			return Math.sign(beyond) * ROW * steps;
 		};
-		const right = blocks.at(-1)?.of
-			? 0
-			: along(x, numbers + stays, numbers + room.width);
-		const down = along(y, HEAD, HEAD + room.height);
+		const { of } = held.current?.hole ?? blocks.at(-1) ?? {};
+		const right =
+			of === "rows" ? 0 : along(x, numbers + stays, numbers + room.width);
+		const down =
+			isFromName() && y < HEAD ? 0 : along(y, HEAD, HEAD + room.height);
+		times.current = right || down ? times.current + 1 : 0;
 		// What is taken goes with it at once: the button may be let go before the next time.
 		if (right || down) flushSync(() => pan(right, down));
 	});
@@ -539,12 +670,41 @@ export function TableView({
 	/** On a Mac that is the other button. */
 	const isOtherButton = (event: { ctrlKey: boolean }) =>
 		event.ctrlKey && detectPlatform() === "mac";
+	const holds = (pointerId: number, hole?: Block) => {
+		grid.current?.setPointerCapture(pointerId);
+		held.current = {
+			pointer: pointerId,
+			blocks,
+			place,
+			away: away.current,
+			before: before.current?.blocks,
+			hole,
+		};
+		times.current = 0;
+		setDragged(true);
+	};
+	const letsGoOf = (hole: Block) => {
+		if (held.current) held.current.hole = hole;
+	};
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0 || held.current || isOtherButton(event)) return;
 		const at = pointOf(event);
-		if (at.y < HEAD || isOff) return;
-		adds.current = false;
-		if (!isOnRows(at)) return takes([]);
+		wasDrawn.current = false;
+		if (isOff || total === 0) return;
+		if (at.y < HEAD) {
+			const isEdge = (event.target as Element).closest(
+				"[data-slot=table-edge]",
+			);
+			if (!isEdge && !event.shiftKey && at.x >= numbers)
+				pressed.current = {
+					pointer: event.pointerId,
+					...at,
+					column: placeAt(at).column,
+					isMore: isMod(event),
+				};
+			return;
+		}
+		if (!isOnRows(at)) return takesOnly();
 		const to = placeAt(at);
 		const of = at.x < numbers ? "rows" : undefined;
 		const next = {
@@ -552,60 +712,76 @@ export function TableView({
 			to: of ? { at: to.at, column: place.column } : to,
 			of,
 		} as const;
-		const last = blocks.at(-1);
-		if (event.shiftKey)
-			takes([
-				...blocks.slice(0, -1),
-				{
-					...next,
-					from: last?.from ?? (place.at < 0 ? to : place),
-				},
-			]);
-		else if (isMod(event)) {
-			// A press that lets something go draws nothing.
-			if (!toggles(next)) return;
-		} else takes([next]);
-		event.currentTarget.setPointerCapture(event.pointerId);
 		pointer.current = at;
-		held.current = { pointer: event.pointerId, blocks, place };
-		setDragged(true);
+		holds(event.pointerId);
+		if (event.shiftKey) {
+			if (of && blocks.at(-1)?.of !== "rows")
+				takes([
+					...blocks.slice(0, -1),
+					{ ...next, from: blocks.at(-1)?.from ?? place },
+				]);
+			else reaches(next.to);
+		} else if (!isMod(event)) takesOnly(next);
+		// What is taken already is let go of, as far as it is drawn.
+		else if (!toggles(next)) letsGoOf(next);
+		adds.current = false;
 	};
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-		if (event.pointerId !== held.current?.pointer) return;
-		// The button was let go where nobody was told of it.
-		if (event.buttons === 0) return lets();
+		const name = pressed.current;
+		if (event.buttons === 0) {
+			pressed.current = undefined;
+			// The button was let go where nobody was told of it.
+			if (event.pointerId === held.current?.pointer) lets();
+			return;
+		}
 		pointer.current = pointOf(event);
-		stretches();
+		if (name && event.pointerId === name.pointer) {
+			const { x, y } = pointer.current;
+			if (Math.hypot(x - name.x, y - name.y) < STRAYS) return;
+			const from = { at: -1, column: name.column };
+			const to = reached(pointer.current, true);
+			if (to.at < 0 && to.column === name.column) return;
+			pressed.current = undefined;
+			wasDrawn.current = true;
+			holds(event.pointerId);
+			if (name.isMore) takes([...blocks, blockOf(from, to)]);
+			else takesOnly(blockOf(from, to));
+			return;
+		}
+		if (event.pointerId === held.current?.pointer) stretches();
 	};
 	const lets = () => {
 		held.current = undefined;
+		pressed.current = undefined;
 		setDragged(false);
 	};
 	const takesAll = () => {
 		if (total === 0 || isOff) return;
 		const last = { at: total - 1, column: columns.length - 1 };
 		// The keys go on from where they were.
-		takes([{ from: last, to: { at: 0, column: 0 }, of: "rows" }], {
-			at: Math.max(place.at, 0),
-			column: place.column,
-		});
+		takesOnly(
+			{ from: last, to: { at: 0, column: 0 }, of: "rows" },
+			{ at: Math.max(place.at, 0), column: place.column },
+		);
 	};
 	const takesColumn = (column: number, isFurther: boolean) => {
 		if (total === 0) return;
-		const from = { at: 0, column };
-		const last = blocks.at(-1);
-		if (isFurther && last?.of === "columns")
-			takes([...blocks.slice(0, -1), { ...last, to: from }]);
-		else toggles({ from, to: from, of: "columns" });
 		// The keys are on its name, and go on to the next one from there.
-		setPlace({ at: -1, column });
+		const to = { at: -1, column };
+		const last = blocks.at(-1);
+		if (isFurther && last && !isAnew.current)
+			takes([
+				...blocks.slice(0, -1),
+				blockOf({ at: -1, column: last.from.column }, to),
+			]);
+		else toggles(blockOf(to, to));
 	};
 	const sorts = (column: number) => {
 		setPlace({ at: -1, column });
 		void asks(turned(asked ?? query, column));
 	};
 	const onName = (event: MouseEvent, column: number) => {
-		if (isOtherButton(event)) return;
+		if (isOtherButton(event) || wasDrawn.current) return;
 		if (isMod(event) || event.shiftKey) takesColumn(column, event.shiftKey);
 		else sorts(column);
 	};
@@ -623,6 +799,11 @@ export function TableView({
 			(words && words.scrollWidth > words.clientWidth)
 		);
 	};
+	/** It is the cell with the keys, and no other: what is read is what is copied. */
+	const isOpened =
+		opened?.at === place.at &&
+		opened.column === place.column &&
+		inSight.includes(place.column);
 	const opens = ({ at, column }: Place) => {
 		setOpened({ at, column });
 		if (!pages.rowAt(at)?.cut?.includes(column)) return;
@@ -642,7 +823,7 @@ export function TableView({
 		if (!opened) return;
 		const to = { at: opened.at + by, column: opened.column };
 		if (to.at < 0 || to.at >= total) return;
-		takes([{ from: to, to }]);
+		takesOnly({ from: to, to });
 		shows(to);
 		opens(to);
 	};
@@ -651,13 +832,13 @@ export function TableView({
 	const { copies, forgets, isCopied, isCopying } = useCopying();
 	const copy = () => {
 		if (isOff) return onSay("Not copied: other rows are on their way.");
-		const one = place.at < 0 ? [] : [{ from: place, to: place }];
-		const all = taken ?? takenOf(one, extent);
-		if (!all) return;
+		const all = taken;
+		if (!all) return onSay("Not copied: nothing is selected.");
 		if (all.rows * all.columns.length > COPIED_AT_MOST)
 			return onSay(
 				`Not copied: that is more than the clipboard takes (${COPIED_AT_MOST.toLocaleString("en-US")} cells).`,
 			);
+		let signs = 0;
 		const makes = async () => {
 			const rows: string[][] = [];
 			for (const { top, foot, columns } of all.parts)
@@ -667,12 +848,17 @@ export function TableView({
 							columns.includes(column) ? cells[column] : "",
 						),
 					);
-			const { text, html = "" } = copyOf(
-				all.of === "cells"
-					? undefined
-					: all.columns.map((column) => columns[column].name),
+			const {
+				text,
+				html = "",
+				quoted,
+			} = copyOf(
+				all.isNamed
+					? all.columns.map((column) => columns[column].name)
+					: undefined,
 				rows,
 			);
+			signs = quoted;
 			return {
 				"text/plain": new Blob([text], { type: "text/plain" }),
 				"text/html": new Blob([html], { type: "text/html" }),
@@ -680,7 +866,15 @@ export function TableView({
 		};
 		const isFormed = all.rows * all.columns.length <= FORMED;
 		copies(["text/plain", ...(isFormed ? ["text/html"] : [])], makes).then(
-			(isCopied) => isCopied && tells(`${sizeText(all)} copied`),
+			(isCopied) => {
+				if (!isCopied) return;
+				tells(`${sizeText(all)} copied`);
+				// It is not as in the file any more.
+				if (signs > 0)
+					onSay(
+						`Copied with a ' before ${count(signs, "cell")}, or a spreadsheet would work ${signs === 1 ? "it" : "them"} out.`,
+					);
+			},
 			(error: Error) => onSay(error.message),
 		);
 	};
@@ -694,7 +888,7 @@ export function TableView({
 		);
 	/** Whether something is asked for now that was not before. */
 	const looks = () => {
-		const find = words.trim() || undefined;
+		const find = meant(words) || undefined;
 		const now = asked ?? query;
 		if (find === (asked ? now.find : (named?.find ?? now.find))) {
 			setFailed(undefined);
@@ -716,9 +910,23 @@ export function TableView({
 		const timer = setTimeout(() => looksNow(), TYPES);
 		return () => clearTimeout(timer);
 	}, [words]);
-	const goesTo = (to: Place) => {
-		takes([{ from: to, to }]);
+	const goesTo = (to: Place, row = pages.rowAt(to.at)) => {
+		const isRead = isOpened;
+		takesOnly({ from: to, to });
 		shows(to);
+		if (isRead) opens(to);
+		// Whoever listens is still in the field.
+		if (document.activeElement === field.current)
+			tells(
+				[
+					nameOf(columns, to.column),
+					textOf(
+						row?.cells[to.column].slice(0, TOLD) ?? "",
+						columns[to.column].kind,
+					),
+					`${(to.at + 1).toLocaleString("en-US")} of ${rowsText(total)}`,
+				].join(", "),
+			);
 	};
 	const goesToFirst = (
 		{ find }: Query,
@@ -751,25 +959,33 @@ export function TableView({
 		const to = (at + way + total) % total;
 		try {
 			const [row] = await pages.all(to, to, []);
-			goesTo({ at: to, column: hitsIn(row, find).at(way > 0 ? 0 : -1) ?? 0 });
+			const column = hitsIn(row, find).at(way > 0 ? 0 : -1) ?? 0;
+			goesTo({ at: to, column }, row);
 		} catch (error) {
 			onSay((error as Error).message);
 		}
 	};
-	/** What was found is where the keys go on; and where they are there already, the next one. */
-	const onEnter = () => {
-		grid.current?.focus({ preventScroll: true });
-		goes.current = true;
-		if (looks() || asked) return;
-		goes.current = false;
+	/** Whether the keys are on something that was found. */
+	const isOnOne = () => {
 		const row = pages.rowAt(place.at);
-		const isOnOne =
+		return (
 			isAt.current &&
 			(named
 				? named.columns.includes(place.column)
-				: row && query.find && hitsIn(row, query.find).includes(place.column));
-		if (isOnOne) void goesFurther(1);
-		else goesToFirst(query, pages.rowAt(0), named?.columns ?? []);
+				: row && query.find && hitsIn(row, query.find).includes(place.column))
+		);
+	};
+	/** From the field to what was found; and where somebody is there already, to the next one. */
+	const onEnter = (way?: 1 | -1) => {
+		goes.current = true;
+		if (looks() || asked) return;
+		goes.current = false;
+		if (!isOnOne()) goesToFirst(query, pages.rowAt(0), named?.columns ?? []);
+		else if (way) void goesFurther(way);
+	};
+	const onDown = () => {
+		if (words.trim()) onEnter();
+		grid.current?.focus({ preventScroll: true });
 	};
 	const marked = named?.find ?? query.find;
 	/** A row was found by something that is not here of it: then it is read as a whole. */
@@ -786,24 +1002,36 @@ export function TableView({
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		const { key, shiftKey, altKey } = event;
 		if (event.nativeEvent.isComposing) return;
+		const isField = event.target === field.current;
+		const isMarked = getSelection()?.isCollapsed === false;
+		if (event.target === event.currentTarget) {
+			// Somebody has marked words over the table: they are copied as anywhere, and any other key goes on in it.
+			if (isMarked && isMod(event)) return;
+			grid.current?.focus({ preventScroll: true });
+		}
 		const does = (what: () => void) => {
 			event.preventDefault();
 			what();
 		};
-		const isHere = event.target === grid.current;
+		const isHere =
+			event.target === grid.current || event.target === event.currentTarget;
 		const { at, column } = place;
 		if (held.current && key === "Escape") {
 			// It is as it was before the press.
-			const { blocks, place } = held.current;
+			const was = held.current;
 			event.stopPropagation();
 			return does(() => {
 				lets();
-				takes(blocks, place);
+				takes(was.blocks, was.place);
+				away.current = was.away;
+				if (before.current) before.current.blocks = was.before;
 			});
 		}
 		if (altKey) {
-			if (!isHere || at >= 0 || !/^Arrow(Left|Right)$/.test(key)) return;
+			if (!isHere || !/^Arrow(Left|Right)$/.test(key)) return;
+			// In a page the same key goes back to the one before.
 			return does(() => {
+				if (at >= 0) return;
 				const by = key === "ArrowLeft" ? -WIDER : WIDER;
 				const width = Math.max(widths[column] + by, NARROWEST);
 				setWidth(column, width);
@@ -820,8 +1048,14 @@ export function TableView({
 					field.current?.focus();
 					field.current?.select();
 				});
+			// In the field it copies what was found, unless something is marked there.
+			const isFree =
+				isField &&
+				event.target instanceof HTMLInputElement &&
+				event.target.selectionStart === event.target.selectionEnd;
+			if (key.toLowerCase() === "c" && (isHere || (isFree && taken)))
+				return does(copy);
 			if (!isHere) return;
-			if (key.toLowerCase() === "c") return does(copy);
 			if (key.toLowerCase() === "a") return does(takesAll);
 		}
 		if (!isHere) return;
@@ -830,7 +1064,7 @@ export function TableView({
 		// On a Mac both keys are used for this one.
 		const isEnd = isFar || event.ctrlKey;
 		const ways: { [key: string]: Place | undefined } = {
-			ArrowUp: { at: isFar ? 0 : at - 1, column },
+			ArrowUp: { at: isFar && at > 0 ? 0 : at - 1, column },
 			ArrowDown: { at: isFar ? last.at : at + 1, column },
 			ArrowLeft: { at, column: isFar ? 0 : column - 1 },
 			ArrowRight: { at, column: isFar ? last.column : column + 1 },
@@ -840,36 +1074,23 @@ export function TableView({
 			End: { at: isEnd ? last.at : at, column: last.column },
 		};
 		const way = ways[key];
+		const isHigh = at < 0 || key === "ArrowUp";
 		if (way)
 			return does(() => {
-				// Over the first row are the names, which put the rows in order.
+				// Over the first row are the names. What moves over them without a name is not wanted there.
 				const to = {
-					at: clamp(way.at, shiftKey && total > 0 ? 0 : -1, last.at),
+					at: clamp(way.at, isHigh ? -1 : 0, last.at),
 					column: clamp(way.column, 0, last.column),
 				};
-				const was = adds.current ? undefined : blocks.at(-1);
-				// Along the names whole columns are taken further.
-				if (shiftKey && at < 0 && was?.of === "columns") {
-					brings(to.column);
-					return takesColumn(to.column, true);
-				}
 				shows(to);
 				// The first column may be in sight all the time: whoever goes there wants to see what is beside it.
 				if (to.column === 0 && /Home|ArrowLeft/.test(key)) setLeft(0);
-				if (to.at < 0 || isOff || (adds.current && !shiftKey)) {
-					// From one name to the next the columns stay taken.
-					if (to.at < 0 && at >= 0 && !adds.current) takes([]);
-					return setPlace(to);
-				}
-				if (!shiftKey) return takes([{ from: to, to }]);
-				// A block that is added begins where the keys are.
-				const from = was?.from ?? place;
-				const next = { from: from.at < 0 ? to : from, to, of: was?.of };
-				takes([
-					...(was ? blocks.slice(0, -1) : adds.current ? blocks : []),
-					next,
-				]);
-				adds.current = false;
+				if (isOff) return setPlace(to);
+				if (shiftKey && total > 0) return reaches(to);
+				// From one name to the next the columns stay taken.
+				if (to.at < 0 && at >= 0 && !adds.current) takesOnly();
+				if (to.at < 0 || adds.current) return setPlace(to);
+				takesOnly({ from: to, to });
 			});
 		if (key === "F8" && shiftKey)
 			return does(() => {
@@ -878,7 +1099,7 @@ export function TableView({
 			});
 		if (isOff) return;
 		if (key === " " && shiftKey && at >= 0)
-			return does(() => takes([{ from: place, to: place, of: "rows" }]));
+			return does(() => takesOnly({ from: place, to: place, of: "rows" }));
 		// A Mac may have that key for itself, so there is a second one.
 		if ((key === " " && event.ctrlKey) || (key === "Enter" && isFar && at < 0))
 			return does(() => takesColumn(column, shiftKey));
@@ -894,7 +1115,8 @@ export function TableView({
 		if (key === "Escape" && (blocks.length > 0 || words)) {
 			event.stopPropagation();
 			adds.current = false;
-			does(() => (blocks.length > 0 ? takes([]) : setWords("")));
+			// One cell alone is only where somebody is.
+			does(() => (words && (isLone || !taken) ? setWords("") : takesOnly()));
 		}
 	};
 
@@ -905,7 +1127,12 @@ export function TableView({
 		const from = numbers + begins[column] - (isStill ? 0 : left);
 		const least = Math.max(from, sight[0] + (isStill ? 0 : stays));
 		const until = Math.min(from + widths[column], sight[1]);
-		return { left: least, width: Math.max(until - least, 0) };
+		return {
+			left: least,
+			width: Math.max(until - least, 0),
+			isCutLeft: least > from,
+			isCutRight: until < from + widths[column],
+		};
 	};
 	const isPlaceShown =
 		inSight.includes(place.column) &&
@@ -921,29 +1148,67 @@ export function TableView({
 	useEffect(() => {
 		wasShown.current = isPlaceShown;
 	});
-	const [hasKeys, setHasKeys] = useState(false);
+	/** Only what is copied stands over the table; and a name, where its place has no room for it. */
+	const isPlaceTaken = place.at >= 0 && isTakenAt(place);
+	const [isNameCut, setNameCut] = useState(false);
+	// As it is drawn now.
+	useLayoutEffect(() => {
+		const name = document.getElementById(cellId(place));
+		setNameCut(place.at < 0 && name !== null && isNameShort(name));
+	});
 	const why = failed?.why ?? failure;
+	const openedRow = opened && pages.rowAt(opened.at);
+	/** The rest of it is on its way. */
+	const isPart =
+		opened !== undefined &&
+		opened.whole === undefined &&
+		(!openedRow || openedRow.cut?.includes(opened.column));
 	const openedText =
-		opened?.whole ?? (opened && pages.rowAt(opened.at)?.cells[opened.column]);
+		opened?.whole ?? (opened && openedRow?.cells[opened.column]);
 	return (
 		<section
 			aria-label="Table"
+			// Words over the table can be marked: then the keys still go to it.
+			tabIndex={-1}
 			onKeyDown={onKeyDown}
-			className="flex h-full min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink"
+			className="@container flex h-full min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink outline-none"
 		>
-			<div className="flex min-h-11 flex-wrap items-center gap-x-3 py-1 pr-2 pl-3">
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: a press beside what is in it leaves the keys in the table */}
+			<div
+				className="flex min-h-11 flex-wrap items-center gap-x-3 py-1 pr-2 pl-3"
+				onMouseDown={(event) => {
+					const at = event.target as Element;
+					if (
+						at.closest("input, button, [tabindex='0'], [data-slot=table-whole]")
+					)
+						return;
+					event.preventDefault();
+					grid.current?.focus({ preventScroll: true });
+				}}
+			>
 				{title && <div className="min-w-0 grow basis-48">{title}</div>}
-				{(blocks.length > 0 || hasKeys) && (
+				<div className="flex min-w-0 grow basis-96 items-center gap-2">
 					<Whole
 						kind={place.at < 0 ? "text" : columns[place.column].kind}
 						isCode={place.at >= 0 && fit.codes.has(place.column)}
+						isAway={!isPlaceShown}
+						isOne={isLone}
 					>
-						{place.at < 0
-							? columns[place.column].name
-							: pages.rowAt(place.at)?.cells[place.column]}
+						{isPlaceTaken
+							? pages.rowAt(place.at)?.cells[place.column]
+							: isNameCut
+								? columns[place.column].name
+								: undefined}
 					</Whole>
-				)}
-				<div className="ml-auto flex min-w-44 max-w-64 flex-1 items-center gap-1">
+					<CopyTool
+						label={taken ? `Copy ${sizeText(taken)}` : "Copy"}
+						size={taken && !isLone ? sizeText(taken) : undefined}
+						isCopied={isCopied}
+						isCopying={isCopying}
+						className={cn(!taken && !isCopying && !isCopied && "invisible")}
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={copy}
+					/>
 					{first.rows_in_file > 0 && (
 						<Finder
 							field={field}
@@ -958,20 +1223,13 @@ export function TableView({
 									: undefined
 							}
 							onEnter={onEnter}
+							onDown={onDown}
 						/>
 					)}
-					<CopyTool
-						label={taken ? `Copy ${sizeText(taken)}` : "Copy"}
-						isCopied={isCopied}
-						isCopying={isCopying}
-						className={cn(!taken && !isCopying && !isCopied && "invisible")}
-						onMouseDown={(event) => event.preventDefault()}
-						onClick={copy}
-					/>
 				</div>
 			</div>
 			<Popover
-				open={opened !== undefined}
+				open={isOpened}
 				onOpenChange={(isOpen) => !isOpen && setOpened(undefined)}
 			>
 				<div ref={frame} className="relative min-h-0 flex-1">
@@ -983,12 +1241,18 @@ export function TableView({
 						aria-label={name}
 						aria-readonly
 						aria-rowcount={total + 1}
-						aria-colcount={columns.length}
+						aria-colcount={columns.length + 1}
+						aria-busy={isLate || undefined}
 						aria-multiselectable
 						aria-activedescendant={isPlaceShown ? cellId(place) : undefined}
 						tabIndex={0}
-						onFocus={() => setHasKeys(true)}
-						onBlur={() => setHasKeys(false)}
+						onFocus={() => {
+							// Who comes with the keys is on a cell, as in a spreadsheet.
+							const isByKeys =
+								!document.documentElement.matches("[data-pointer]");
+							if (isByKeys && !isOff && blocks.length === 0 && place.at >= 0)
+								setBlocks([{ from: place, to: place }]);
+						}}
 						onPointerDown={onPointerDown}
 						onPointerMove={onPointerMove}
 						onPointerUp={lets}
@@ -1007,6 +1271,15 @@ export function TableView({
 							className="absolute top-0 left-0 z-30 overflow-clip border-line-2 border-b bg-ink"
 							style={{ height: HEAD, width: sight[1] }}
 						>
+							<span
+								role="columnheader"
+								aria-label="Row"
+								aria-colindex={1}
+								data-slot="table-corner"
+								className="absolute left-0 z-20 h-full bg-ink"
+								style={{ width: numbers }}
+								onClick={takesAll}
+							/>
 							{inSight.map((column) => {
 								const now = asked ?? query;
 								const at = sides(column);
@@ -1014,7 +1287,7 @@ export function TableView({
 									<Name
 										key={column}
 										id={cellId({ at: -1, column })}
-										index={column + 1}
+										index={column + 2}
 										sides={at}
 										name={columns[column].name}
 										label={nameOf(columns, column)}
@@ -1022,11 +1295,8 @@ export function TableView({
 										isNumber={columns[column].kind === "number"}
 										isStill={stays > 0 && column === 0}
 										isHere={place.at === -1 && place.column === column}
-										isTaken={
-											taken !== undefined &&
-											taken.of !== "cells" &&
-											taken.columns.includes(column)
-										}
+										isTaken={isTakenAt({ at: -1, column }) ?? false}
+										ends={endsOf({ at: -1, column }, at)}
 										order={
 											now.sort === column
 												? now.down
@@ -1060,14 +1330,6 @@ export function TableView({
 									</Name>
 								);
 							})}
-							{/* biome-ignore lint/a11y/noStaticElementInteractions: for the pointer alone, as in a spreadsheet: a key does the same */}
-							<span
-								role="presentation"
-								data-slot="table-corner"
-								className="absolute left-0 z-20 h-full bg-ink"
-								style={{ width: numbers }}
-								onClick={takesAll}
-							/>
 						</div>
 						<div
 							role="presentation"
@@ -1096,6 +1358,7 @@ export function TableView({
 									>
 										<span
 											role="rowheader"
+											aria-colindex={1}
 											className={cn(
 												"absolute left-0 z-20 flex h-full items-center justify-end bg-ink pr-2.5 text-quiet text-xs tabular-nums",
 												part && "text-chalk",
@@ -1111,12 +1374,13 @@ export function TableView({
 											<Cell
 												key={column}
 												id={cellId({ at, column })}
-												index={column + 1}
+												index={column + 2}
 												sides={sides(column)}
 												kind={columns[column].kind}
 												isCode={fit.codes.has(column)}
 												isStill={stays > 0 && column === 0}
 												isTaken={part?.columns.includes(column) ?? false}
+												ends={endsOf({ at, column }, sides(column))}
 												isHere={place.at === at && place.column === column}
 												find={query.find}
 												text={row?.cells[column]}
@@ -1126,25 +1390,15 @@ export function TableView({
 									</div>
 								);
 							})}
-							{!isLone &&
-								[...lineOf].map(([key, span]) => (
-									<Round
-										key={key}
-										span={span}
-										rows={[rows.from, rows.to]}
-										along={(from, to) => ({
-											top: from * ROW - top,
-											height: (to - from + 1) * ROW,
-										})}
-										stays={stays > 0}
-										sides={sides}
-										inSight={inSight}
-									/>
-								))}
 							{total === 0 && (
-								<p className="grid h-full place-content-center p-6 text-center text-quiet">
-									{query.find ? `No row has “${query.find}”` : "No rows"}
-								</p>
+								<div
+									role="row"
+									className="grid h-full place-content-center p-6"
+								>
+									<div role="gridcell" className="text-center text-quiet">
+										{query.find ? `No row has “${query.find}”` : "No rows"}
+									</div>
+								</div>
 							)}
 						</div>
 						{stays > 0 && left > 0 && (
@@ -1173,13 +1427,14 @@ export function TableView({
 							</p>
 						</div>
 					)}
-					{opened && inSight.includes(opened.column) && (
+					{isOpened && (
 						<PopoverAnchor asChild>
 							<i
 								aria-hidden
 								className="pointer-events-none absolute"
 								style={{
-									...sides(opened.column),
+									left: sides(opened.column).left,
+									width: sides(opened.column).width,
 									top: HEAD + opened.at * ROW - top,
 									height: ROW,
 								}}
@@ -1207,18 +1462,14 @@ export function TableView({
 						/>
 					</div>
 				</div>
-				{opened && (
+				{isOpened && (
 					<Opened
 						name={nameOf(columns, opened.column)}
 						isCode={fit.codes.has(opened.column)}
 						find={
 							columns[opened.column].kind === "text" ? query.find : undefined
 						}
-						text={openedText ?? ""}
-						isCut={
-							!opened.whole &&
-							!!pages.rowAt(opened.at)?.cut?.includes(opened.column)
-						}
+						text={`${openedText ?? ""}${isPart ? "…" : ""}`}
 						onCopy={copy}
 						onGoes={reads}
 						onClosed={() => {

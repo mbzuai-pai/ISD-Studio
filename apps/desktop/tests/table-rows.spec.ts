@@ -2,7 +2,9 @@
 import { expect, test } from "@playwright/test";
 import {
 	type Block,
+	blockOf,
 	isWithin,
+	rowsAt,
 	type Span,
 	sizeText,
 	spanOf,
@@ -15,6 +17,7 @@ import {
 	isFound,
 	isSequence,
 	lastBefore,
+	meant,
 	namedSo,
 	nameOf,
 	nearTo,
@@ -59,6 +62,7 @@ test("several blocks are taken as one, each cell once, and only what was taken",
 		rows: 7,
 		cells: 4 + 8 + 6 + 1,
 		of: "cells",
+		isNamed: false,
 	});
 });
 
@@ -78,7 +82,60 @@ test("how much is taken is said in rows, in columns or in cells", () => {
 	);
 });
 
-test("whether the names go with what is copied depends on its shape alone", () => {
+test("the names go with whole rows and whole columns, and with a block that holds them", () => {
+	const isNamed = (...blocks: Block[]) => takenOf(blocks, many)?.isNamed;
+	const row = { ...cells(3, 4), of: "rows" } as const;
+	expect(isNamed(cells(3, 4, 5, 6))).toBe(false);
+	expect(isNamed(row)).toBe(true);
+	expect(isNamed(cells(7, 2), cells(3, 0, 4, 8))).toBe(true);
+	// One that was drawn from a name, or up to it.
+	const from = { at: -1, column: 2 };
+	const to = { at: 4, column: 5 };
+	const block = { top: 0, foot: 4, columns: [2, 3, 4, 5] };
+	for (const one of [blockOf(from, to), blockOf(to, from)]) {
+		const taken = takenOf([one], many);
+		expect(taken).toMatchObject({ parts: [block], rows: 5, cells: 20 });
+		expect(taken).toMatchObject({ of: "cells", isNamed: true });
+	}
+	// Along the names it is whole columns.
+	const along = blockOf(from, { at: -1, column: 4 });
+	expect(along.of).toBe("columns");
+	expect(takenOf([along], many)).toMatchObject({ of: "columns", rows: 99 });
+	// Without its first row, they still belong to the rest of it; and with nothing else a name is nothing that is taken.
+	const first = spanOf(cells(0, 2, 0, 5), many);
+	expect(
+		takenOf(without([blockOf(from, to)], first, many), many),
+	).toMatchObject({
+		parts: [{ top: 1, foot: 4, columns: [2, 3, 4, 5] }],
+		isNamed: true,
+	});
+	const last = spanOf(cells(0, 5, 4, 5), many);
+	expect(takenOf(without([blockOf(from, to)], last, many), many)).toMatchObject(
+		{
+			columns: [2, 3, 4],
+			isNamed: true,
+		},
+	);
+	const top = blockOf(from, { at: 0, column: 5 });
+	expect(without([top], first, many)).toEqual([]);
+	expect(takenOf([{ from, to: from }], many)).toBeUndefined();
+});
+
+test("rows at their places are as few blocks as it can be", () => {
+	expect(rowsAt([], 2)).toEqual([]);
+	const spans = rowsAt([7, 3, 4, 12, 5, 4], 2).map((one) => {
+		expect(one.of).toBe("rows");
+		return [one.from, one.to];
+	});
+	const at = (at: number) => ({ at, column: 2 });
+	expect(spans).toEqual([
+		[at(3), at(5)],
+		[at(7), at(7)],
+		[at(12), at(12)],
+	]);
+});
+
+test("what is taken is rows, columns or cells by its shape alone", () => {
 	const of = (blocks: Block[], extent = many) => takenOf(blocks, extent)?.of;
 	const row = { ...cells(3, 4), of: "rows" } as const;
 	const column = { ...cells(0, 2), of: "columns" } as const;
@@ -91,7 +148,6 @@ test("whether the names go with what is copied depends on its shape alone", () =
 	expect(of([cells(0, 1, 97, 3)])).toBe("cells");
 	// Two halves of a row are not taken as one.
 	expect(of([cells(3, 0, 3, 4), cells(3, 5, 3, 8)])).toBe("cells");
-	// Of different kinds the names would stand over something else.
 	expect(of([column, cells(5, 2)])).toBe("cells");
 	expect(of([column, row])).toBe("cells");
 	expect(of([{ ...column, of: undefined }])).toBe("cells");
@@ -237,7 +293,9 @@ test("a motif is found in DNA and in RNA", () => {
 	expect(found("ggGATTACAgg", "gauuaca")).toEqual(["GATTACA"]);
 	expect(found("GGGAUUACAGG", "GATTACA")).toEqual(["GAUUACA"]);
 	expect(isFound("GGGAUUACAGG", "text", "GATTACA")).toBe(true);
-	expect(nearTo("ACGUACGUACGUGAUUACAGG", "GATTACA", 8)).toBe("…ACGUGAUUACAGG");
+	expect(nearTo("ACGUACGUACGUGAUUACAGG", "GATTACA", 8, (of) => of.length)).toBe(
+		"…ACGUGAUUACAGG",
+	);
 	// In words they are two letters.
 	expect(isFound("unit 2", "text", "tnit")).toBe(false);
 	expect(isFound("tRNA", "text", "uRNA")).toBe(false);
@@ -248,7 +306,13 @@ test("a number is found by what is seen of it, or by the digits that somebody ha
 	const number = "0.8886016071938435";
 	for (const find of ["0.888602", "0.88", "8860", "0.8886", "0.889", "8.89e-1"])
 		expect(isFound(number, "number", find), find).toBe(true);
-	// With digits that are not shown it would be found by mistake, and nobody would see why.
+	// As it begins in the file, one digit after the other.
+	for (const typed of ["50964", "50964.9", "50964.96", "50964.963"])
+		for (const sign of ["", "-", "+"])
+			expect(isFound(`${sign}50964.963`, "number", typed), typed).toBe(true);
+	expect(isFound("-50964.963", "number", "-50964.9")).toBe(true);
+	expect(isFound("50964.963", "number", "-50964.9")).toBe(false);
+	// By other digits that are not shown it would be found by mistake, and nobody would see why.
 	for (const find of ["60160", "8435", "0.887", "888e", "-0.889", "x"])
 		expect(isFound(number, "number", find), find).toBe(false);
 	expect(isFound("21751.3204", "number", "21751.3")).toBe(true);
@@ -263,6 +327,25 @@ test("a number is found by what is seen of it, or by the digits that somebody ha
 	// In words nothing is rounded.
 	expect(isFound("0.88860160", "text", "0.889")).toBe(false);
 	expect(isFound("0.88860160", "text", "60160")).toBe(true);
+});
+
+test("a number is looked for as a number, as papers write it too", () => {
+	for (const typed of [
+		"1.5 x 10-6",
+		"1.5 × 10−6",
+		"1.5×10^-6",
+		"1.5·10⁻⁶",
+		"1.5*10⁻⁶ ",
+		"1.5e−6",
+	])
+		expect(meant(typed), typed).toBe("1.5e-6");
+	expect(meant("−2.3591")).toBe("-2.3591");
+	expect(meant("3 × 10⁴")).toBe("3e4");
+	expect(meant("3 x 10^4")).toBe("3e4");
+	// It can be how large something is, or a word.
+	expect(meant("10 x 10")).toBe("10 x 10");
+	expect(meant(" 5–10 nt")).toBe("5–10 nt");
+	expect(meant("RNA−7")).toBe("RNA−7");
 });
 
 test("cells are copied as the file has them, and none of them becomes a formula", () => {
@@ -298,13 +381,24 @@ test("more than a letter can hold is copied as text alone", () => {
 	expect(copyOf(undefined, rows.slice(1)).html).toContain("<td");
 });
 
-test("a text that is cut short begins where the word is", () => {
+test("a text that is cut short begins where the word is, and has all the room that there is", () => {
 	const text = "ACGUACGUACGUGGGCCC";
-	expect(nearTo(text, undefined, 8)).toBe(text);
-	expect(nearTo(text, "acg", 8)).toBe(text);
-	expect(nearTo(text, "GGG", 8)).toBe("…ACGUGGGCCC");
-	expect(nearTo(text, "GGG", 30)).toBe(text);
-	expect(nearTo(text, "x", 8)).toBe(text);
+	const near = (find: string | undefined, letters: number, of = text) =>
+		nearTo(of, find, letters * 7, (text) => text.length * 7);
+	expect(near(undefined, 8)).toBe(text);
+	expect(near("acg", 8)).toBe(text);
+	// Four letters before it, where more of it has no room.
+	expect(near("GGG", 8)).toBe("…ACGUGGGCCC");
+	// What is behind it is short: then more of what is before it is seen.
+	expect(near("GGG", 14)).toBe("…CGUACGUGGGCCC");
+	expect(near("CCC", 8)).toBe("…GUGGGCCC".slice(0, 1) + text.slice(-7));
+	expect(near("GGG", 18)).toBe(text);
+	// With "…" behind it, it is seen only if that has room too.
+	expect(near("GGG", 16)).toBe(text);
+	expect(near("GGG", 15)).toBe(`…${text.slice(-14)}`);
+	expect(near("x", 8)).toBe(text);
+	// A name that has room is never cut.
+	expect(near("1411", 9, "RNA-11411")).toBe("RNA-11411");
 });
 
 test("columns are found by their names, and one without a name is still called something", () => {
