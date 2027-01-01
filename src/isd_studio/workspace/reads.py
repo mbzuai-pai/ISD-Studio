@@ -1171,6 +1171,16 @@ def get(view: View, ref: ParsedRef) -> Resource | None:
     )
 
 
+def newest_artifact(view: View, has_path: Callable[[str], bool]) -> Resource | None:
+    """The newest artifact whose file is in the project's folder at a path that
+    ``has_path`` takes, as ``.isd/`` keeps it: relative, with ``/``."""
+    rows = view.db.execute(
+        "SELECT id, path FROM artifacts WHERE storage = 'project' ORDER BY id DESC"
+    )
+    number = next((row["id"] for row in rows if has_path(row["path"])), None)
+    return None if number is None else get(view, view.ref(("artifact", number)))
+
+
 def resource_of(ref: ParsedRef) -> ParsedRef:
     """The resource that ``ref`` is in: ``ref`` without its pin and the part."""
     path = ref.path

@@ -1835,6 +1835,70 @@
       "title": "OpenTab",
       "type": "object"
     },
+    "Picture": {
+      "description": "A PNG, JPEG or SVG file of the project's folder that a document names by a path.",
+      "properties": {
+        "media_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "image/png",
+                "image/jpeg",
+                "image/svg+xml"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the file is, as in a figure's answer, like the three that follow."
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The artifact whose file this is, where the project has one: the newest of that\npath, pinned to the hash of the bytes here. Null where no artifact has that path."
+        }
+      },
+      "required": [
+        "media_type",
+        "width",
+        "height",
+        "data",
+        "ref"
+      ],
+      "title": "Picture",
+      "type": "object"
+    },
     "PredictionRecord": {
       "additionalProperties": false,
       "properties": {

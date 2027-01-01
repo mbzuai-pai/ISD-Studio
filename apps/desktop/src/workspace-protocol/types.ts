@@ -482,6 +482,20 @@ export type OpenTab = {
 	visited?: boolean | null;
 };
 
+/** A PNG, JPEG or SVG file of the project's folder that a document names by a path. */
+export type Picture = {
+	/** What the file is, as in a figure's answer, like the three that follow. */
+	media_type: "image/png" | "image/jpeg" | "image/svg+xml" | (string & Record<never, never>);
+	width: number | null;
+	height: number | null;
+	data: string;
+	/**
+	 * The artifact whose file this is, where the project has one: the newest of that
+	 * path, pinned to the hash of the bytes here. Null where no artifact has that path.
+	 */
+	ref: ResourceRef | null;
+};
+
 export type PredictionRecord = {
 	id: string;
 	sequence: string;
