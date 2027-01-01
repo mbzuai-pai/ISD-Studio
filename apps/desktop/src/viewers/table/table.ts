@@ -91,19 +91,20 @@ export const turned = ({ sort, down, find }: Query, column: number): Query =>
 /** What a column is called where it has to be said. In the line of names one without a name has none, as in the file. */
 export const nameOf = (columns: readonly Column[], column: number) =>
 	columns[column].name || `Column ${column + 1}`;
+/** Small letters. The sign for a millionth and the Greek letter look the same, and keyboards have one or the other. */
+const small = (text: string) =>
+	text.toLowerCase().replaceAll("\u00b5", "\u03bc");
 /** The columns with the word in their names. */
 export const namedSo = (columns: readonly Column[], find: string) =>
 	columns.flatMap(({ name }, column) =>
-		name.toLowerCase().includes(find.toLowerCase()) ? [column] : [],
+		small(name).includes(small(find)) ? [column] : [],
 	);
 
 /** A motif: then T and U are the same, as somebody types it who has the gene in mind. */
 const MOTIF = /^[acgtun]{3,}$/i;
 /** As it is compared, letter for letter. */
 const plain = (text: string, find: string) =>
-	MOTIF.test(find)
-		? text.toLowerCase().replaceAll("t", "u")
-		: text.toLowerCase();
+	MOTIF.test(find) ? small(text).replaceAll("t", "u") : small(text);
 
 const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 /** What somebody typed, as it is looked for: with a power of ten and a minus as a paper sets them it is still a number. */

@@ -305,6 +305,9 @@ test("what was looked for is found in a cell, in capitals or not", () => {
 	expect(found("aaa", "aa")).toEqual(["[aa]", "a"]);
 	expect(found("RNA", "x")).toEqual(["RNA"]);
 	expect(found("", "x")).toEqual([]);
+	// Two signs for a millionth, which nobody can tell apart.
+	expect(found("10 \u00b5M", "\u03bcm")).toEqual(["10 ", "[\u00b5M]"]);
+	expect(found("10 \u03bcM", "\u00b5")).toEqual(["10 ", "[\u03bc]", "M"]);
 	// A letter that is two when it is small: no place could be told.
 	expect(found("İx", "x")).toEqual(["İx"]);
 	expect(pieces("abab", "b").map(({ from }) => from)).toEqual([0, 1, 2, 3]);
@@ -481,6 +484,10 @@ test("columns are found by their names, and one without a name is still called s
 	}));
 	expect(namedSo(columns, "SAMPLE_25")).toEqual([2, 3]);
 	expect(namedSo(columns, "x")).toEqual([]);
+	const dose: Column[] = [
+		{ name: "dose (\u00b5M)", kind: "number", longest: 3 },
+	];
+	expect(namedSo(dose, "\u03bcm")).toEqual([0]);
 	expect(nameOf(columns, 0)).toBe("rna_id");
 	expect(nameOf(columns, 1)).toBe("Column 2");
 });
