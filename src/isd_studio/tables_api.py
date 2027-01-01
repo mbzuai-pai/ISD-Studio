@@ -7,14 +7,14 @@ route (``figures_api``), with its way to the file and two places of its own.
 A page does not cost a pass over the file. The file is read whole for where each row
 stands, and again only for an order or a search that was not asked before. Those places
 and orders are kept, of the last few files, which are known again by what was opened
-(device, inode, size and times). No text of the rows is kept.
+(device, inode, size and times), and of no more rows together than one file may have. No
+text of the rows is kept.
 """
 
 import asyncio
 import os
 import re
 import threading
-import zlib
 from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -102,6 +102,15 @@ class _Files:
     def drop(self, key: tuple[object, ...]) -> None:
         with self._lock:
             self._held.pop(key, None)
+
+    def trim(self) -> None:
+        """Forget the files asked for longest ago while those that are remembered have
+        more rows together than one file may: a row takes up to some 30 bytes."""
+        with self._lock:
+            while len(self._held) > 1 and tablefiles.MAX_ROWS < sum(
+                len(held.index.starts) for held in self._held.values() if held.index
+            ):
+                self._held.popitem(last=False)
 
 
 class _Changed(Exception):
@@ -251,6 +260,7 @@ def _read(
             if held.index is None:
                 data = _whole(descriptor, status)
                 held.index = tablefiles.index(data, suffix)
+                files.trim()
             table = held.index
             if page.sort is not None and page.sort >= len(table.names):
                 raise tablefiles.TableError(
@@ -260,7 +270,7 @@ def _read(
             chosen: Sequence[int] = range(len(table.starts))
             if page.sort is not None or page.find:
                 down = page.down and page.sort is not None
-                wanted = (page.sort, down, page.find.casefold())
+                wanted = (page.sort, down, tablefiles.folded(page.find))
                 found = held.orders.get(wanted)
                 if found is None:
                     if data is None:
@@ -320,7 +330,7 @@ def _rows(
             stream.seek(table.starts[number])
             row = stream.read(table.ends[number] - table.starts[number])
             # times can be too coarse to tell of a change: the bytes themselves do
-            if zlib.crc32(row) != table.checks[number]:
+            if tablefiles.check_of(row) != table.checks[number]:
                 raise _Changed
             cells = table.cells(row)
             cut: list[int] = []

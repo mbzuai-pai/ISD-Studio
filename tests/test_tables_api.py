@@ -6,10 +6,12 @@ import os
 import threading
 import time
 import tracemalloc
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import test_structures_api
@@ -215,6 +217,10 @@ def test_the_ways_a_table_is_written(lab: Lab, name: str, data: bytes) -> None:
         ("t.csv", "a,b\tc", ["a", "b\tc"]),
         ("t.csv", "a\tb\tc;d", ["a", "b", "c;d"]),
         ("t.csv", '"a;b;c;d",e', ["a;b;c;d", "e"]),
+        # the first row can be of several lines, and a quote counts at a field's start
+        ("t.csv", '"size\n(nm)";n;of,them', ["size\n(nm)", "n", "of,them"]),
+        ("t.csv", 'a";b;c', ['a"', "b", "c"]),
+        ("t.csv", "1,2;x,3", ["1", "2;x", "3"]),
         # a .tsv is parted by tabs, whatever its first line has
         ("t.tsv", "a;b;c,d", ["a;b;c,d"]),
     ],
@@ -343,6 +349,10 @@ def test_whether_the_first_line_names_the_columns(
         (b"#id\nx\n1\n", ["x"], ["1"]),
         # only at the beginning
         (b"x\ty\n#a\t2\n", ["x", "y"], ["#a", "2"]),
+        # where the line under it has no number and the next one has, it is the names
+        (b"#run\t7\nid\tn\nx\t1\n", ["id", "n"], ["x", "1"]),
+        (b"#gene\tsymbol\nBRCA1\tx\nTP53\ty\n", ["gene", "symbol"], ["BRCA1", "x"]),
+        (b"#a\tb\nx\ty\n", ["a", "b"], ["x", "y"]),
     ],
 )
 def test_comment_lines(
@@ -352,8 +362,28 @@ def test_comment_lines(
     assert (names(found), cells(found)[0]) == (named, first)
 
 
-def test_only_comments(lab: Lab) -> None:
-    found = table(lab, b"#a,b\n# c,d")
+@pytest.mark.parametrize(
+    ("name", "data", "named", "row"),
+    [
+        ("t.csv", b"sep=;\na;b,c\n1;2\n", ["a", "b,c"], ["1", "2"]),
+        ("t.csv", b"\xef\xbb\xbfSEP=|\r\na|b;c\r\n1|2\r\n", ["a", "b;c"], ["1", "2"]),
+        ("t.csv", b"sep=\t\n#of a run\na\tb,c\n1\t2\n", ["a", "b,c"], ["1", "2"]),
+        ("t.tsv", b"sep=,\na,b\n1,2\n", ["a", "b"], ["1", "2"]),
+        # only a first line of its own
+        ("t.tsv", b"a\nsep=;\n", ["a"], ["sep=;"]),
+        ("t.tsv", b"sep=;;\n1\n", ["sep=;;"], ["1"]),
+    ],
+)
+def test_a_first_line_that_names_the_separator(
+    lab: Lab, name: str, data: bytes, named: list[str], row: list[str]
+) -> None:
+    found = table(lab, data, name)
+    assert (names(found), cells(found), found.rows_in_file) == (named, [row], 1)
+
+
+@pytest.mark.parametrize("data", [b"#a,b\n# c,d", b"sep=;", b"\xef\xbb\xbfsep=;\r\n"])
+def test_only_comments(lab: Lab, data: bytes) -> None:
+    found = table(lab, data)
     assert (names(found), found.rows_in_file) == ([], 0)
 
 
@@ -1174,10 +1204,181 @@ def test_a_long_cell_is_searched_in_pieces(
         ("abcdefghij", [1]),
         ("jk", []),
         ("k", [1]),
-        ("strassenbahn", [2]),
-        ("sseN", [2]),
+        ("STRAßENBAHN", [2]),
+        ("aße", [2]),
+        ("strassenbahn", []),
     ):
         assert numbers(answer(lab, ref, find=find)) == rows, find
+
+
+def test_half_a_letter_at_the_end_of_a_file(lab: Lab) -> None:
+    found = table(lab, b"a\nx\xc3")
+    assert cells(found) == [["x\u00c3"]] and "Windows-1252" in found.notes[0]
+
+
+def test_spaces_round_a_number_do_not_count_in_an_order(lab: Lab) -> None:
+    found = table(lab, csv("n", "10", " 9 ", " NA ", "1"), sort=0)
+    assert numbers(found) == [4, 2, 1, 3]
+
+
+def test_a_number_with_spaces_before_it_is_found_by_its_value(lab: Lab) -> None:
+    assert numbers(table(lab, csv("n", "  0.123456789"), find="0.1235")) == [1]
+
+
+def test_a_typed_number_of_very_many_digits(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", csv("n", "0.1"))
+    # as many as the window rounds to, and one more
+    assert numbers(answer(lab, ref, find="0.1" + "0" * 99)) == [1]
+    assert numbers(answer(lab, ref, find="0.1" + "0" * 100)) == []
+    for find in ("1e999999999", "1e-999999999", "0.0e999999999"):
+        assert numbers(answer(lab, ref, find=find)) == [], find
+
+
+def test_words_that_are_not_compared_alike_are_searched_apart(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", csv("a", "Stra\u00dfe", "strasse"))
+    client = client_of(lab)
+    for find, rows in (("stra\u00dfe", [1]), ("strasse", [2]), ("STRASSE", [2])):
+        found = ask(lab, ref, client=client, find=find).json()
+        assert numbers(Table.model_validate(found)) == rows, find
+
+
+def test_the_sign_for_a_millionth_in_a_column_of_numbers(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tablefiles, "TYPED_ROWS", 1)
+    # the quoted cell is parted and looked at by itself
+    ref, _ = lab.add("t.csv", csv("n", "1", '"5 \u00b5M"', "5 \u03bcM"))
+    for find in ("\u00b5m", "\u03bcM"):
+        assert numbers(answer(lab, ref, find=find)) == [2, 3], find
+
+
+def test_a_long_run_of_digits_does_not_hold_up_a_search() -> None:
+    # A search once took a time that grew with the square of such a cell: minutes here.
+    data = b"name,bits\nprobe," + b"10" * 200_000 + b"\n"
+    index = tablefiles.index(data, ".csv")
+    before = time.process_time()
+    for find in ("0.1", "1.1", "1e-5", "1010.5"):
+        tablefiles.order(index, data, None, False, find)
+    assert time.process_time() - before < 10
+
+
+def test_a_long_row_is_checked_in_pieces(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Of more than 5 KiB at once, zlib gives up Python's lock, and for each row of a
+    # wide table: nothing else of the service ran until the file was read.
+    sizes: list[int] = []
+
+    def noted(data: bytes, value: int = 0) -> int:
+        sizes.append(len(data))
+        return zlib.crc32(data, value)
+
+    row = bytes(range(256)) * 80
+    assert tablefiles.check_of(row) == zlib.crc32(row)
+    monkeypatch.setattr(tablefiles, "zlib", SimpleNamespace(crc32=noted))
+    found = table(lab, csv("a", "x" * 20_000, "y"), whole=1)
+    assert found.rows_in_file == 2 and len(found.rows) == 2
+    assert max(sizes) <= 5 * 1024 and sum(sizes) == 2 * 20_001
+
+
+@pytest.mark.parametrize(
+    ("name", "cell", "find"),
+    [
+        # as shown, rounded up from the digits that are written
+        ("t.csv", "0.129999999", "0.13"),
+        # as held, a little under what is written
+        ("t.csv", "2.3", "2.2999999999999998"),
+        # the exponent that a number is shown with is not in what is written
+        ("t.csv", "0.00000000000098765432", "-13"),
+        ("t.csv", "987.65432e-15", "-13"),
+        # as small as this, what a computer holds is not what is written
+        ("t.csv", "5e-324", "4.94e-324"),
+        ("t.csv", "0.000645e-0320", "4.941e-324"),
+        # with 16 digits shown, two off in the last one: 999999999999999.3
+        ("t.csv", "999999999999999.199", "999.3"),
+        # the quotes of the format can stand in the middle of a number
+        ("t.csv", '"1"234.5', "1234"),
+        # and a comma for its point
+        ("t.csv", "12,3456", "12.35"),
+    ],
+)
+def test_a_row_is_not_passed_over(lab: Lab, name: str, cell: str, find: str) -> None:
+    head = "a;b" if "," in cell else "a,b"
+    data = csv(head, f"{cell}{head[1]}x")
+    found = table(lab, data, name, find=find)
+    assert (found.columns[0].kind, numbers(found)) == ("number", [1])
+
+
+@pytest.mark.parametrize(
+    "field", ["st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"]
+)
+def test_a_file_is_known_again_only_where_all_of_this_is_the_same(field: str) -> None:
+    one = dict.fromkeys(
+        ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"), 1
+    )
+    other = {**one, field: 2}
+    assert tables_api._identity(cast(os.stat_result, SimpleNamespace(**one))) != (
+        tables_api._identity(cast(os.stat_result, SimpleNamespace(**other)))
+    )
+
+
+def test_a_file_that_changes_twice_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1"))
+    new = csv("n", "3", "4", "5")
+    rewriting(monkeypatch, file, [csv("n", "2", "2"), new])
+    assert answer(lab, ref).ref.uri.endswith(sha256(new))
+
+
+def test_the_files_remembered_have_no_more_rows_together_than_one_may(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str]
+) -> None:
+    monkeypatch.setattr(tablefiles, "MAX_ROWS", 5)
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(3)]  # two rows each
+    client = client_of(lab)
+
+    def indexed(ref: str) -> bool:
+        passes.clear()
+        assert ask(lab, ref, client=client).status_code == 200
+        return "index" in passes
+
+    assert [indexed(ref) for ref in refs] == [True, True, True]
+    assert [indexed(refs[1]), indexed(refs[2]), indexed(refs[0])] == [
+        False,
+        False,
+        True,
+    ]
+
+
+def test_numbers_with_decimal_commas_and_no_names(lab: Lab) -> None:
+    found = table(lab, b"1,5;2,5;3,5\n4;5,5;6\n")
+    assert (names(found), found.decimal) == (["", "", ""], ",")
+    assert cells(found) == [["1,5", "2,5", "3,5"], ["4", "5,5", "6"]]
+
+
+def test_a_refused_file_is_not_remembered(lab: Lab, passes: list[str]) -> None:
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(tables_api.FILES)]
+    refused, _ = lab.add("t.csv", "n\n1\n".encode("utf-16"))
+    client = client_of(lab)
+    for ref in refs[:-1]:
+        assert ask(lab, ref, client=client).status_code == 200
+    assert ask(lab, refused, client=client).status_code == 422
+    assert ask(lab, refs[-1], client=client).status_code == 200
+    passes.clear()
+    assert ask(lab, refs[0], client=client).status_code == 200
+    assert passes == []
+
+
+def test_a_file_that_cannot_be_read(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref, _ = lab.add("t.csv", SCORES)
+
+    def fails(*args: Any) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tables_api, "_whole", fails)
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
 
 
 def test_the_limit_of_bytes(lab: Lab) -> None:
