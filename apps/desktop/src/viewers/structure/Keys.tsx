@@ -16,7 +16,6 @@ const [MOD, ALT] = detectPlatform() === "mac" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]
 const k = (text: string) => formatShortcut(text);
 const KEYS: readonly (readonly [string, string])[] = [
 	["← →", "The base before, the base after"],
-	["↑ ↓", "To the base it is paired with, and back"],
 	["Page Up, Page Down", "Ten bases back or on"],
 	["Shift with one of these", "Select from here to there"],
 	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
@@ -25,20 +24,30 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["Enter", "Select this base alone"],
 	["Space", "Add this base, or take it out"],
 	["Space, then Shift", "Select from here to there, beside what is selected"],
-	[`S, ${k("Shift+S")}`, "Select the stem or loop, or add it"],
+	[`S, ${k("Shift+S")}`, "Select the stem or loop; add it, or take it out"],
 	["P", "Add the bases that the selected ones are paired with"],
 	[`${k("Mod+Z")}, ${k("Mod+Shift+Z")}`, "The selection before, and on again"],
 	[k("Mod+C"), "Copy the selected sequence"],
 	["+  −  0", "Closer, further away, all of it"],
-	[`${ALT} with an arrow`, "Move the drawing that way"],
 ];
+const CLICK = "Click";
+const TWICE = "Double click";
 const POINTER: readonly (readonly [string, string])[] = [
-	["Click", "Select a base; on a name, on an arc or in a loop, all of it"],
-	["Double click", "Select the stem or loop"],
+	[CLICK, "Select a base; on a name, on an arc or in a loop, all of it"],
+	[TWICE, "Select the stem or loop"],
 	["Shift and click", "Select from the last base to this one"],
 	[`${MOD} and click`, "Add a base, or take it out"],
-	["Drag along the line of an arc diagram", "Select from here to there"],
+	["Drag along the tracks or an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
+];
+const DRAWING: readonly (readonly [string, string])[] = [
+	["↑ ↓", "To the base it is paired with, and back"],
+	[`${ALT} with an arrow`, "Move the drawing that way"],
+];
+/** In the tracks there is another row below, and not the partner. */
+const TRACKS: readonly (readonly [string, string])[] = [
+	["↑ ↓", "The track above, the track below"],
+	[`${ALT} with ← →`, "Move along the sequence"],
 ];
 /** What the hand and the keyboard do in the 3D model and nowhere else. */
 const MODEL: readonly (readonly [string, string])[] = [
@@ -79,14 +88,8 @@ const FROM_MODEL: readonly (readonly [string, string])[] = [
 	["Faint base", "It is missing in the model"],
 ];
 
-/** What goes by pairs, stems and loops, or moves the drawing of them. */
-const BY_PAIRS = [
-	"↑ ↓",
-	`N, ${k("Shift+N")}`,
-	`S, ${k("Shift+S")}`,
-	"P",
-	`${ALT} with an arrow`,
-];
+/** What goes by pairs, stems and loops. */
+const BY_PAIRS = [`N, ${k("Shift+N")}`, `S, ${k("Shift+S")}`, "P"];
 /** In the table it is these that lead to the partner. */
 const TO_PARTNER = "← →";
 
@@ -121,6 +124,7 @@ export function Keys({
 	onClosed,
 	withModel,
 	withPairs,
+	withTracks,
 }: {
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
@@ -130,6 +134,8 @@ export function Keys({
 	withModel: boolean;
 	/** Its secondary structure is known, so there is a drawing of it. */
 	withPairs: boolean;
+	/** Something was measured at its bases. */
+	withTracks: boolean;
 }) {
 	return (
 		<Popover open={isOpen} onOpenChange={onOpenChange}>
@@ -172,7 +178,22 @@ export function Keys({
 						)}
 					</div>
 					<div className="grid content-start gap-4">
-						{withPairs && <List title="With the pointer" rows={POINTER} />}
+						<List
+							title="With the pointer"
+							rows={POINTER.filter(
+								([how]) => withPairs || ![CLICK, TWICE].includes(how),
+							)}
+						/>
+						<List
+							title="In the tracks"
+							rows={TRACKS.slice(withTracks ? 0 : 1)}
+						/>
+						{withPairs && (
+							<List
+								title={withModel ? "In 2D and 3D" : "In 2D"}
+								rows={DRAWING}
+							/>
+						)}
 						{withModel && <List title="In the 3D model" rows={MODEL} />}
 						{withModel && (
 							<List

@@ -11,7 +11,7 @@ import { RECORDS, tracksOf } from "../src/viewers/structure/dev/records";
 import { elementsOf } from "../src/viewers/structure/elements";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, viewport: { width: 1000, height: 760 } });
+test.use({ baseURL: DEV, viewport: { width: 1000, height: 932 } });
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const drawing = (page: Page) =>
@@ -20,6 +20,8 @@ const base = (page: Page, position: number) =>
 	drawing(page).locator(`circle[data-position="${position}"]`);
 const readout = (page: Page) => page.locator("[data-slot=readout]");
 const selection = (page: Page) => page.locator("[data-slot=selection]");
+const tool = (page: Page, name: string) =>
+	page.locator('[data-view="2D"]').getByRole("button", { name });
 async function opens(page: Page, query: string) {
 	await page.goto(`/?structure=${query}`);
 	await expect(base(page, 1)).toBeVisible({ timeout: 30_000 });
@@ -285,8 +287,8 @@ test("letters that a file can hold and values that are none are shown as they ar
 	// Next to nothing is not nothing, and what lies beyond an end is said as it is.
 	await says(1, "G1 · paired with C14 · Stem 1 · Odd values 0");
 	await says(2, "G2 · paired with R13 · Stem 1 · Odd values 0.0004");
-	await says(6, "G6 · unpaired · Hairpin loop 1 · Odd values −0.5");
-	await says(7, "A7 · unpaired · Hairpin loop 1 · Odd values 1.5");
+	await says(6, "G6 · Hairpin loop 1 · Odd values −0.5");
+	await says(7, "A7 · Hairpin loop 1 · Odd values 1.5");
 	await expect(page.locator("[data-slot=legend]")).toHaveText("≤ 0≥ 1");
 	const bases = await paintedOf(page);
 	expect(bases.flatMap(({ dotted }, i) => (dotted ? [i + 1] : []))).toEqual([
@@ -334,8 +336,7 @@ test("another record starts afresh, another state of the same one keeps the base
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 	const before = (await paintedOf(page))[2].at;
 	// Where another part of it was looked at closely, the other drawing is seen as a whole.
-	for (let i = 0; i < 3; i++)
-		await page.getByRole("button", { name: "Zoom in" }).click();
+	for (let i = 0; i < 3; i++) await tool(page, "Zoom in").click();
 	await page.waitForTimeout(400);
 	await drawing(page).getByText("Stem 1", { exact: true }).hover();
 	// What is selected already is not told a second time.
@@ -358,7 +359,7 @@ test("another record starts afresh, another state of the same one keeps the base
 	expect((await paintedOf(page))[2].at).not.toEqual(before);
 	await drawing(page).focus();
 	await page.keyboard.press("Escape");
-	await expect(readout(page)).toContainText("G3 · unpaired");
+	await expect(readout(page)).toContainText("G3 · 5′ end");
 	await becomes(page, "RNA-001");
 	await drawing(page).focus();
 	await page.keyboard.press(
@@ -419,8 +420,7 @@ test.describe("the pointer", () => {
 	test("takes a base from 11 pixels away and not from 14, also where it is drawn small", async ({
 		page,
 	}) => {
-		for (let i = 0; i < 3; i++)
-			await page.getByRole("button", { name: "Zoom out" }).click();
+		for (let i = 0; i < 3; i++) await tool(page, "Zoom out").click();
 		const { width } = (await paintedOf(page))[21].at;
 		expect(width / 2).toBeLessThan(11);
 		const [far, near] = [
@@ -451,7 +451,7 @@ test.describe("the pointer", () => {
 		await page.mouse.up();
 		expect((await paintedOf(page))[44].at.x).toBeCloseTo(at.x + 6, 0);
 		await expect(selection(page)).not.toContainText("45");
-		await page.getByRole("button", { name: "Fit" }).click();
+		await tool(page, "Fit").click();
 		await drags(40);
 		await drawing(page).dispatchEvent("pointercancel", { pointerId: 1 });
 		await page.mouse.move(at.x + 200, at.y + 90);
@@ -518,13 +518,13 @@ test("the drawing fits its pane again when that changes, unless the person has m
 	await opens(page, "RNA-001");
 	const width = async () => (await paintedOf(page))[0].at.width;
 	const wide = await width();
-	await page.setViewportSize({ width: 420, height: 420 });
+	await page.setViewportSize({ width: 420, height: 592 });
 	await expect.poll(width).toBeLessThan(wide * 0.75);
-	await page.setViewportSize({ width: 1000, height: 760 });
+	await page.setViewportSize({ width: 1000, height: 932 });
 	await expect.poll(width).toBeCloseTo(wide, 1);
-	await page.getByRole("button", { name: "Zoom in" }).click();
+	await tool(page, "Zoom in").click();
 	const own = await width();
-	await page.setViewportSize({ width: 700, height: 500 });
+	await page.setViewportSize({ width: 700, height: 672 });
 	await expect(page.locator("[data-slot=legend]")).toBeVisible();
 	expect(await width()).toBeCloseTo(own, 1);
 });
@@ -577,7 +577,7 @@ test("a long name of a track is cut in a small window, and neither its scale nor
 		["RNA-001", 320],
 		["RNA-001&model", 700],
 	] as const) {
-		await page.setViewportSize({ width, height: 560 });
+		await page.setViewportSize({ width, height: 732 });
 		await opens(page, record);
 		await colour.click();
 		await page
