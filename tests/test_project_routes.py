@@ -36,6 +36,7 @@ ADDED = {
     "/workspace/projects/{project}/commands/{command_id}",
     "/workspace/projects/{project}/commands/{command_id}/decision",
     "/workspace/projects/{project}/events",
+    "/workspace/projects/{project}/figure",
     "/workspace/projects/{project}/resolve",
     "/workspace/projects/{project}/resource",
     "/workspace/projects/{project}/resources",
@@ -160,7 +161,7 @@ def test_the_routes_are_added_for_a_preview_and_taken_out_again(desktop: None) -
     for _ in range(2):  # a second run adds them once, not twice
         with window():
             assert ADDED <= paths_of(app)
-            assert len(app.router.routes) == routes + 5
+            assert len(app.router.routes) == routes + 6
             assert app.state.sessions is not None
             assert app.state.permissions is not None
         assert len(app.router.routes) == routes
