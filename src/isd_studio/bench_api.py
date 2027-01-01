@@ -1,5 +1,6 @@
 """Held-out splits, metrics and disposable training processes for frozen probes."""
 
+import hashlib
 import json
 import math
 import tempfile
@@ -18,8 +19,11 @@ from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_env
 from isd_studio.jobs import JobContext, JobHandler
 from isd_studio.paths import data_directory
+from isd_studio.probe_files import Unread
 from isd_studio.probe_worker import metrics
 from isd_studio.providers import models, riboloop
+from isd_studio.workspace.jobscope import CURRENT as JOB
+from isd_studio.workspace.words import say
 from isd_studio.workspace_api import request_errors
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol import jobs as job_models
@@ -79,11 +83,23 @@ def _load_probe(project_id: int, artifact_id: int) -> dict[str, Any]:
     item = workspace.artifact(project_id, artifact_id)
     if item["kind"] != "probe":
         raise ValueError("Choose a trained probe artifact in this project")
-    path = Path(str(item["path"]))
-    if not path.is_file():
-        raise workspace.NotFound(f"Saved probe file does not exist: {path}")
-    with path.open(encoding="utf-8") as stream:
-        head: dict[str, Any] = json.load(stream)
+    try:
+        data = workspace.probe_bytes(project_id, artifact_id)
+    except Unread as exc:
+        if exc.code == "stale":  # the file is gone: version 1.0's answer is 404
+            raise workspace.NotFound(str(exc)) from exc
+        raise
+    if data is None:  # a project in version 1.0's database: as ever
+        path = Path(str(item["path"]))
+        if not path.is_file():
+            raise workspace.NotFound(f"Saved probe file does not exist: {path}")
+        data = path.read_bytes()
+    job = JOB.get()
+    if job is not None:  # these bytes, or no head: a file can change while a job waits
+        read = "sha256:" + hashlib.sha256(data).hexdigest()
+        if job.pins.get(f"artifact/{artifact_id}") != read:
+            raise ValueError(say("probe_changed", artifact=artifact_id))
+    head: dict[str, Any] = json.loads(data)
     return head
 
 

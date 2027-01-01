@@ -140,7 +140,9 @@ class Result(ProtocolModel):
     added: a reader accepts any string. An unknown status means the command is not known
     to have applied, so the client reads the state again."""
     rev: int | None
-    """The revision the command made, when it made one."""
+    """The revision the command made, when it made one. Null also where it is not stored
+    yet, as a cancel that did not wait for the project's writes can be: send the same ID
+    again, or read the job."""
     refs: list[ResourceRef]
     """The resources it made or changed, pinned."""
     error: CommandError | None

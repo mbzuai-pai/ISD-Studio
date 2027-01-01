@@ -420,8 +420,9 @@ def test_what_a_stuck_open_opens_after_the_stop_is_closed_again(
 
 
 class _NoSessions:
-    """What the upkeep asks of the sessions, the settings and the commands: nothing has
-    ended and nothing waits. ``kept`` is told of each project that was looked after."""
+    """What the upkeep asks of the sessions, the settings, the commands and the jobs:
+    nothing has ended and nothing waits. ``kept`` is told of each project that was looked
+    after."""
 
     def __init__(self) -> None:
         self.kept: list[str] = []
@@ -430,6 +431,9 @@ class _NoSessions:
 
     def askers(self) -> set[tuple[str, str]]:
         return set()
+
+    def keep(self, project: object) -> None:
+        pass
 
     def standing_externals(self, project: str) -> list[str]:
         self.kept.append(project)
@@ -446,7 +450,7 @@ def test_the_upkeep_of_one_project_is_not_held_up_by_another(
     alpha = projects.create("alpha", work)
     beta = projects.create("beta", work)
     nothing = _NoSessions()
-    upkeep = project_routes._Upkeep(projects, nothing, nothing, nothing)  # type: ignore[arg-type]
+    upkeep = project_routes._Upkeep(projects, *[nothing] * 4)  # type: ignore[arg-type]
     drive.hang(alpha.folder)
     timed(upkeep.look)
     timed(upkeep.look)
@@ -463,7 +467,7 @@ def test_the_upkeep_does_not_take_a_project_that_is_opened_anew_for_let_go(
     """Its external sessions would find their token files closed."""
     alpha = projects.create("alpha", work)
     nothing = _NoSessions()
-    upkeep = project_routes._Upkeep(projects, nothing, nothing, nothing)  # type: ignore[arg-type]
+    upkeep = project_routes._Upkeep(projects, *[nothing] * 4)  # type: ignore[arg-type]
     timed(upkeep.look)
     between, go = threading.Event(), threading.Event()
     reopen = Projects._open
@@ -797,7 +801,7 @@ def test_a_late_look_at_a_project_serves_no_token_once_it_was_let_go(
             self.kept.append(session)
 
     nothing = Asks()
-    upkeep = project_routes._Upkeep(projects, nothing, nothing, nothing)  # type: ignore[arg-type]
+    upkeep = project_routes._Upkeep(projects, *[nothing] * 4)  # type: ignore[arg-type]
     upkeep._keep(alpha)
     assert nothing.kept == ["s1"]
     nothing.closes = True
