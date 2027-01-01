@@ -49,6 +49,7 @@ from isd_agent_bridge.wire import (
     StartSession,
     Withdrawn,
 )
+from isd_studio import agent_skills
 from isd_studio.policy.model import PRESETS
 from isd_studio.policy.state import (
     Draft,
@@ -86,7 +87,14 @@ def _no_servers(project: str, session_id: str, token_file: Path) -> list[McpServ
     return []
 
 
+def _no_skills() -> list[Path]:
+    return []
+
+
 _WITHDRAWN = "This start was withdrawn."
+_NO_SKILLS: Final = (
+    "Studio could not make its skills ready, so this session goes on without them."
+)
 
 
 def _nobody(project: str, session_id: str) -> None:
@@ -118,6 +126,7 @@ class AgentLauncher:
         records: RunRecords,
         *,
         servers: Callable[[str, str, Path], list[McpServer]] = _no_servers,
+        skills: Callable[[], list[Path]] = _no_skills,
         ended: Callable[[str, str], None] = _nobody,
         renew_every: float = RENEW_EVERY,
     ) -> None:
@@ -127,7 +136,11 @@ class AgentLauncher:
         ``servers(project, session_id, token_file)`` says which MCP servers a session
         has. ``ended(project, session_id)`` is told of a session that is over, however
         it ended, for whoever follows it or holds what it asked; it may block, and is
-        called in a thread. Both take the project's UUID."""
+        called in a thread. Both take the project's UUID.
+
+        ``skills()`` gives the folders of skills for a session that starts, resumes or
+        forks (ADR 0022). It may block, and is called in a thread. Where it fails, the
+        session starts without them and says so."""
         self._core = core
         self._projects = projects
         self._settings = settings
@@ -135,6 +148,7 @@ class AgentLauncher:
         self._records = records
         self._index = SessionIndex(records)
         self._servers = servers
+        self._skills = skills
         self._ended = ended
         self._renew_every = renew_every
         self._renewing: asyncio.Task[None] | None = None
@@ -745,6 +759,7 @@ class AgentLauncher:
                 self._tokens.mint(session_id, project), lambda _: revoke()
             )
         undo.add(revoke)
+        skills = await self._skill_folders()
         spec = SessionSpec(
             project=project,
             working_directory=self._folder(uuid),
@@ -752,6 +767,7 @@ class AgentLauncher:
             reasoning_effort=reasoning_effort,
             policy=policy,
             mcp_servers=self._servers(uuid, session_id, minted.file),
+            skill_folders=skills or [],
         )
         info = await begin(spec, SessionSecrets(session_token=minted.token))
         undo.add(partial(self._core.close, session_id))
@@ -760,7 +776,18 @@ class AgentLauncher:
                 self._settings.note_native, uuid, session_id, info.native_id
             )
         self._keep(uuid, session_id, policy.network)
+        if skills is None:
+            self._core.notice(session_id, "skills-not-loaded", _NO_SKILLS)
         return info
+
+    async def _skill_folders(self) -> list[Path] | None:
+        """The folders of skills, or None where they cannot be had."""
+        try:
+            return await asyncio.to_thread(self._skills)
+        except Exception as error:  # noqa: BLE001 - a session does not need them
+            why = agent_skills.why(error)
+            _log.warning("Studio's skills could not be made ready: %s", why)
+            return None
 
     def _folder(self, project: str) -> Path:
         with _worded("Studio could not read the list of projects"):

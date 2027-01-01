@@ -71,6 +71,7 @@ import {
 	openedIn,
 	wordsOf,
 } from "./card";
+import { isSame } from "./same";
 import type { AgentSession, FromRecord, Part, Turn, Words } from "./session";
 import type { Closed } from "./sessions";
 import { clock, howOf } from "./shown";
@@ -735,8 +736,9 @@ function useActs(session: AgentSession, write: () => void): Acts {
 }
 
 /**
- * One turn with all that stands with it. A letter that somebody types draws none; an event of the session can still draw them all.
- * It is given what it shows and never the session, which is another one with each letter.
+ * One turn with all that stands with it. It is drawn again only where what it is given says something else. Much of that is made
+ * anew with each event of the session, so it is compared by what is in it, and a function by which one it is. It is never given the
+ * session, which is another one with each letter.
  */
 const OneTurn = memo(function OneTurn({
 	turn,
@@ -972,7 +974,7 @@ const OneTurn = memo(function OneTurn({
 			)}
 		</div>
 	);
-});
+}, isSame);
 
 export function AgentPanel({
 	session,

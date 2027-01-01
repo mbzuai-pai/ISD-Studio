@@ -55,7 +55,10 @@ analysis = Analysis(
     [str(root / "packaging" / "service_entry.py")],
     pathex=[str(root / "src")],
     binaries=[],
-    datas=[(str(p), str(p.relative_to(root / "src").parent)) for p in workers],
+    datas=[
+        *[(str(p), str(p.relative_to(root / "src").parent)) for p in workers],
+        (str(package / "skills"), "isd_studio/skills"),  # the Agent Skills
+    ],
     hiddenimports=[*interfaces, *collect_submodules("uvicorn")],
     excludes=BUILD_ONLY,
 )
