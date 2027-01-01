@@ -25,6 +25,7 @@ import {
 	subjectOf,
 } from "./about";
 import { shortIn } from "./card";
+import { written } from "./dates";
 import {
 	answeredIn,
 	type Followed,
@@ -1307,11 +1308,7 @@ export function took(ms: number) {
 }
 
 /** "07:12", where the person is. */
-export const clock = (at: string) =>
-	new Date(at).toLocaleTimeString("en-GB", {
-		hour: "2-digit",
-		minute: "2-digit",
-	});
+export const clock = (at: string) => written("time", at);
 
 /** A path from the project's folder on, where it lies in it. */
 const short = ({ folder }: Place) => shortIn(folder);

@@ -494,17 +494,6 @@ export function useLiveSession({
 		last?.limits,
 		anyInForce,
 	);
-	const mark = ending?.mark;
-	// The same list while it says the same: the turns are drawn again with a new one.
-	const shownApprovals = useMemo(
-		() =>
-			approved.map(({ since, ...one }) => ({
-				...one,
-				mark: since ? approvalsEnded(limitsOf(since).label).mark : mark,
-				ended: since !== undefined,
-			})),
-		[approved, mark],
-	);
 	const tighter =
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
@@ -2203,7 +2192,11 @@ export function useLiveSession({
 		chosen,
 		tighter: tighter && chosen.limits ? limitsOf(chosen.limits).label : "",
 		choose,
-		approvals: shownApprovals,
+		approvals: approved.map(({ since, ...one }) => ({
+			...one,
+			mark: since ? approvalsEnded(limitsOf(since).label).mark : ending?.mark,
+			ended: since !== undefined,
+		})),
 		revoke,
 
 		draft,
