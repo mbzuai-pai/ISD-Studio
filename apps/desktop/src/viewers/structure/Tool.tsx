@@ -15,7 +15,12 @@ export function Tool({
 	...props
 }: { label: string; shortcut?: string; children: ReactNode } & ButtonProps) {
 	return (
-		<Tooltip content={label} shortcut={shortcut && <Kbd>{shortcut}</Kbd>}>
+		<Tooltip
+			content={label}
+			shortcut={shortcut && <Kbd>{shortcut}</Kbd>}
+			// A button that is its name says it already.
+			disabled={children === label && !shortcut}
+		>
 			<Button
 				variant="ghost"
 				size="icon-sm"

@@ -43,6 +43,18 @@
 		--focus-width: 1px;
 		outline-offset: -1px;
 	}
+	/* A picture fills its pane to the edge and would lie over the line, so the line is that of an element after it, over the picture,
+	   and it has two colours: one of them is seen on any picture. */
+	.focus-over {
+		outline: none;
+	}
+	:root:not([data-pointer])
+		.focus-over:is(:focus-visible, [data-focus-moved]:focus)
+		+ [data-focus-over] {
+		outline: 1px solid #fff;
+		outline-offset: -1px;
+		box-shadow: inset 0 0 0 2px #000;
+	}
 	/* A heading that Studio gives focus to heads a card (a request, the summary of a turn), and the card shows it on its edge: a box
 	   round the words would look like a field or a button, and the heading is neither. Of a card within a card (the summary of a turn,
 	   in its turn) only the inner one shows it. The keys that hide the ring hide this. */
