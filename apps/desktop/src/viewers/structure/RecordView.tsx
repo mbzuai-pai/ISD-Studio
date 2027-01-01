@@ -1,5 +1,5 @@
-// A record with its secondary structure: the drawing, the readout line and the selection bar around one selection
-// (docs/design/workspace-interaction.md, sections 1 and 13). A 3D model joins the same selection; the tracks will.
+// A record: its sequence with its tracks, the drawing of its secondary structure and its 3D model, and the readout line and the
+// selection bar around the one selection that they share (docs/design/workspace-interaction.md, sections 1 and 13).
 import {
 	Check,
 	ChevronDown,
@@ -51,6 +51,15 @@ import {
 } from "../model/ModelDrawing";
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
+import { Divider } from "../tracks/Divider";
+import {
+	firstHeight,
+	naturalHeight,
+	openedHeight,
+	rowsOf,
+} from "../tracks/heights";
+import { isShort } from "../tracks/Rows";
+import { type Kept, TracksView } from "../tracks/TracksView";
 import {
 	elementsOf,
 	type Range,
@@ -119,7 +128,7 @@ const ADDS = [" ", "p", "P"];
 
 /** What has the keyboard in a view. */
 const VIEW =
-	"[data-slot=structure-drawing], [data-slot=model-drawing], [data-slot=model-table]";
+	"[data-slot=tracks-view], [data-slot=structure-drawing], [data-slot=model-drawing], [data-slot=model-table]";
 const PICTURE = "[data-slot=model-drawing]";
 /** What has the keys of a view, of those that are seen. A model that is shown as a table still has its picture, out of sight. */
 export const drawingsIn = (root: Element) =>
@@ -198,6 +207,11 @@ const GAP = 8;
 const VIEWS = ["2D", "3D"] as const;
 export type ViewName = (typeof VIEWS)[number];
 const VIEW_NAMES = { "2D": "Secondary structure", "3D": "3D model" };
+type Place = ViewName | "Tracks";
+/** So much height the tracks and the views under them have at least. Where it is less than both need, one of them is shown. */
+const TRACKS = 96;
+const UNDER = 160;
+const LOW = 360;
 
 /** What there is to be told of a model's file, and how to go to the bases that a note tells of. */
 export type InFile = {
@@ -246,9 +260,20 @@ export function RecordView(props: RecordViewProps) {
 const NONE: readonly Track[] = [];
 const NOTHING_ELSE = {};
 
+/** A track is known by its name, here and in the menu: of two with one name the second is "SHAPE (2)". */
+function namedApart(tracks: readonly Track[]): readonly Track[] {
+	const names = new Set<string>();
+	return tracks.map((track) => {
+		let name = track.name;
+		for (let i = 2; names.has(name); i++) name = `${track.name} (${i})`;
+		names.add(name);
+		return name === track.name ? track : { ...track, name };
+	});
+}
+
 function Recorded({
 	record,
-	tracks = NONE,
+	tracks: given = NONE,
 	linked,
 	instead = NOTHING_ELSE,
 	noPairs,
@@ -257,6 +282,7 @@ function Recorded({
 	toCheck = [],
 }: RecordViewProps) {
 	const { name, sequence, pairs } = record;
+	const tracks = useMemo(() => namedApart(given), [given]);
 	const paired = pairs?.join(" ");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `paired` has the pairs, which may be the same ones in another list
 	const elements = useMemo(
@@ -336,10 +362,15 @@ function Recorded({
 	/** Selections that are gone, the one that went last at the end. */
 	const [lost, setLost] = useState<readonly Step[]>([]);
 	const before = lost.at(-1);
-	const [hovered, setHovered] = useState<Pointing & { view?: ViewName }>({});
-	/** What the pointer is on in one view is marked in the other. */
-	const pointedFrom = (view: ViewName) =>
-		hovered.view === view ? hovered : undefined;
+	const [hovered, setHovered] = useState<
+		Pointing & { view?: Place; track?: Track }
+	>({});
+	/** What the pointer is on in one view is marked in the others. */
+	const pointedFor = (view: Place) =>
+		hovered.view === view ? undefined : hovered;
+	/** The track in whose row the keyboard is. */
+	const [inRow, setRow] = useState<string>();
+	const row = tracks.find(({ name }) => name === inRow);
 	/** Where "Go to" led. */
 	const [went, setWent] = useState<Picked>();
 	const [why, setWhy] = useState<string>();
@@ -373,21 +404,29 @@ function Recorded({
 	const root = useRef<HTMLElement>(null);
 	const place = useRef<HTMLDivElement>(null);
 	const [hasRoom, setHasRoom] = useState(true);
+	/** How high the tracks and the views are together. */
+	const [high, setHigh] = useState(LOW);
+	const isLow = high < LOW;
+	/** What is shown where there is no height for more; whether the tracks are where there is, and how high the person has made them. */
+	const [alone, setAlone] = useState<Place>();
+	const [hasTracks, setHasTracks] = useState(true);
+	const [tracksHigh, setTracksHigh] = useState<number>();
+	const keptTracks = useRef<Kept>({});
 	useLayoutEffect(() => {
 		const at = place.current;
 		if (!at) return;
 		const measure = () => {
 			const hasBoth = at.clientWidth >= 2 * ROOM + GAP;
 			setHasRoom(hasBoth);
-			if (hasBoth || !at.contains(document.activeElement)) return;
+			setHigh(at.clientHeight);
+			if (!at.contains(document.activeElement)) return;
 			// The view that stays is the one that the person is in.
-			const view = VIEWS.find(
-				(one) =>
-					document.activeElement
-						?.closest("[data-view]")
-						?.getAttribute("data-view") === one,
-			);
-			if (view)
+			const place = document.activeElement
+				?.closest("[data-view]")
+				?.getAttribute("data-view") as Place | undefined;
+			if (at.clientHeight < LOW && place) setAlone(place);
+			const view = VIEWS.find((one) => one === place);
+			if (view && !hasBoth)
 				setWanted((now) =>
 					now[0] === view ? now : [view, ...now.filter((one) => one !== view)],
 				);
@@ -412,22 +451,47 @@ function Recorded({
 			setWanted([first, ...wanted.filter((one) => one !== first)]);
 	}
 	const isWanted = wanted.filter((one) => views.includes(one));
-	const open: readonly ViewName[] =
-		isWanted.length === 0
-			? views.slice(0, 1)
-			: isWanted.slice(0, hasRoom ? undefined : 1);
+	const only =
+		isLow && views.length > 0
+			? (views.find((one) => one === alone) ??
+				(alone ? "Tracks" : (isWanted[0] ?? views[0])))
+			: undefined;
+	const open: readonly ViewName[] = only
+		? views.filter((one) => one === only)
+		: // Who has closed them all sees the tracks alone.
+			(isWanted.length > 0 || wanted.length === 0 ? isWanted : views).slice(
+				0,
+				hasRoom ? undefined : 1,
+			);
+	const withTracks = only ? only === "Tracks" : hasTracks || open.length === 0;
+	const natural = naturalHeight(tracks.length, paired !== undefined);
+	const opened = openedHeight(tracks.length, paired !== undefined);
+	const mostHigh = high - GAP - UNDER;
+	const atFirst = Math.min(natural, high * 0.45);
+	const tracksAre = Math.min(Math.max(tracksHigh ?? atFirst, TRACKS), mostHigh);
+	/** They can have more room, or have all that there is, and at first had less. */
+	const canGrow = open.length > 0 && tracksAre < Math.min(opened, mostHigh);
+	const isOpened =
+		open.length > 0 &&
+		!canGrow &&
+		tracksHigh !== undefined &&
+		// Where all of them were there at first there is nothing to give back.
+		rowsOf(atFirst, tracks.length, paired !== undefined).many < tracks.length;
 	/** The atoms of the model have the colours of their elements. */
 	const withElements =
 		!track && isByElement && linked !== undefined && open.includes("3D");
 	/** Where the keyboard was the last time, for what leads back to it. */
-	const lastView = useRef<ViewName>("2D");
+	const lastView = useRef<Place>("2D");
 	/** By one of these keys; with a press of the pointer by none. */
 	const goesToDrawing = (by: readonly string[] = ["Enter", " "]) => {
 		const all = root.current ? drawingsIn(root.current) : [];
 		const isLast = (one: HTMLElement) =>
 			one.closest("[data-view]")?.getAttribute("data-view") ===
 			lastView.current;
-		const at = all.find(isLast) ?? all[0];
+		const isTracks = (one: HTMLElement) =>
+			one.closest("[data-view=Tracks]") !== null;
+		// Where that has been closed they go on in the other one of its kind, and in the tracks when there is none.
+		const at = all.find(isLast) ?? all.find((one) => !isTracks(one)) ?? all[0];
 		if (!at) return;
 		focusWithRing(at);
 		const stage = at.parentElement;
@@ -923,8 +987,11 @@ function Recorded({
 		// The bar tells what is selected now, and no longer asks where to go.
 		setGoing(false);
 		// Only the model has what is asked for: in its view it is seen.
-		if ((other || ends) && linked && !open.includes("3D"))
+		if ((other || ends) && linked && !open.includes("3D")) {
 			setWanted((now) => ["3D", ...now.filter((one) => one !== "3D")]);
+			setAlone("3D");
+			lastView.current = "3D";
+		}
 		const isWithBases = other !== undefined && ranges.length > 0;
 		// A base that is asked for with a ligand is that of the copy that this touches.
 		const own =
@@ -1092,6 +1159,9 @@ function Recorded({
 		[seenFile, spots],
 	);
 	const mean = meanText(shown.ranges, told[0]);
+	/** The track that the person is in comes first. */
+	const toldIn = (one: Track | undefined) =>
+		one ? [one, ...told.filter((other) => other !== one)] : told;
 	/** Selected are bases of the record, and so they are in each of its copies: that has to be known. */
 	const copiesIn = useCallback(
 		(ranges: readonly Range[]) =>
@@ -1115,7 +1185,7 @@ function Recorded({
 			chain === undefined ? undefined : file?.placeIn(chain, picked.cursor);
 		return place === undefined ? structured : { ...structured, place };
 	}, [structured, file, chain, picked.cursor]);
-	const cursorIs = cursorText(here, picked.cursor, told);
+	const cursorIs = cursorText(here, picked.cursor, toldIn(row));
 	/** On a ligand the person is at no base, until a key leads on from the one where they were. */
 	const withCursor =
 		(isByKey && !(isOnSite && site && !isSome)) || isGoing !== false;
@@ -1136,7 +1206,7 @@ function Recorded({
 					told,
 				)
 			: hovered.position
-				? baseText(structured, hovered.position, told)
+				? baseText(structured, hovered.position, toldIn(hovered.track))
 				: hovered.part
 					? // Of what is selected the same stands at the right already.
 						isSame(hovered.part.ranges, shown.ranges)
@@ -1154,6 +1224,26 @@ function Recorded({
 									? where
 									: "");
 
+	/** Where the line is cut the values stay: they are what is read there. */
+	const values = toldIn(hovered.position ? hovered.track : row).flatMap(
+		({ name }): Range[] => {
+			// The last one: a track can have the name of a stem.
+			const from = readout.lastIndexOf(` · ${name} `);
+			const to = readout.indexOf(" · ", from + name.length + 4);
+			return from > 0 ? [[from, to < 0 ? readout.length : to]] : [];
+		},
+	);
+	const valuesAt = Math.min(...values.map(([from]) => from), readout.length);
+	/** What the file calls the base comes after them. */
+	const valuesEnd = Math.max(...values.map(([, to]) => to), valuesAt);
+	/** They stand beside the rows too, where one looks for them: here they are for who cannot see those. */
+	const isBesideRows =
+		withTracks &&
+		(open.length > 0 ? tracksAre : high) >=
+			firstHeight(tracks.length, paired !== undefined) &&
+		tracks.every((one) =>
+			isShort(valueAt(one, hovered.position ?? picked.cursor[0])),
+		);
 	/** The line tells of the one thing that is selected already, and more than its name. */
 	const isToldThere = site
 		? // "MG 20" is another one than "MG 2".
@@ -1307,13 +1397,17 @@ function Recorded({
 		setWhy(text);
 		speaksNow(text);
 	};
-	const opens = (one: ViewName) => {
+	const opens = (one: Place) => {
+		const isOpen = one === "Tracks" ? withTracks : open.includes(one);
+		if (isOpen && open.length + (withTracks ? 1 : 0) === 1)
+			// The button stays as it is, which only who sees it can tell from one that does not work.
+			return speaksNow("One view stays open");
+		setAlone(one);
+		if (one === "Tracks") return setHasTracks(only !== undefined || !isOpen);
 		const others = wanted.filter((other) => other !== one);
-		if (!open.includes(one)) return setWanted([one, ...others]);
-		// One of them stays.
-		if (others.length > 0 && hasRoom) return setWanted(others);
-		// The button stays as it is, which only who sees it can tell from one that does not work.
-		speaksNow("One view stays open");
+		if (!isOpen) return setWanted([one, ...others]);
+		// Where it was the last one the tracks have its room then.
+		setWanted(open.length > 1 ? others : []);
 	};
 	/** Something was done: what the line said before is no longer so. */
 	const tellsDone = (text: string) => {
@@ -1358,9 +1452,9 @@ function Recorded({
 			shortcut: "S",
 			onSelect: () => does("s"),
 		},
-		!isPartIn && {
+		!isPart && {
 			id: "add-part",
-			label: `Add ${part?.name ?? "the stem or loop"}`,
+			label: `${isPartIn ? "Take out" : "Add"} ${part?.name ?? "the stem or loop"}`,
 			shortcut: "Shift+S",
 			onSelect: () => does("s", true),
 		},
@@ -1395,7 +1489,7 @@ function Recorded({
 		? [
 				{
 					id: "distances",
-					label: "Distances for a spreadsheet",
+					label: "Distances",
 					shortcut: site ? "Mod+C" : undefined,
 					onSelect: copiesDistances,
 				},
@@ -1421,14 +1515,14 @@ function Recorded({
 		},
 		{
 			id: "table",
-			label: "Table for a spreadsheet",
+			label: "Table",
 			onSelect: copiesTable,
 		},
 		...(pairs
 			? [
 					{
 						id: "dot-bracket",
-						label: "With its pairs, dot-bracket",
+						label: "Dot-bracket",
 						onSelect: () => {
 							const { text, cut } = dotBracketOf(structured, picked.ranges);
 							return copies(
@@ -1489,6 +1583,8 @@ function Recorded({
 					return;
 				if (!(event.target as Element).matches(VIEW)) return;
 				setByKey(true);
+				// What the pointer rests on is not what the keys lead to.
+				setHovered({});
 				if (!isGoing || event.key !== "Escape") return;
 				// It closes what opened last, and not the selection behind it.
 				event.preventDefault();
@@ -1567,7 +1663,7 @@ function Recorded({
 				const view = at.closest("[data-view]")?.getAttribute("data-view");
 				// What the line said was of the other view.
 				if (at.matches(VIEW) && view !== lastView.current) setWhy(undefined);
-				if (view) lastView.current = view as ViewName;
+				if (view) lastView.current = view as Place;
 				if (at.matches(VIEW) && at.matches(":focus-visible")) setByKey(true);
 			}}
 			onBlurCapture={({ currentTarget, relatedTarget }) => {
@@ -1672,20 +1768,30 @@ function Recorded({
 						</p>
 					)}
 					{/* At the edge, where they stay whatever the colours need. */}
-					{views.length > 1 && (
-						<fieldset className="flex shrink-0 gap-1">
+					{views.length > 0 && (
+						<fieldset
+							className={cn(
+								"flex shrink-0",
+								// One of them, and not each for itself.
+								only
+									? "rounded-lg shadow-[inset_0_0_0_1px_var(--line-2)]"
+									: "gap-1",
+							)}
+						>
 							<legend className="sr-only">Views</legend>
-							{views.map((one) => (
+							{(["Tracks", ...views] as const).map((one) => (
 								<Button
 									key={one}
 									variant="ghost"
 									size="sm"
-									aria-pressed={open.includes(one)}
+									aria-pressed={
+										one === "Tracks" ? withTracks : open.includes(one)
+									}
 									className={SWITCH}
 									onClick={() => opens(one)}
 								>
 									{one}
-									{!open.includes(one) && hasDoubt(one) && (
+									{one !== "Tracks" && !open.includes(one) && hasDoubt(one) && (
 										<TriangleAlert
 											aria-label="something to check"
 											className="text-warning"
@@ -1697,58 +1803,50 @@ function Recorded({
 					)}
 				</div>
 			</div>
-			<div
-				ref={place}
-				className={cn(
-					"grid min-h-40 flex-1 gap-2",
-					open.length > 1 && "grid-cols-2",
-				)}
-			>
-				{views.length === 0 && (
-					<p className="grid place-content-center text-sm text-quiet">
-						No structure file
-					</p>
-				)}
-				{standsIn("2D")}
-				{pairs && open.includes("2D") && (
-					<div data-view="2D" className="grid min-h-0 min-w-0">
-						<StructureDrawing
-							// Other pairs are another drawing.
-							key={paired}
-							form={form}
-							onForm={setForm}
+			<div ref={place} className="flex min-h-40 flex-1 flex-col">
+				{withTracks && (
+					<div
+						data-view="Tracks"
+						className={cn("grid min-h-0", open.length === 0 && "flex-1")}
+						style={open.length > 0 ? { height: tracksAre } : undefined}
+					>
+						<TracksView
 							structured={structured}
+							tracks={tracks}
+							track={track}
 							picked={shown}
 							went={went}
+							pointed={pointedFor("Tracks")}
 							onPick={(now, by) => {
-								// The drawing is of all copies, and so is what is selected there.
+								// As in the drawing, which is of all copies too.
 								const isMoved = now.ranges === picked.ranges;
 								goesOnIn(isMoved ? { meant: isAt.current.meant } : {});
 								pick(now, by);
 							}}
 							onDrag={setDragged}
-							pointed={pointedFrom("3D")}
-							onHover={(position, part) => {
-								setHovered({ position, part, view: "2D" });
-								if (part) setWhy(undefined);
+							onHover={(now) => {
+								setHovered({ ...now, view: "Tracks" });
+								if (now.position || now.part) setWhy(undefined);
+							}}
+							row={row}
+							onRow={(now) => setRow(now?.name)}
+							onMore={canGrow ? () => setTracksHigh(opened) : undefined}
+							onFewer={isOpened ? () => setTracksHigh(undefined) : undefined}
+							kept={keptTracks}
+							onColour={(one) => {
+								setColouring(one.name);
+								leavesElements();
 							}}
 							onSay={says}
 							onTell={tellsDone}
 							onGoTo={asksWhere}
 							onReturn={returns}
-							onFormChosen={(byKey) => goesTo("2D", byKey)}
-							track={track}
-							// Where the person is stays to be seen while they say where to go.
 							withCursor={withCursor}
-							marks={file?.marks}
-							touched={touched}
-							title={titles("2D")}
 							description={[
-								structureText(structured),
-								track && `Coloured by ${track.name}${spanText(track)}`,
 								summary ? `Selected: ${summary}` : "Nothing is selected",
 								mean,
 								`The cursor is on ${where}`,
+								...tracks.map((one) => `${one.name}${spanText(one)}`),
 								"The question mark shows every key",
 							]
 								.filter(Boolean)
@@ -1756,151 +1854,233 @@ function Recorded({
 						/>
 					</div>
 				)}
-				{file && seen && seenFile && open.includes("3D") && (
-					<div data-view="3D" className="grid min-h-0 min-w-0">
-						<ModelDrawing
-							key={models.count}
-							form={modelForm}
-							onForm={(now) => {
-								wasForm.current = undefined;
-								setModelForm(now);
-							}}
-							withElements={isByElement}
-							structured={structured}
-							linked={seen}
-							file={seenFile}
-							parts={file.parts}
-							hidden={hidden}
-							onHide={(now) => {
-								setSteps(({ back }) => ({
-									back: withStep(back, stepNow()),
-									on: [],
-								}));
-								setHidden(now);
-								// "Chain A is shown again" is so no more.
-								setWhy(undefined);
-								// What was selected in a copy stays so when that is hidden, and is not silently taken for the same bases of
-								// another one. Once it is shown it is meant there again.
-								const copy =
-									meant ??
-									(site &&
-										seenFile.measuredCopy(picked.ranges, main, site, spots));
-								const own = file.copies.find(({ id }) => id === copy)?.at;
-								const all = positionsIn(picked.ranges);
-								// Of bases of which none could be matched there it is not said that they are in it, hidden or not.
-								const isIn = all.some((position) => own?.has(position));
-								const those =
-									copy !== undefined && isIn && seenOf(copy, now) === undefined
-										? all.map((position) => ({ chain: copy, position }))
-										: spots;
-								setSpots(those);
-								const [first, ...more] = those;
-								const isBack =
-									first !== undefined &&
-									seenOf(first.chain) === undefined &&
-									more.every(({ chain }) => chain === first.chain);
-								const back = isBack ? first.chain : undefined;
-								setOn(({ chain, meant }) => ({
-									chain: seenOf(chain, now),
-									meant: seenOf(meant ?? back, now),
-								}));
-							}}
-							title={titles("3D")}
-							notes={[
-								...seenFile.measureNotes(
-									shown.ranges,
-									seenFile.mainOf(shown.ranges, meant),
-									site,
-									spots,
-								),
-								...besideNotes(shown.ranges),
-								...(shown.ranges.length > 0
-									? notesOn(shown.ranges)
-									: site
-										? []
-										: // How well its pairs are formed is told with the file.
-											seenFile.notesOnAll().filter(({ isDoubt }) => isDoubt)),
-							]}
-							picked={shown}
-							pointed={pointedFrom("2D")}
-							sought={sought}
-							answered={answered}
-							onPick={(now, by) => {
-								if (by === "key" && now.ranges !== picked.ranges) keysIn(now);
-								picksIn(now, by);
-							}}
-							chain={chain}
-							meant={meant}
-							onChain={goesIn}
-							site={site}
-							spots={spots}
-							onSite={(one, isBeside) => {
-								setGoing(false);
-								picksSite(one, isBeside);
-							}}
-							onAside={setAside}
-							onHover={(now) => {
-								setHovered({ ...now, view: "3D" });
-								if (now.place !== undefined) setWhy(undefined);
-							}}
-							onSay={says}
-							onTell={tellsDone}
-							onGoTo={asksWhere}
-							onLead={leadsTo}
-							onLed={(now) => {
-								goesIn(now, "led");
-								const what = begun(chainText(now));
-								// With a change it is said with that; else at once, behind what came into view.
-								if (last.current.picked !== picked)
-									news.current.push(`${what}${IN_VIEW}`);
-								else
-									setSaid((was) =>
-										was.trimEnd().endsWith(IN_VIEW)
-											? `${was.trimEnd()} in ${chainText(now)}`
-											: `${what}${IN_VIEW}`,
-									);
-							}}
-							onReturn={brings}
-							look={
-								looked.current?.of === models.count ? looked.current : undefined
-							}
-							onLook={(look, isIn) => {
-								looked.current = { ...look, of: models.count };
-								wasIn.current = isIn;
-							}}
-							onChosen={(byKey) => goesTo("3D", byKey)}
-							onStays={staysOn}
-							track={track}
-							withCursor={withCursor}
-							withRow={isByKey || isGoing !== false}
-							description={[
-								contents,
-								hidden.size > 0 &&
-									`Hidden: ${file.parts
-										.filter(({ key }) => hidden.has(key))
-										.map(({ text }) => text)
-										.join(", ")}`,
-								selected ? `Selected: ${selected}` : "Nothing is selected",
-								copiesText && begun(copiesText),
-								track && `Coloured by ${track.name}${spanText(track)}`,
-								mean,
-								...besideNotes(shown.ranges).map(({ text }) => text),
-								...notesOn(shown.ranges).map(({ text }) => text),
-								`The cursor is on ${where}`,
-								"The question mark shows every key",
-							]
-								.filter(Boolean)
-								.join(". ")}
-						/>
+				{withTracks && open.length > 0 && (
+					<Divider
+						label="Height of the tracks"
+						now={tracksAre}
+						least={TRACKS}
+						most={mostHigh}
+						skips={
+							tracks.length > 0
+								? [TRACKS, firstHeight(tracks.length, paired !== undefined)]
+								: undefined
+						}
+						onMoved={setTracksHigh}
+						onReset={() => setTracksHigh(undefined)}
+					/>
+				)}
+				{open.length > 0 && (
+					<div
+						className={cn(
+							"grid min-h-0 flex-1 gap-2",
+							open.length > 1 && "grid-cols-2",
+						)}
+					>
+						{standsIn("2D")}
+						{pairs && open.includes("2D") && (
+							<div data-view="2D" className="grid min-h-0 min-w-0">
+								<StructureDrawing
+									// Other pairs are another drawing.
+									key={paired}
+									form={form}
+									onForm={setForm}
+									structured={structured}
+									picked={shown}
+									went={went}
+									onPick={(now, by) => {
+										// The drawing is of all copies, and so is what is selected there.
+										const isMoved = now.ranges === picked.ranges;
+										goesOnIn(isMoved ? { meant: isAt.current.meant } : {});
+										pick(now, by);
+									}}
+									onDrag={setDragged}
+									pointed={pointedFor("2D")}
+									onHover={(position, part) => {
+										setHovered({ position, part, view: "2D" });
+										if (part) setWhy(undefined);
+									}}
+									onSay={says}
+									onTell={tellsDone}
+									onGoTo={asksWhere}
+									onReturn={returns}
+									onFormChosen={(byKey) => goesTo("2D", byKey)}
+									track={track}
+									// Where the person is stays to be seen while they say where to go.
+									withCursor={withCursor}
+									marks={file?.marks}
+									touched={touched}
+									title={titles("2D")}
+									description={[
+										structureText(structured),
+										track && `Coloured by ${track.name}${spanText(track)}`,
+										summary ? `Selected: ${summary}` : "Nothing is selected",
+										mean,
+										`The cursor is on ${where}`,
+										"The question mark shows every key",
+									]
+										.filter(Boolean)
+										.join(". ")}
+								/>
+							</div>
+						)}
+						{file && seen && seenFile && open.includes("3D") && (
+							<div data-view="3D" className="grid min-h-0 min-w-0">
+								<ModelDrawing
+									key={models.count}
+									form={modelForm}
+									onForm={(now) => {
+										wasForm.current = undefined;
+										setModelForm(now);
+									}}
+									withElements={isByElement}
+									structured={structured}
+									linked={seen}
+									file={seenFile}
+									parts={file.parts}
+									hidden={hidden}
+									onHide={(now) => {
+										setSteps(({ back }) => ({
+											back: withStep(back, stepNow()),
+											on: [],
+										}));
+										setHidden(now);
+										// "Chain A is shown again" is so no more.
+										setWhy(undefined);
+										// What was selected in a copy stays so when that is hidden, and is not silently taken for the same bases of
+										// another one. Once it is shown it is meant there again.
+										const copy =
+											meant ??
+											(site &&
+												seenFile.measuredCopy(
+													picked.ranges,
+													main,
+													site,
+													spots,
+												));
+										const own = file.copies.find(({ id }) => id === copy)?.at;
+										const all = positionsIn(picked.ranges);
+										// Of bases of which none could be matched there it is not said that they are in it, hidden or not.
+										const isIn = all.some((position) => own?.has(position));
+										const those =
+											copy !== undefined &&
+											isIn &&
+											seenOf(copy, now) === undefined
+												? all.map((position) => ({ chain: copy, position }))
+												: spots;
+										setSpots(those);
+										const [first, ...more] = those;
+										const isBack =
+											first !== undefined &&
+											seenOf(first.chain) === undefined &&
+											more.every(({ chain }) => chain === first.chain);
+										const back = isBack ? first.chain : undefined;
+										setOn(({ chain, meant }) => ({
+											chain: seenOf(chain, now),
+											meant: seenOf(meant ?? back, now),
+										}));
+									}}
+									title={titles("3D")}
+									notes={[
+										...seenFile.measureNotes(
+											shown.ranges,
+											seenFile.mainOf(shown.ranges, meant),
+											site,
+											spots,
+										),
+										...besideNotes(shown.ranges),
+										...(shown.ranges.length > 0
+											? notesOn(shown.ranges)
+											: site
+												? []
+												: // How well its pairs are formed is told with the file.
+													seenFile
+														.notesOnAll()
+														.filter(({ isDoubt }) => isDoubt)),
+									]}
+									picked={shown}
+									pointed={pointedFor("3D")}
+									sought={sought}
+									answered={answered}
+									onPick={(now, by) => {
+										if (by === "key" && now.ranges !== picked.ranges)
+											keysIn(now);
+										picksIn(now, by);
+									}}
+									chain={chain}
+									meant={meant}
+									onChain={goesIn}
+									site={site}
+									spots={spots}
+									onSite={(one, isBeside) => {
+										setGoing(false);
+										picksSite(one, isBeside);
+									}}
+									onAside={setAside}
+									onHover={(now) => {
+										setHovered({ ...now, view: "3D" });
+										if (now.place !== undefined) setWhy(undefined);
+									}}
+									onSay={says}
+									onTell={tellsDone}
+									onGoTo={asksWhere}
+									onLead={leadsTo}
+									onLed={(now) => {
+										goesIn(now, "led");
+										const what = begun(chainText(now));
+										// With a change it is said with that; else at once, behind what came into view.
+										if (last.current.picked !== picked)
+											news.current.push(`${what}${IN_VIEW}`);
+										else
+											setSaid((was) =>
+												was.trimEnd().endsWith(IN_VIEW)
+													? `${was.trimEnd()} in ${chainText(now)}`
+													: `${what}${IN_VIEW}`,
+											);
+									}}
+									onReturn={brings}
+									look={
+										looked.current?.of === models.count
+											? looked.current
+											: undefined
+									}
+									onLook={(look, isIn) => {
+										looked.current = { ...look, of: models.count };
+										wasIn.current = isIn;
+									}}
+									onChosen={(byKey) => goesTo("3D", byKey)}
+									onStays={staysOn}
+									track={track}
+									withCursor={withCursor}
+									withRow={isByKey || isGoing !== false}
+									description={[
+										contents,
+										hidden.size > 0 &&
+											`Hidden: ${file.parts
+												.filter(({ key }) => hidden.has(key))
+												.map(({ text }) => text)
+												.join(", ")}`,
+										selected ? `Selected: ${selected}` : "Nothing is selected",
+										copiesText && begun(copiesText),
+										track && `Coloured by ${track.name}${spanText(track)}`,
+										mean,
+										...besideNotes(shown.ranges).map(({ text }) => text),
+										...notesOn(shown.ranges).map(({ text }) => text),
+										`The cursor is on ${where}`,
+										"The question mark shows every key",
+									]
+										.filter(Boolean)
+										.join(". ")}
+								/>
+							</div>
+						)}
+						{standsIn("3D")}
 					</div>
 				)}
-				{standsIn("3D")}
 			</div>
 			<div
 				data-slot="selection-bar"
 				className={cn(
 					"flex min-h-16 flex-wrap content-start items-center gap-x-4 px-1 text-sm/8 @2xl/record:min-h-8 @2xl/record:flex-nowrap",
-					drawn.length === 0 && "invisible",
 				)}
 			>
 				{isGoing ? (
@@ -1933,9 +2113,32 @@ function Recorded({
 								data-slot="readout"
 								// Where it is cut.
 								title={readout}
-								className="min-w-0 flex-1 truncate"
+								className="flex min-w-0 flex-1"
 							>
-								{readout}
+								<span
+									className={cn(
+										"shrink-[99] truncate",
+										valuesAt > 8 && "min-w-14",
+									)}
+								>
+									{readout.slice(0, valuesAt)}
+								</span>
+								{valuesAt < valuesEnd && (
+									<span
+										className={
+											isBesideRows
+												? "sr-only"
+												: "min-w-0 overflow-hidden text-ellipsis whitespace-pre"
+										}
+									>
+										{readout.slice(valuesAt, valuesEnd)}
+									</span>
+								)}
+								{valuesEnd < readout.length && (
+									<span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
+										{readout.slice(valuesEnd)}
+									</span>
+								)}
 							</p>
 							{/* What has no room goes to a second row, which is not seen: first the mean. */}
 							<div
@@ -2083,6 +2286,7 @@ function Recorded({
 							<Keys
 								withModel={linked !== undefined}
 								withPairs={pairs !== undefined}
+								withTracks={tracks.length > 0}
 								isOpen={showsKeys}
 								onOpenChange={setShowsKeys}
 								onClosed={() => {

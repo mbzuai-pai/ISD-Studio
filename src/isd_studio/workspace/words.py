@@ -20,6 +20,8 @@ __all__ = [
     "WHY_NOT_ADDED",
     "Notice",
     "Said",
+    "counted",
+    "place",
     "say",
     "this_computer",
     "who",
@@ -329,6 +331,8 @@ SENTENCES: Final[dict[str, str]] = {
     "operation_unknown": "Studio has no operation called {operation}. Nothing was changed.",
     "arguments_invalid": "These are not the arguments that {operation} takes. Nothing was "
     "changed.",
+    "target_run": "A command names a job by its job/ reference, not by its run. Nothing was "
+    "changed.",
     "target_unpinned": "The request does not say which version it read, so Studio cannot tell "
     "whether anything changed since. Read it again and send the version you got. Nothing was "
     "changed.",
@@ -457,18 +461,26 @@ SENTENCES: Final[dict[str, str]] = {
     "applies_next_request": "Studio's own tools follow this from the session's next "
     "request. The agent's own commands follow new limits from its next turn. What "
     "Studio had already allowed finishes, and a job already submitted is not cancelled.",
-    # a job, as the person is asked about it, and why one was not recorded
-    "job_predict": "Predict with {model}. Sequences: {count}. Device: {device}.",
-    "job_embed": "Compute embeddings with {model}. Sequences: {count}. "
-    "Device: {device}.",
-    "job_inspect": "Look up feature {feature} of the {sae} dictionary in one sequence. "
-    "Device: {device}.",
-    "job_train": "Train a probe with {model} on dataset {dataset}. Device: {device}.",
-    "job_apply": "Apply the probe in artifact {artifact}. Sequences: {count}. "
-    "Device: {device}.",
-    "job_compare": "Compare the held-out results of jobs {jobs}. Device: {device}.",
-    "job_other": "Run a {operation} job. Device: {device}.",
-    "job_cancel": "Cancel job {job}.",
+    # a job, as the person is asked about it, and why one was not recorded. The first seven
+    # also say what a cancel stops, so each starts with its verb
+    "job_predict": "Predict {sequences} with {model}.",
+    "job_embed": "Compute embeddings of {sequences} with {model}.",
+    "job_inspect": "Look up feature {feature} of the {sae} dictionary in one sequence.",
+    "job_train": "Train a probe on dataset {dataset} ({records}) with {model}.",
+    "job_apply": "Apply the probe in artifact {artifact} to {sequences}.",
+    "job_compare": "Compare the held-out results of jobs {jobs}.",
+    "job_compare_many": "Compare the held-out results of {jobs}.",
+    "job_other": "Run a {operation} job.",
+    "job_asked": "{does}, on {place}.",
+    "job_cancel": "Cancel job {job}: {does}.",
+    # whose job it is, where it is not the asking session's own
+    "job_cancel_person": "Cancel job {job}, which was submitted from the ISD Studio "
+    "window: {does}.",
+    "job_cancel_agent": "Cancel job {job}, which another agent session submitted: "
+    "{does}.",
+    "job_cancel_local": "Cancel job {job}, which was submitted from the command line or "
+    "a script: {does}.",
+    "job_cancel_unknown": "Cancel job {job}: {does}. Who submitted it is not on record.",
     "job_inputs": "The command does not name what this job reads. Name each dataset, "
     "probe or job that the parameters use, pinned as the project has it, and nothing "
     "else.",
@@ -503,6 +515,8 @@ SENTENCES: Final[dict[str, str]] = {
     "job_cancel_busy": "Studio's list of jobs could not be read or written, so the job "
     "was not cancelled. Try again.",
     "job_cancel_one": "A cancel names one job. Nothing was cancelled.",
+    "job_list_busy": "Studio's list of jobs is busy, so the jobs of '{name}' cannot be "
+    "read just now. Nothing was changed. Try again.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",
@@ -528,10 +542,16 @@ SENTENCES: Final[dict[str, str]] = {
     "question_void": "The session that asked has ended, or its turn was stopped, before "
     "this was approved, so it was not done. Nothing was changed. Ask again if you still "
     "want it.",
+    "question_stopped": "The person stopped the turn that asked before this was "
+    "approved, so it was not done. Nothing was changed.",
+    "question_open": "The person is already being asked this, as command {command}, "
+    "so it is not asked twice. Nothing was changed. What comes of that command is the "
+    "answer to this one.",
     "question_outdated": "What this would change is no longer what the person was asked "
     "about, so it was not done. Nothing was changed. Ask again if you still want it.",
     "person_denied": "The person did not approve this, so it was not done. Nothing was "
     "changed.",
+    "person_wrote": "The person denied this command and wrote: {words}.",
     "one_target": "This takes one reference. Nothing was changed.",
     "viewer_unknown": "Studio has no viewer of that name. Nothing was changed.",
     "no_target": "This takes no reference. Nothing was changed.",
@@ -617,6 +637,20 @@ def say(
     if not name:
         name = folder.name if folder is not None else "this project"
     return SENTENCES[code].format(name=name, folder=folder, **fields)
+
+
+def counted(number: int, thing: str) -> str:
+    """``number`` of a ``thing``, as "1 record" and "2 records"."""
+    return f"{number} {thing}" if number == 1 else f"{number} {thing}s"
+
+
+def place(device: str) -> str:
+    """Where a job computes, as a person reads it. A device that is neither the CPU nor
+    Apple's GPU keeps its name in brackets."""
+    if device == "cpu":
+        return "this computer's CPU"
+    named = "" if device == "mps" else f" ({device})"
+    return f"this computer's GPU{named}"
 
 
 def this_computer() -> str:

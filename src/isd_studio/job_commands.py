@@ -20,7 +20,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from functools import partial
@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field, JsonValue, PrivateAttr, ValidationError
 
 from isd_studio.atlas import library
 from isd_studio.job_inputs import parsed
+from isd_studio.job_reads import read_time
 from isd_studio.jobs import (
     WAIT,
     Commanded,
@@ -60,15 +61,16 @@ from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.jobscope import CURRENT, JobScope
 from isd_studio.workspace.projects import Project, ProjectMissing, Projects
 from isd_studio.workspace.registry import UnknownProject
-from isd_studio.workspace.runs import ModelPin, Pin, Run, RunOver, Runs
+from isd_studio.workspace.runs import ModelPin, Pin, Run, RunError, RunOver, Runs
 from isd_studio.workspace.store import (
     JOBS_FINISH,
     Maker,
     StoreError,
     Transaction,
+    timestamp,
 )
-from isd_studio.workspace.versions import details_revision
-from isd_studio.workspace.words import say
+from isd_studio.workspace.versions import details_revision, resource_version
+from isd_studio.workspace.words import SENTENCES, counted, place, say
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Command, Target
@@ -76,7 +78,9 @@ from isd_workspace_protocol.jobs import (
     JOB_PARAMETERS,
     ApplyRequest,
     CompareRequest,
+    EmbeddingRequest,
     InspectInput,
+    PredictionRequest,
     TrainRequest,
 )
 from isd_workspace_protocol.refs import (
@@ -97,6 +101,7 @@ _PINNED_BY_STUDIO: Final[ContextVar[bool]] = ContextVar("isd_v1_job", default=Fa
 _SOON: Final = 2.0  # how long a command waits for the queue's database
 MOST: Final = 1000
 """The most jobs that one command names."""
+_NAMED_JOBS: Final = 12  # a comparison of more says how many it compares
 # between tries to record an end that cannot be recorded: the first pause, and the longest
 _PAUSE: Final = 2.0
 _LONGEST_PAUSE: Final = 600.0
@@ -124,7 +129,8 @@ class _Submit(RequestModel):
 
 
 class _Cancel(RequestModel):
-    pass
+    _sender: Actor | None = PrivateAttr(default=None)
+    _project: Project | None = PrivateAttr(default=None)
 
 
 class _Recorded(Exception):
@@ -304,6 +310,10 @@ class ProjectJobs:
             return None
         resource = f"{ref.kind}/{number}"
         version = None if pin[0] is None else str(pin[0])
+        if ref.kind == "artifact" and (ref.version or "").startswith("r"):
+            # as a list or a read pins it: the revision, whose file the row's hash names
+            lineage = parse_revision(tx.pending_version())[1]
+            version = resource_version(tx.db, lineage, "artifact", number)
         if ref.kind == "dataset":
             (maker,) = tx.makers([(resource, "content", version)])
         else:
@@ -338,7 +348,17 @@ class ProjectJobs:
         pinned = [(ref.kind, ref.path[0].id) for ref in targets]
         if sorted(pinned) != sorted(needed):
             raise Refused("invalid", say("job_inputs"))
-        return Plan(_words(args, ready), {}, scope=args.operation)
+        words = _words(args, ready, _held(tx.db, ready.request))
+        parsed_one = ready.request
+        as_run = {
+            "operation": args.operation,
+            # what the job will read of what was sent, with what is left to it filled in
+            "parameters": {}
+            if parsed_one is None
+            else _as_read(parsed_one.model_dump(mode="json", exclude_none=True)),
+            "device": ready.device,
+        }
+        return Plan(words, {}, scope=args.operation, as_run=as_run)
 
     @_queue_at_hand()
     def _submit(
@@ -362,7 +382,8 @@ class ProjectJobs:
             actor=sent.actor.model_dump(exclude_none=True),
             operation=args.operation,
             status="queued",
-            inputs=[Pin(uri=str(ref)) for ref in targets],
+            queued=timestamp(),
+            inputs=[Pin(uri=self._read_by(tx, ref)) for ref in targets],
             models=ready.models,
             config=config,
         )
@@ -390,6 +411,19 @@ class ProjectJobs:
         for uri in uris:
             tx.changed(uri)
         return [ResourceRef(uri=uri) for uri in uris]
+
+    def _read_by(self, tx: Transaction, ref: ParsedRef) -> str:
+        """How the run names what a target names: a probe by the hash that the job checks,
+        and a job by its run, which stays the same run on another computer."""
+        if ref.kind == "artifact":
+            pin = _pin(tx.db, "artifact", ref.path[0].id)
+            assert pin is not None
+            return str(ref.pinned(str(pin[0])))
+        if ref.kind == "job":
+            kept = self.queue.commanded(int(ref.path[0].id))
+            if kept is not None:
+                return _refs_of(kept)[1]
+        return str(ref)
 
     def _start(self, project: Project, kept: CommandedJob) -> None:
         """Once the command is stored: write the run, and let the worker have the job."""
@@ -426,6 +460,7 @@ class ProjectJobs:
     ) -> None:
         if len(targets) != 1:  # refused before any of them is looked up
             raise Refused("invalid", say("job_cancel_one"))
+        args._sender, args._project = sent.actor, project
 
     @_queue_at_hand(_NOT_CANCELLED)
     def _find_cancelled(self, tx: Transaction, ref: ParsedRef) -> Found | None:
@@ -440,9 +475,39 @@ class ProjectJobs:
         affected: tuple[Affected, ...],
     ) -> Plan | None:
         job_id = int(targets[0].path[0].id)
-        if self.queue.get(job_id)["status"] not in ("queued", "running"):
+        job = self.queue.get(job_id)
+        if job["status"] not in ("queued", "running"):
             return None
-        return Plan(say("job_cancel", job=job_id), {})
+        asker = args._sender
+        assert asker is not None
+        by = affected[0].made_by
+        if by is None:
+            code = "job_cancel_unknown"
+        elif by.actor == asker.model_dump(exclude_none=True):
+            code = "job_cancel"
+        else:
+            code = f"job_cancel_{by.actor['kind']}"
+            code = code if code in SENTENCES else "job_cancel_unknown"
+        operation, parameters = str(job["operation"]), job["parameters"]
+        assert isinstance(parameters, dict)  # as the queue keeps them
+        request = _request(operation, parameters)
+        model = str(getattr(request, "model", ""))
+        does = _does(operation, request, model, _held(tx.db, request))
+        words = say(code, job=job_id, does=does[:1].lower() + does[1:])
+        shown = {"state": job["status"]}
+        if job["status"] == "running" and (started := self._started(args, job_id)):
+            shown["started_at"] = started
+        return Plan(words, {}, shown=shown)
+
+    def _started(self, args: _Cancel, job_id: int) -> str | None:
+        """When a job of a command began to run, as its run has it."""
+        kept = self.queue.commanded(job_id)
+        if kept is None:
+            return None
+        assert args._project is not None
+        with suppress(RunError, OSError):
+            return read_time(Runs(args._project).read(_run_of(kept).id).started)
+        return None
 
     @_queue_at_hand(_NOT_CANCELLED)
     def _cancel(
@@ -833,38 +898,70 @@ def _models(request: BaseModel | None) -> list[ModelPin]:
     return [_model(name, revision, riboloop.RUNTIME_REVISION)]
 
 
-def _words(args: _Submit, ready: _Ready) -> str:
-    """What the person is asked, which names what would run and what it would read."""
-    request = ready.request
+def _held(db: sqlite3.Connection, request: BaseModel | None) -> int:
+    """How many records of its dataset a training reads."""
+    if not isinstance(request, TrainRequest):
+        return 0
+    (held,) = db.execute(
+        "SELECT COUNT(*) FROM records WHERE dataset_id = ?", (request.dataset_id,)
+    ).fetchone()
+    return int(held)
+
+
+def _does(operation: str, request: BaseModel | None, model: str, held: int) -> str:
+    """What a job does, as a sentence without its full stop. ``request`` is None where
+    the parameters are not as the operation takes them, and ``held`` is the number of
+    records of the dataset that a training reads."""
+    fields: dict[str, Any] = {"operation": operation, "model": model}
+    code = "job_other"
+    if isinstance(request, TrainRequest):
+        code = "job_train"
+        fields["dataset"], fields["records"] = (
+            request.dataset_id,
+            counted(held, "record"),
+        )
+    elif isinstance(request, ApplyRequest):
+        code = "job_apply"
+        fields["artifact"] = request.artifact_id
+        fields["sequences"] = counted(len(request.records), "sequence")
+    elif isinstance(request, CompareRequest):
+        # a long row of numbers would be cut through one of them; they all stand in
+        # the card's details
+        if len(request.job_ids) > _NAMED_JOBS:
+            code = "job_compare_many"
+            fields["jobs"] = counted(len(set(request.job_ids)), "job")
+        else:
+            code = "job_compare"
+            fields["jobs"] = ", ".join(str(number) for number in request.job_ids)
+    elif isinstance(request, InspectInput):
+        code = "job_inspect"
+        fields["sae"], fields["feature"] = request.sae, request.feature
+    elif isinstance(request, PredictionRequest | EmbeddingRequest):
+        code = "job_predict" if isinstance(request, PredictionRequest) else "job_embed"
+        fields["sequences"] = counted(len(request.records), "sequence")
+    return say(code, **fields).removesuffix(".")
+
+
+def _words(args: _Submit, ready: _Ready, held: int) -> str:
+    """What the person is asked, which names what would run, what it would read and where
+    it would compute."""
     model = ""
     if ready.models:  # the first is the model that computes
         name, _, revision = (
             ready.models[0].uri.removeprefix("isd:model/").partition("?v=")
         )
         model = f"{name} (revision {revision[:8]})"
-    fields: dict[str, Any] = {"device": ready.device, "model": model}
-    records = getattr(request, "records", None)
-    fields["count"] = len(records) if records is not None else 0
-    if isinstance(request, TrainRequest):
-        code = "job_train"
-        fields["dataset"] = request.dataset_id
-    elif isinstance(request, ApplyRequest):
-        code = "job_apply"
-        fields["artifact"] = request.artifact_id
-    elif isinstance(request, CompareRequest):
-        code = "job_compare"
-        fields["jobs"] = ", ".join(str(number) for number in request.job_ids)
-    elif isinstance(request, InspectInput):
-        code = "job_inspect"
-        fields["sae"], fields["feature"] = request.sae, request.feature
-    elif args.operation == "models.predict":
-        code = "job_predict"
-    elif args.operation == "models.embed":
-        code = "job_embed"
-    else:
-        code = "job_other"
-        fields["operation"] = args.operation
-    return say(code, **fields)
+    does = _does(args.operation, ready.request, model, held)
+    return say("job_asked", does=does, place=place(ready.device))
+
+
+def _as_read(parameters: dict[str, Any]) -> dict[str, Any]:
+    """``parameters`` with each sequence as a job reads it: without blanks, and in
+    capitals (``riboloop.normalize_sequence``)."""
+    for holder in (parameters, *parameters.get("records", [])):
+        if "sequence" in holder:
+            holder["sequence"] = "".join(holder["sequence"].split()).upper()
+    return parameters
 
 
 def _run_of(kept: CommandedJob) -> Run:

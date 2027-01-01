@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,7 @@ from isd_studio.workspace.commands import (
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project, Projects
-from isd_studio.workspace.store import Transaction
+from isd_studio.workspace.store import StoreReadOnly, Transaction
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Command, Target
@@ -599,11 +599,17 @@ def test_a_command_that_says_no_sender_is_no_sessions(
 
 
 def waiting(
-    commands: Commands, project: Project, gate: Gate, actor: Actor = AGENT
+    commands: Commands,
+    project: Project,
+    gate: Gate,
+    actor: Actor = AGENT,
+    *,
+    note: str = "hello",
 ) -> Command:
-    """A command that was sent and now waits for the person."""
+    """A command that was sent and now waits for the person. A session's next one has
+    to ask something else: the same is not asked twice."""
     gate.answer = Asked("changes_person_label", "x")
-    sent = command(project)
+    sent = command(project, note=note)
     assert run(commands, project, sent, actor).status == 202
     return sent
 
@@ -746,8 +752,8 @@ def test_voiding_a_sessions_questions_is_for_good(
     project: Project, commands: Commands, gate: Gate
 ) -> None:
     other = Actor(kind="agent", session="s2")
-    read = waiting(commands, project, gate)
-    answered = waiting(commands, project, gate)
+    read = waiting(commands, project, gate, note="read")
+    answered = waiting(commands, project, gate, note="answered")
     theirs = waiting(commands, project, gate, other)
     before = count(project)
     commands.void_waiting("s1")  # the session ended, or its turn was stopped
@@ -764,14 +770,42 @@ def test_voiding_a_sessions_questions_is_for_good(
 def test_stopping_a_turn_leaves_what_an_earlier_turn_asked(
     project: Project, commands: Commands, gate: Gate
 ) -> None:
-    earlier = waiting(commands, project, gate)
+    earlier = waiting(commands, project, gate, note="earlier")
     turn = commands.mark()
     stopped = waiting(commands, project, gate)
     commands.void_waiting("s1", since=turn)
     gate.answer = Allowed()
-    void(commands.answer(project, stopped.id, PERSON, allow=True))
+    refused = commands.answer(project, stopped.id, PERSON, allow=True)
+    assert refused is not None and error(refused) == ("expired", 202)
+    assert refused.result.error is not None
+    assert refused.result.error.message == say("question_stopped")
     reply = commands.answer(project, earlier.id, PERSON, allow=True)
     assert reply is not None and reply.result.status == "applied"
+
+
+def test_the_memory_of_a_question_ends_with_its_session(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    """Also of one that nothing ever settles, as where a Stop came before its card."""
+    waiting(commands, project, gate)
+    waiting(commands, project, gate, Actor(kind="agent", session="s2"))
+    commands.void_waiting("s1", since=commands.mark())  # a Stop
+    assert len(commands._open) == 2
+    commands.void_waiting("s1")  # the session ended
+    assert [session for _, session, _ in commands._open] == ["s2"]
+    assert len(commands._kept) == 1
+
+
+def test_settling_a_void_question_keeps_the_memory_of_a_newer_one(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    mark = commands.mark()
+    first = waiting(commands, project, gate)
+    commands.void_waiting("s1", since=mark)  # a Stop: void, and not written down yet
+    waiting(commands, project, gate)  # so the same is asked anew
+    commands.status(project, first.id, PERSON)  # which writes the first one down
+    third = run(commands, project, command(project, note="hello"), AGENT)
+    assert error(third) == ("conflict", 409)
 
 
 def test_who_has_a_question_is_known_until_their_end_voids_it(
@@ -999,3 +1033,122 @@ def test_another_session_leaves_a_question_from_before_a_restart_as_it_was(
     assert restarted.status(project, sent.id, other) is None
     assert error(run(restarted, project, sent, other)) == ("invalid", 422)
     assert project.store.command(sent.id) == stored
+
+
+# Whoever puts a waiting command to the person -------------------------------------------
+
+
+class Heard:
+    """A listener that keeps what it is told, and can fail at it."""
+
+    def __init__(self, fails: bool = False) -> None:
+        self.waiting: list[tuple[str, str, dict[str, Any]]] = []
+        self.over: list[str] = []
+        self.fails = fails
+
+    def waits(
+        self,
+        project: Project,
+        command_id: str,
+        approval_id: str,
+        request: Mapping[str, Any],
+    ) -> None:
+        self.waiting.append((command_id, approval_id, dict(request)))
+        if self.fails:
+            raise RuntimeError("not now")
+
+    def settled(self, approval_id: str) -> None:
+        self.over.append(approval_id)
+        if self.fails:
+            raise RuntimeError("not now")
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_listener_is_told_what_waits_and_what_no_longer_does(
+    project: Project, commands: Commands, gate: Gate, fails: bool
+) -> None:
+    heard = commands.listener = Heard(fails)
+    yes = waiting(commands, project, gate, note="yes")
+    no = waiting(commands, project, gate, note="no")
+    gone = waiting(commands, project, gate, note="gone")
+    assert [one[0] for one in heard.waiting] == [yes.id, no.id, gone.id]
+    assert heard.waiting[0][2]["words"] == "change an experiment"
+    assert heard.over == []
+    ids = [one[1] for one in heard.waiting]
+    sent = command(project, note="yes").model_copy(update={"id": yes.id})
+    assert run(commands, project, sent, AGENT).result.replayed
+    assert len(heard.waiting) == 3  # a replay is not put again
+    gate.answer = Allowed()
+    reply = commands.answer(project, no.id, PERSON, allow=False)
+    assert reply is not None and reply.result.status == "rejected"
+    assert heard.over == [ids[1]]
+    commands.answer(project, no.id, PERSON, allow=False)  # settled: not told again
+    assert heard.over == [ids[1]]
+    commands.drop(ids[2])
+    reply = commands.status(project, gone.id, AGENT)
+    assert reply is not None and reply.result.status == "rejected"
+    assert heard.over == [ids[1], ids[2]]
+    reply = commands.answer(project, yes.id, PERSON, allow=True)
+    assert reply is not None and reply.result.status in ("applied", "rejected")
+    assert heard.over == [ids[1], ids[2], ids[0]]
+
+
+def test_the_same_asked_with_its_targets_in_another_order_is_the_same(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    with project.store.transaction({"kind": "person"}, "experiments.create") as tx:
+        tx.changed(
+            f"isd://{project.uuid}/experiment/2?v={tx.pending_version()}",
+            made=("details",),
+        )
+    second = project.store.revisions()[-1]
+    one = f"isd://{project.uuid}/experiment/1?v={version(project)}"
+    two = (
+        f"isd://{project.uuid}/experiment/2?v="
+        f"{format_revision(second.rev, second.lineage)}"
+    )
+
+    def both(*uris: str) -> Command:
+        sent = command(project, note="both").model_dump()
+        return Command.model_validate({**sent, "targets": [{"uri": u} for u in uris]})
+
+    gate.answer = Asked("changes_person_label", "x")
+    first = both(one, two)
+    assert run(commands, project, first, AGENT).status == 202
+    again = run(
+        commands, project, both(two, one).model_copy(update={"id": new_ulid()}), AGENT
+    )
+    assert error(again) == ("conflict", 409)
+    assert again.result.error is not None and first.id in again.result.error.message
+
+
+def test_a_command_that_was_not_stored_is_not_put_to_anyone(
+    project: Project,
+    commands: Commands,
+    gate: Gate,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def cannot(*args: object) -> None:
+        raise StoreReadOnly("closed", "closed", folder=project.folder)
+
+    heard = commands.listener = Heard()
+    monkeypatch.setattr(project.store, "record_command", cannot)
+    gate.answer = Asked("changes_person_label", "x")
+    reply = run(commands, project, command(project), AGENT)
+    assert reply.result.status == "rejected" and heard.waiting == []
+
+
+def test_the_same_asked_of_a_newer_version_is_asked_again(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    gate.answer = Asked("changes_person_label", "x")
+    first = command(project, note="again")
+    assert run(commands, project, first, AGENT).status == 202
+    with project.store.transaction({"kind": "person"}, "experiments.create") as tx:
+        tx.changed(
+            f"isd://{project.uuid}/experiment/1?v={tx.pending_version()}",
+            made=("details",),
+        )
+    later = command(project, note="again")
+    assert later.targets != first.targets
+    assert run(commands, project, later, AGENT).result.status == "pending_approval"

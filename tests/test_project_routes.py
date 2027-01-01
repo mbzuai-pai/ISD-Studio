@@ -37,6 +37,7 @@ ADDED = {
     "/workspace/projects/{project}/commands/{command_id}/decision",
     "/workspace/projects/{project}/events",
     "/workspace/projects/{project}/figure",
+    "/workspace/projects/{project}/picture",
     "/workspace/projects/{project}/resolve",
     "/workspace/projects/{project}/resource",
     "/workspace/projects/{project}/resources",

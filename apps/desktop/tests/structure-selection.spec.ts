@@ -188,8 +188,16 @@ test("S takes the whole stem or loop, Shift+S adds it, and Shift with an arrow a
 	]);
 	expect(after(at(5), "Shift+S").ranges).toEqual([[4, 7]]);
 	expect(
-		pressed(after(at(5), "s"), { key: "S", shiftKey: true }, hairpin),
+		pressed(after(at(5), "s"), { key: "s", shiftKey: false }, hairpin),
 	).toEqual({ why: "This stem or loop is selected already" });
+	// Where all of it is selected it is taken out again, and nothing else is.
+	expect(after(at(5), "s", "Shift+S").ranges).toEqual([]);
+	const both = after(stem, "ArrowLeft", "ArrowLeft", "Shift+S");
+	expect(both.ranges).toEqual([[1, 10]]);
+	expect(after(both, "Shift+S")).toMatchObject({
+		ranges: stem.ranges,
+		cursor: [7, 7],
+	});
 });
 
 test("P adds the partners, and says it where there are none to add", () => {

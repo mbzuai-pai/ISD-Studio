@@ -39,6 +39,7 @@ from collections.abc import (
     Callable,
     Collection,
     Coroutine,
+    Iterable,
     Iterator,
     Mapping,
     Sequence,
@@ -311,6 +312,18 @@ _NOT_GIVEN: Final = (
 _NOT_DELIVERED: Final = (
     "Your answer did not reach the agent. Please answer this request again."
 )
+# how long the Stop of "deny and stop" waits for the no to be kept before it goes ahead
+_STOP_WAIT: Final = 2.0
+_STOP_FAILED: Final = (
+    "Stop did not reach the agent's turn, which goes on. Press Stop again."
+)
+_NO_KEPT_STOP_FAILED: Final = (
+    "Your no is kept. Stop did not reach the agent's turn, which goes on. Press Stop "
+    "again."
+)
+_REASON_NOT_KEPT: Final = (
+    "Your reason did not reach the agent: your no could not be saved."
+)
 _UNRECORDED = (
     "Your answer went to the agent before Studio could write it into the record of "
     "this session."
@@ -519,6 +532,8 @@ class _Session:
         self.turns: set[str] = set()  # open, or sent to and not yet ended
         self.ended: set[str] = set()
         self.stopped: set[str] = set()  # the turns the person pressed Stop on
+        self.marks: dict[str, int] = {}  # by turn, where the workspace service was then
+        self.halted: int | None = None  # the mark of the last turn, if that was stopped
         self.presses: set[object] = set()  # one token for each Stop of the person
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
         self.runs: Json = {}  # what its turns run with, of RunSettings' fields
@@ -762,6 +777,31 @@ class _Session:
             "notice",
             {
                 "code": "approval-not-given",
+                "approval_id": pending.request.approval_id,
+                "message": message,
+            },
+            turn_id=pending.request.turn_id,
+        )
+
+    def runs_turn(self, turn_id: str) -> None:
+        """A turn runs. Its mark is taken when it is first heard of."""
+        self.turns.add(turn_id)
+        if self.workspace is not None and turn_id not in self.marks:
+            self.marks[turn_id] = self.workspace.mark()
+
+    def void_asked(self, turns: Iterable[str]) -> None:
+        """Nothing that these stopped turns asked of the workspace service can be approved
+        from now, also what has not become a request yet (ADR 0003, section 3)."""
+        marks = [self.marks[turn] for turn in turns if turn in self.marks]
+        if self.workspace is not None and marks:
+            self.workspace.stopped(self.info.session_id, min(marks))
+
+    def stop_failed(self, pending: Pending, message: str) -> None:
+        """Say that the Stop of "deny and stop" did not reach the turn."""
+        self.publish(
+            "notice",
+            {
+                "code": "stop-failed",
                 "approval_id": pending.request.approval_id,
                 "message": message,
             },
@@ -1295,7 +1335,7 @@ class _Session:
         ends = False  # a turn's end, told for the first time
         if kind == "turn.started" and event.turn_id:
             self.look_on(event.turn_id)
-            self.turns.add(event.turn_id)
+            self.runs_turn(event.turn_id)
             self._forget_recorded()
             if self.change is not None and event.turn_id not in self.change[1]:
                 after.append(
@@ -1315,6 +1355,10 @@ class _Session:
                 self.changes.clear()
             if event.turn_id in self.stopped:
                 data["stopped_by"] = "person"
+                self.void_asked([event.turn_id])  # what it sent since the Stop too
+            mark = self.marks.pop(event.turn_id, None)
+            if ends:
+                self.halted = mark if event.turn_id in self.stopped else None
             for item in list(self.items.values()):
                 if item.turn_id == event.turn_id:
                     self._record(item)
@@ -1846,6 +1890,7 @@ def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
     """
     marked = s.turns - s.stopped
     s.stopped |= marked
+    s.void_asked(marked)
     crossed = [
         p
         for p in s.requests.open()
@@ -2306,9 +2351,18 @@ class Core:
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
 
-    def notice(self, session_id: str, code: str, message: str) -> None:
+    def notice(
+        self,
+        session_id: str,
+        code: str,
+        message: str,
+        *,
+        approval_id: str | None = None,
+    ) -> None:
         """Say in a session what the service knows and its runtime does not."""
-        self._session(session_id).publish("notice", {"code": code, "message": message})
+        about = {} if approval_id is None else {"approval_id": approval_id}
+        data = {"code": code, "message": message, **about}
+        self._session(session_id).publish("notice", data)
 
     async def capabilities(self, session_id: str) -> Capabilities:
         """What the session's runtime can do."""
@@ -2538,7 +2592,7 @@ class Core:
         """Record a message that the runtime has, in the turn that it went to."""
         s.gone.update(dict.fromkeys((turn.message_id, *added), turn_id))
         if turn_id not in s.ended:
-            s.turns.add(turn_id)
+            s.runs_turn(turn_id)
         # a Stop that came before this turn was known has not marked it
         missed = bool(s.presses - before) and turn_id not in s.stopped
         how = "new-turn"
@@ -2618,8 +2672,15 @@ class Core:
         pending.source = "person"
         if reply.option in REFUSING:  # before whoever asked has it, and if not too
             s.refused(pending)
+        # no runtime has a workspace request's answer to stop by, so the Stop follows
+        # it (ADR 0002, section 8)
+        stops = reply.option == "deny-and-stop" and pending.request.kind == "workspace"
+        over = asyncio.Event()  # the no is written, or will not be
+        late = None  # the Stop that does not wait long for it
+        if stops:
+            late = asyncio.ensure_future(self._stop_late(s, pending, over))
         try:
-            if reply.option != "deny-and-stop":
+            if reply.option != "deny-and-stop" or pending.request.kind == "workspace":
                 await self._hand(s, pending, reply)
             else:
                 # a Stop too (ADR 0002, section 8), also for a message on its way
@@ -2637,13 +2698,76 @@ class Core:
             # answer. A request that ended, or that a close or a Stop ends, says so
             # itself, and of a cancelled call it is not known whether the answer arrived
             failed = isinstance(error, Exception)
+            # where the no could not be kept the turn is stopped all the same, and the
+            # error still says what became of the no
+            over.set()
+            # None where no Stop was pressed: there was no "and stop", or no turn
+            reached = await self._stopped(s, pending, late) if failed and late else None
+            if reached is False:
+                s.stop_failed(pending, _STOP_FAILED)
             if failed and pending.reason is None and not s.closing:
-                if s.stopping(pending.request.turn_id):
+                if pending.request.kind == "workspace":
+                    # no runtime ends it: one that a Stop was pressed for is void from
+                    # here, also where the Stop failed: it had voided what was asked
+                    if reached is not None or pending.request.turn_id in s.stopped:
+                        s.void(pending, "stopped")
+                    else:
+                        s.not_given(pending, _NOT_DELIVERED)
+                elif s.stopping(pending.request.turn_id):
                     pending.untold = True  # the Stop ends it, or fails and this is told
                 else:
                     s.not_given(pending, _NOT_DELIVERED)
+            # their reason goes with a no that was not kept, of a request that is over
+            no = pending.request.kind == "workspace" and reply.option in REFUSING
+            if failed and no and reply.message and pending.reason is not None:
+                s.publish(
+                    "notice",
+                    {
+                        "code": "reason-not-delivered",
+                        "approval_id": reply.approval_id,
+                        "message": _REASON_NOT_KEPT,
+                    },
+                    turn_id=pending.request.turn_id,
+                )
             raise
+        over.set()
+        if late and await self._stopped(s, pending, late) is False:
+            s.stop_failed(pending, _NO_KEPT_STOP_FAILED)
         return pending.record()
+
+    async def _stop_late(
+        self, s: _Session, pending: Pending, over: asyncio.Event
+    ) -> bool | None:
+        """Stop the turn where the no of "deny and stop" is not written within
+        ``_STOP_WAIT``, while the writing goes on. None where it was in time, and else
+        what ``_stop_after`` says."""
+        try:
+            async with asyncio.timeout(_STOP_WAIT):
+                await over.wait()
+        except TimeoutError:
+            return await self._stop_after(s, pending)
+        return None
+
+    async def _stopped(
+        self, s: _Session, pending: Pending, late: "asyncio.Task[bool | None]"
+    ) -> bool | None:
+        """Stop the turn now, if ``late`` has not done so, and say what ``_stop_after``
+        says."""
+        reached = await late
+        return await self._stop_after(s, pending) if reached is None else reached
+
+    async def _stop_after(self, s: _Session, pending: Pending) -> bool | None:
+        """The Stop of "deny and stop" for a ``workspace`` request, where the turn that
+        asked still runs: whether it reached that turn, and None where none was to be
+        stopped."""
+        if pending.request.turn_id not in s.turns or s.closing:
+            return None
+        try:
+            await self.interrupt(s.info.session_id)
+        except Exception as error:  # noqa: BLE001 - whatever the stop raises
+            _log.warning("a Stop after a no failed: %s", type(error).__name__)
+            return False
+        return True
 
     async def _hand(self, s: _Session, pending: Pending, reply: ApprovalReply) -> None:
         """Give an answer to whoever asked: after it is in the record, if it allows."""
@@ -2774,7 +2898,25 @@ class Core:
             item_id=asked.item_id,
         )
         if turn_id in s.stopped and turn_id in s.turns:  # the Stop came first
+            s.void_asked([turn_id])
             s.void(s.requests.get(asked.approval_id), "stopped")
+        elif not s.turns and s.halted is not None:  # of the turn that was stopped
+            self._workspace.stopped(session_id, s.halted)
+            s.void(s.requests.get(asked.approval_id), "stopped")
+
+    def end_workspace(self, session_id: str, approval_id: str) -> None:
+        """A request of the workspace service's that is not to be answered any more,
+        as one whose command was decided by another way. It reads as void, withdrawn,
+        or stopped where its turn was.
+        Nothing happens where it has ended already, or the session is not held."""
+        s = self._sessions.get(session_id)
+        if s is None or approval_id not in s.requests:
+            return
+        pending = s.requests.get(approval_id)
+        if pending.reason is None and pending.request.kind == "workspace":
+            pending.handed = False  # no answer that is on its way is named for its end
+            stopped = pending.request.turn_id in s.stopped
+            s.void(pending, "stopped" if stopped else "withdrawn")
 
     def request(self, session_id: str, approval_id: str) -> RequestRecord:
         """A request and where it stands."""

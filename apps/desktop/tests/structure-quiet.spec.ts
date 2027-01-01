@@ -3,7 +3,11 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, reducedMotion: "reduce" });
+test.use({
+	baseURL: DEV,
+	reducedMotion: "reduce",
+	viewport: { width: 1280, height: 824 },
+});
 // The checks of GitHub draw a model without a graphics card.
 test.describe.configure({ timeout: process.env.CI ? 180_000 : 30_000 });
 
@@ -87,7 +91,7 @@ test("what one copy lacks is shown in that copy, and not where another one has i
 test("a view that opens for what was asked for shows it at once, and has the keyboard", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 480, height: 800 });
+	await page.setViewportSize({ width: 480, height: 972 });
 	await opens(page, "ok");
 	await expect(model(page)).toHaveCount(0);
 	await goes(page, "BNZ");
@@ -210,7 +214,7 @@ test("which copy it is stands in the corner only where no name in the model tell
 test("the names of the drawing come and go, and nothing else moves", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 420, height: 640 });
+	await page.setViewportSize({ width: 420, height: 812 });
 	await page.goto("/?structure=RNA-001&tracks=none");
 	// In a narrow pane there is room for every one of them.
 	const all = drawing(page).getByText(/^(Stem|Hairpin loop|Multiloop) \d$/);
@@ -383,7 +387,7 @@ test("a name that is cut stands whole in what it opens, and one that is not is n
 	await expect(told).toContainText("Chains A and B are HP-001.");
 	await expect(told).not.toContainText(".pdb");
 	// Also for whoever opens it with a key.
-	await page.setViewportSize({ width: 700, height: 640 });
+	await page.setViewportSize({ width: 700, height: 812 });
 	await opens(page, "ok,long");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await fileOver(page, "3D").focus();
@@ -517,7 +521,7 @@ test("the number of a distance and what is written of it in the corner do not dr
 	page,
 }) => {
 	test.slow();
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	await page.goto("/?structure=RNA-001&model=bound");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "21, 45");
@@ -549,7 +553,7 @@ test("nor where the edge of the pane cuts the number, and it goes along its line
 	page,
 }) => {
 	test.slow();
-	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.setViewportSize({ width: 1440, height: 1072 });
 	await page.goto("/?structure=RNA-001&model=plain");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "3, 60");
@@ -635,7 +639,7 @@ test("nor does the name of a chain, which is in the corner while it has no room 
 	page,
 }) => {
 	test.slow();
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	for (const [right, down] of [
 		[95, 92],
 		[90, 92],
@@ -665,6 +669,7 @@ test("nor does the name of a chain, which is in the corner while it has no room 
 test("a number is whole or not there: what the edge of the pane leaves of it would be another one", async ({
 	page,
 }) => {
+	await page.setViewportSize({ width: 1280, height: 892 });
 	await page.goto("/?structure=RNA-001&model=plain");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "20, 45");
@@ -876,7 +881,7 @@ test("a molecule that is asked for by its name has no outline of the pointer aft
 test("the notes of a small pane take a key once, and are gone with the button that they were behind", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	await opens(page, "doubts,apart");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "1-14");
@@ -890,10 +895,10 @@ test("the notes of a small pane take a key once, and are gone with the button th
 	await expect(list).toBeVisible();
 	expect(await selection(page).textContent()).toBe(was);
 	// With more room they stand over the model, and the keyboard is in it.
-	await page.setViewportSize({ width: 1300, height: 900 });
+	await page.setViewportSize({ width: 1300, height: 1072 });
 	await expect(list).toHaveCount(0);
 	await expect(model(page)).toBeFocused();
-	await page.setViewportSize({ width: 760, height: 420 });
+	await page.setViewportSize({ width: 760, height: 592 });
 	await expect(all).toBeVisible();
 	await page.waitForTimeout(150);
 	await expect(list).toHaveCount(0);
@@ -943,7 +948,7 @@ test("a view that has what was asked for opens and has the keyboard, also beside
 	await goes(page, "BNZ");
 	await expect(model(page)).toBeFocused();
 	// Two bases in two copies are apart only in the model.
-	await page.setViewportSize({ width: 480, height: 800 });
+	await page.setViewportSize({ width: 480, height: 972 });
 	await opens(page, "ok");
 	await expect(model(page)).toHaveCount(0);
 	await goes(page, "A:101, B:110");
@@ -1015,7 +1020,10 @@ test("what the colours mean and why nothing happens is told to those who hear it
 	const views = page.getByRole("group", { name: "Views" });
 	await views.getByRole("button", { name: "2D" }).click();
 	await expect(drawing(page)).toHaveCount(0);
+	// Where there is no height for more than one of them, that one stays.
+	await page.setViewportSize({ width: 1280, height: 420 });
 	const three = views.getByRole("button", { name: "3D" });
+	await three.click();
 	await three.click();
 	await expect(three).toHaveAttribute("aria-pressed", "true");
 	await expect(page.locator("[aria-live=polite].sr-only").last()).toHaveText(

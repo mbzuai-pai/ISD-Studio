@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from isd_workspace_protocol.commands import Command, CommandError, Result, Target
-from isd_workspace_protocol.figures import Figure
+from isd_workspace_protocol.figures import Figure, Picture
 from isd_workspace_protocol.jobs import (
     ApplyRequest,
     CompareRequest,
@@ -32,10 +32,12 @@ from isd_workspace_protocol.reads import (
     Attribution,
     DatasetInfo,
     ExperimentInfo,
+    JobInfo,
     Label,
     ListedArtifact,
     ListedDataset,
     ListedExperiment,
+    ListedJob,
     ListedRecord,
     ListedSelection,
     Listing,
@@ -109,6 +111,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     RecordInfo,
     ExperimentInfo,
     ArtifactInfo,
+    JobInfo,
     MarkInfo,
     SelectionInfo,
     ResourceMark,
@@ -117,6 +120,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     ListedRecord,
     ListedExperiment,
     ListedArtifact,
+    ListedJob,
     ListedSelection,
     Listing,
     SecondaryStructure,
@@ -127,6 +131,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     ModelMap,
     ModelStructure,
     Figure,
+    Picture,
     TableColumn,
     TableRow,
     Table,

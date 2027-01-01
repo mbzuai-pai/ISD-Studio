@@ -117,6 +117,51 @@ export const RECORDS = {
 };
 export type RecordName = keyof typeof RECORDS;
 
+/** More of them, as a model gives a value for each of its features. */
+export function featuresOf({ sequence }: Record, count: number): Track[] {
+	return Array.from({ length: count }, (_, i) => {
+		const random = chance(100 + i);
+		let left = 0;
+		return {
+			name: `Feature ${(i + 1) * 731}`,
+			// It answers to a few stretches, and to nothing else.
+			values: Array.from({ length: sequence.length }, () => {
+				if (random() < 0.03) left = 3 + Math.floor(random() * 9);
+				left -= 1;
+				return left < 0 ? 0 : Math.round(random() * 800) / 100;
+			}),
+			least: 0,
+			most: 8,
+		};
+	});
+}
+
+/** Tracks that a view can go wrong with: two of one name, one with the name of a stem, scales that do not begin at zero, long numbers, a long name. */
+export function unusualOf(record: Record): Track[] {
+	const [shape] = tracksOf(record);
+	const all = (value: (i: number) => number) =>
+		Array.from(record.sequence, (_, i) => value(i));
+	const numbers = [1234.567, 1499999, 0.00015, 1999999];
+	return [
+		shape,
+		{ name: "SHAPE", values: all((i) => i % 2), least: 0, most: 2 },
+		{
+			name: "Stem",
+			values: all((i) => -10 - (i % 21) / 10),
+			least: -12,
+			most: -10,
+		},
+		{ name: "Below", values: all((i) => -(i % 6)), least: -5, most: 0 },
+		{ name: "Reads", values: all((i) => numbers[i % 4]), least: 0, most: 2e6 },
+		{
+			name: "AReallyLongName".repeat(6),
+			values: all((i) => 20 + (i % 11)),
+			least: 20,
+			most: 30,
+		},
+	];
+}
+
 /** Values that look like a measurement: high in loops and low in stems; some bases were not measured. */
 export function tracksOf({ name, sequence, pairs }: Record): Track[] {
 	if (name === "ODD-1")

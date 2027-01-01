@@ -6,6 +6,7 @@ import {
 	meantBy,
 	ReadRefusal,
 	readFigure,
+	readPicture,
 	readResource,
 	readStructure,
 	readTable,
@@ -223,6 +224,43 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 		() => Promise.resolve(answer),
 		async () => {
 			await expect(readTable(3, { ref: "a" }, given.signal)).rejects.toThrow();
+		},
+	);
+	expect(before).toHaveLength(0);
+});
+
+test("a picture that a document names is asked with both, and dropped where given up", async () => {
+	const answer = { ref: null };
+	const named = { ref: "a", path: "figures/Loss #1.png" };
+	let got: unknown;
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got = await readPicture(3, named);
+		},
+	);
+	expect(calls).toEqual([
+		["workspace_read", { read: "picture", projectId: 3, query: named }],
+	]);
+	expect(got).toEqual(answer);
+	const given = new AbortController();
+	let caught: unknown;
+	const during = await asked(
+		() => {
+			given.abort();
+			return Promise.resolve(answer);
+		},
+		async () => {
+			caught = await readPicture(3, named, given.signal).catch(
+				(error) => (error as Error).name,
+			);
+		},
+	);
+	expect([caught, during.length]).toEqual(["AbortError", 1]);
+	const before = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			await expect(readPicture(3, named, given.signal)).rejects.toThrow();
 		},
 	);
 	expect(before).toHaveLength(0);

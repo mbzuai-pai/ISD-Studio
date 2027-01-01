@@ -893,6 +893,185 @@
       "title": "Job",
       "type": "object"
     },
+    "JobInfo": {
+      "description": "A job of the project, or its run, which are one computation (ADR 0003, section 6).\nAs far as Studio can tell them, places on a computer are cut to their last name and\nwhat is shaped like a secret is left out; this is best effort.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "job",
+            "run"
+          ],
+          "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null where no number of this project's jobs reads this run back."
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a job that has no run record."
+        },
+        "operation": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "progress": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it failed."
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor",
+          "description": "Who asked for it; of the kind ``unknown`` where that was not recorded."
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was asked for, and then when it started and ended. Null where it has not\nhappened or was not recorded."
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "description": "What it read of the project, as pinned when it was asked for.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "outputs": {
+          "description": "The experiments and artifacts that it made in the project.",
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it answered, whole; null where it has answered nothing."
+        },
+        "unrecorded": {
+          "default": false,
+          "description": "The job has ended and the project has not recorded the end yet, so ``outputs`` and\n``finished`` are not there yet: it does not say that the job made nothing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "job",
+        "run",
+        "operation",
+        "status",
+        "progress",
+        "message",
+        "error",
+        "actor",
+        "queued",
+        "started",
+        "finished",
+        "device",
+        "inputs",
+        "models",
+        "parameters",
+        "outputs",
+        "result"
+      ],
+      "title": "JobInfo",
+      "type": "object"
+    },
     "Label": {
       "properties": {
         "text": {
@@ -1013,6 +1192,66 @@
         "dataset"
       ],
       "title": "ListedExperiment",
+      "type": "object"
+    },
+    "ListedJob": {
+      "description": "A job without its parameters and result, which ``resource`` gives.",
+      "properties": {
+        "kind": {
+          "const": "job",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The job's reference; its run's where no job reference reads the run back."
+        },
+        "run": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "run",
+        "operation",
+        "status",
+        "actor",
+        "queued"
+      ],
+      "title": "ListedJob",
       "type": "object"
     },
     "ListedRecord": {
@@ -1137,6 +1376,9 @@
               },
               {
                 "$ref": "#/$defs/ListedSelection"
+              },
+              {
+                "$ref": "#/$defs/ListedJob"
               }
             ]
           },
@@ -1593,6 +1835,70 @@
       "title": "OpenTab",
       "type": "object"
     },
+    "Picture": {
+      "description": "A PNG, JPEG or SVG file of the project's folder that a document names by a path.",
+      "properties": {
+        "media_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "image/png",
+                "image/jpeg",
+                "image/svg+xml"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the file is, as in a figure's answer, like the three that follow."
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The artifact whose file this is, where the project has one: the newest of that\npath, pinned to the hash of the bytes here. Null where no artifact has that path."
+        }
+      },
+      "required": [
+        "media_type",
+        "width",
+        "height",
+        "data",
+        "ref"
+      ],
+      "title": "Picture",
+      "type": "object"
+    },
     "PredictionRecord": {
       "additionalProperties": false,
       "properties": {
@@ -1907,6 +2213,9 @@
             },
             {
               "$ref": "#/$defs/SelectionInfo"
+            },
+            {
+              "$ref": "#/$defs/JobInfo"
             }
           ]
         },

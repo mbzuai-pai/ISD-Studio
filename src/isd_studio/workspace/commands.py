@@ -32,8 +32,8 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, replace
-from typing import Any, Final
+from dataclasses import dataclass, field, replace
+from typing import Any, Final, Protocol
 
 from pydantic import ValidationError
 
@@ -71,6 +71,7 @@ __all__ = [
     "Done",
     "Found",
     "Gate",
+    "Listener",
     "Operation",
     "Plan",
     "Question",
@@ -102,6 +103,8 @@ class Reply:
     """The HTTP status that goes with the result."""
     request: dict[str, Any] | None = None
     """What the person was asked to decide, kept with a command that had to ask."""
+    unchanged: bool = False
+    """A yes found the project already as the command would leave it."""
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,13 @@ class Plan:
     one, does not move when its label does."""
     scope: str | None = None
     """What the gate is to look for a grant of."""
+    as_run: dict[str, Any] | None = None
+    """The arguments as they will be carried out, where that is not as they were sent: with
+    what was chosen for the sender and without what is ignored. A card shows these, and
+    the same command sent again is told by them."""
+    shown: dict[str, Any] = field(default_factory=dict)
+    """What a card shows of the command beyond its arguments, as it stands when the
+    question is put. A yes does not depend on it."""
 
 
 @dataclass(frozen=True)
@@ -298,6 +308,25 @@ _Kept = tuple[StoredCommand, Callable[[Actor, Result], Result] | None]
 """A remembered command, and how its result is told again where that can differ."""
 
 
+class Listener(Protocol):
+    """Whoever puts a command that waits to the person. It is told from whatever thread
+    the command is in, so it is to return at once."""
+
+    def waits(
+        self,
+        project: Project,
+        command_id: str,
+        approval_id: str,
+        request: Mapping[str, Any],
+    ) -> None:
+        """A command now waits: ``request`` is what is kept for its decision."""
+        ...
+
+    def settled(self, approval_id: str) -> None:
+        """A command that waited does not any more, whoever decided it."""
+        ...
+
+
 class _Remembered:
     """The results that no row keeps, by project and command ID."""
 
@@ -383,6 +412,14 @@ class Commands:
         self._order = itertools.count(1)
         self._voided: dict[str, list[range]] = {}
         self._askers: set[tuple[str, str]] = set()  # a project and a session in it
+        self.listener: Listener | None = None
+        self._dropped: set[str] = set()  # the approval IDs that no yes counts for
+        # by project, session and a hash of what was asked: the command that a session
+        # waits with, so that the same one sent again under another ID is not asked
+        # twice; and each of them by its approval ID, to forget it once it is settled
+        self._open: dict[tuple[str, str, str], str] = {}
+        self._kept: dict[str, tuple[tuple[str, str, str], str]] = {}
+        self._asking: dict[str, threading.Lock] = {}  # by project
 
     def execute(
         self, project: Project, command: Command, actor: Actor, *, can_wait: bool
@@ -490,9 +527,17 @@ class Commands:
         return self._replay(project, command_id, None, actor)
 
     def answer(
-        self, project: Project, command_id: str, actor: Actor, *, allow: bool
+        self,
+        project: Project,
+        command_id: str,
+        actor: Actor,
+        *,
+        allow: bool,
+        words: str = "",
     ) -> Reply | None:
-        """The person's answer to a command that waits (ADR 0003, section 3).
+        """The person's answer to a command that waits (ADR 0003, section 3). ``words``
+        are what they wrote with a no, made safe to show: the command keeps them in its
+        message, as a quotation.
 
         The command is decided again now: what the gate denies is rejected, and anything
         else is applied, unless what the person was asked about is no longer so. Returns
@@ -510,13 +555,13 @@ class Commands:
             found = self._replay(project, command_id, None, actor)
             if found is None or found.result.status != _PENDING:
                 return found
-            by_this_one = self._settle(project, command_id, allow)
+            by_this_one = self._settle(project, command_id, allow, words)
             reply = self._replay(project, command_id, None, actor)
-            if reply is None or not by_this_one:
+            if reply is None or by_this_one is False:
                 return reply
             # what this answer settled is news to whoever gave it, not a retry's result
             first = reply.result.model_copy(update={"replayed": False})
-            return replace(reply, result=first)
+            return replace(reply, result=first, unchanged=by_this_one is None)
         except StoreReadOnly as exc:  # closed under this request
             raise _cannot_write(project) from exc
 
@@ -537,6 +582,20 @@ class Commands:
             for asker in self._askers.copy():
                 if asker[1] == session_id:
                     self._askers.discard(asker)
+            for approval_id, (same, _) in list(self._kept.items()):
+                if same[1] == session_id:
+                    self._kept.pop(approval_id, None)
+                    self._open.pop(same, None)
+
+    def voided(self, session_id: str, sent: int) -> bool:
+        """Whether a Stop or the session's end has voided what it sent at ``sent``."""
+        return any(sent in span for span in self._voided.get(session_id, ()))
+
+    def drop(self, approval_id: str) -> None:
+        """The request of this approval ID is void: no yes counts for it from now (ADR
+        0002, section 8). The next read of its command, or answer to it, writes that
+        down."""
+        self._dropped.add(approval_id)
 
     def askers(self) -> set[tuple[str, str]]:
         """The sessions that have a question of this run's that their end has not yet
@@ -544,18 +603,26 @@ class Commands:
         to :meth:`void_waiting` those of a session that has ended."""
         return self._askers.copy()
 
-    def _settle(self, project: Project, command_id: str, allow: bool) -> bool:
+    def _settle(
+        self, project: Project, command_id: str, allow: bool, words: str = ""
+    ) -> bool | None:
         """Apply or reject the command that waits under ``command_id``. False where it
-        had been settled by the time this came to write."""
+        had been settled by the time this came to write, and None where it was applied
+        and there was nothing left for it to change."""
         stored = project.store.command(command_id)
         assert stored is not None
         if stored.status != _PENDING:
             return False  # settled since it was read
         record = stored.result
+        approval_id = record["result"]["approval_id"]
         try:
             if not allow:
-                raise Refused("denied", say("person_denied"))
-            self._apply_asked(project, command_id, stored.digest, record)
+                denied = say("person_denied")
+                if words:  # quoted, so that none of them passes for Studio's own
+                    quoted = json.dumps(words, ensure_ascii=False)
+                    denied = f"{denied} {say('person_wrote', words=quoted)}"
+                raise Refused("denied", denied)
+            idle = self._apply_asked(project, command_id, stored.digest, record)
         except Refused as refused:
             if refused.code == "unavailable":
                 raise  # the command still waits
@@ -565,17 +632,19 @@ class Commands:
             kept = {**record, **_stored(result, status)}
             with suppress(sqlite3.IntegrityError):  # settled while this was at work
                 project.store.decide_command(command_id, "rejected", kept)
+                self._settled(approval_id)
                 return True
             return False
         except CommandExists:  # likewise
             return False
-        return True
+        self._settled(approval_id)
+        return None if idle else True
 
     def _apply_asked(
         self, project: Project, command_id: str, digest: str, record: dict[str, Any]
-    ) -> None:
+    ) -> bool:
         """Apply what the person was asked about, as its sender, if it may still be and
-        is still what they were told."""
+        is still what they were told. True where there was nothing left to change."""
         asked = record["request"]
         operation = self._operations[asked["operation"]]
         sender = Actor.model_validate(asked["actor"])
@@ -650,15 +719,20 @@ class Commands:
                 work()
                 work = None
             else:
-                return
+                return plan is None
 
     def _void(self, record: dict[str, Any]) -> str | None:
         """Why the command that ``record`` keeps waiting can no longer be approved, as
         the code of a sentence; None while it can."""
         if record["service"] != self._service:
             return "question_expired"
-        session = record["request"]["actor"].get("session")
-        if any(record["sent"] in span for span in self._voided.get(session or "", ())):
+        session = record["request"]["actor"].get("session") or ""
+        # a Stop's span starts at a mark; that of a session's end starts at nothing
+        spans = self._voided.get(session, ())
+        if any(span.start and record["sent"] in span for span in spans):
+            return "question_stopped"
+        dropped = record["result"]["approval_id"] in self._dropped
+        if dropped or self.voided(session, record["sent"]):
             return "question_void"
         return None
 
@@ -881,6 +955,7 @@ class Commands:
         # Refused by the store when another request has expired it since it was read.
         with suppress(sqlite3.IntegrityError):
             project.store.decide_command(command_id, "rejected", record)
+            self._settled(stored["result"]["approval_id"])
 
     def _reject(
         self,
@@ -924,11 +999,56 @@ class Commands:
             "grant": ask.asked.grant,
         }
         extra = {"request": request, "service": self._service, "sent": sent}
-        if actor.session is not None:
+        if actor.session is None:
+            return self._record(
+                project, command, digest, actor, _PENDING, result, 202, extra
+            )
+        args = request["args"] if ask.plan.as_run is None else ask.plan.as_run
+        named = sorted(target.uri for target in command.targets)
+        asked = json.dumps([command.op, named, args], sort_keys=True)
+        # a hash: what was asked may be large, and is kept until the command is settled
+        same = (project.uuid, actor.session, hashlib.sha256(asked.encode()).hexdigest())
+        with self._asking.setdefault(project.uuid, threading.Lock()):
+            first = self._open.get(same)
+            if first not in (None, command.id) and self._waits(project, first):
+                message = say("question_open", command=first)
+                return rejection(command.id, Refused("conflict", message))
             self._askers.add((project.uuid, actor.session))
-        return self._record(
-            project, command, digest, actor, _PENDING, result, 202, extra
+            reply = self._record(
+                project, command, digest, actor, _PENDING, result, 202, extra
+            )
+            stored = reply.result.status == _PENDING and not reply.result.replayed
+            if stored:
+                assert result.approval_id is not None
+                self._open[same] = command.id
+                self._kept[result.approval_id] = (same, command.id)
+        if stored and self.listener is not None:
+            assert result.approval_id is not None
+            card = {**request, "args": args, "shown": ask.plan.shown, "sent": sent}
+            try:
+                self.listener.waits(project, command.id, result.approval_id, card)
+            except Exception:  # the command waits all the same
+                log.warning("A command's question was not put", exc_info=True)
+        return reply
+
+    def _waits(self, project: Project, command_id: str) -> bool:
+        """Whether a command still waits and can still be approved."""
+        stored = project.store.command(command_id)
+        return (
+            stored is not None
+            and stored.status == _PENDING
+            and self._void(stored.result) is None
         )
+
+    def _settled(self, approval_id: str) -> None:
+        same, command_id = self._kept.pop(approval_id, (None, None))
+        if same is not None and self._open.get(same) == command_id:
+            self._open.pop(same, None)
+        if self.listener is not None:
+            try:
+                self.listener.settled(approval_id)
+            except Exception:  # what was decided is decided
+                log.warning("A command's question was not ended", exc_info=True)
 
     def _record(
         self,
@@ -1020,7 +1140,8 @@ def _targets(
             raise Refused("not_found", message)
         job = len(ref.path) == 1 and ref.kind == "job"
         if pinned and ref.version is None and not job:
-            raise Refused("invalid", say("target_unpinned"))
+            code = "target_run" if ref.kind == "run" else "target_unpinned"
+            raise Refused("invalid", say(code))
     return targets
 
 

@@ -123,6 +123,16 @@ export const TABLES = {
 			`${row}`,
 		],
 	},
+	/** Names with as many letters each, of which the first is the narrowest; and further down one that is longer. */
+	names: {
+		columns: [text("Gene", 16), number("Reads")],
+		count: 300,
+		cells: (row: number) => [
+			["ENSG00000111111", "ENSG00000444888", "ENSG00000040034"][row] ??
+				(row < 299 ? "ENSG00000171111" : "ENSG000004448880"),
+			`${row}`,
+		],
+	},
 	empty: {
 		columns: [text("Sample"), number("Reads")],
 		count: 0,

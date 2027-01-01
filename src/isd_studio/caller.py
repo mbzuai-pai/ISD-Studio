@@ -20,7 +20,7 @@ from isd_studio.changes_api import Reader
 from isd_studio.commands_api import Caller, project_number
 from isd_studio.policy.model import Snapshot
 from isd_studio.policy.state import VIEW
-from isd_studio.session_tokens import Holder, TokenService
+from isd_studio.session_tokens import TOKEN_ID_HEADER, Holder, TokenService
 from isd_studio.workspace.registry import Registry, RegistryBusy, RegistryError
 from isd_studio.workspace.words import say
 
@@ -36,8 +36,6 @@ __all__ = [
 ]
 
 TOKEN_PREFIX: Final = b"ist1."
-TOKEN_ID_HEADER: Final = "X-ISD-Studio-Token-Id"
-"""On ``/health`` beside a challenge: the id of the token whose holder wants the proof."""
 CANNOT_CHECK: Final = "Studio cannot check this session's token just now."
 
 # Each as its route is declared. ``{project}`` is the project's UUID or its integer.

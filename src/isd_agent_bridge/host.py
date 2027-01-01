@@ -69,7 +69,10 @@ class Authorize(Protocol):
 class WorkspaceApprovals(Protocol):
     """ADR 0002, section 1: "the workspace service's handling of a pending approval (handing it to the session, answering it, expiring it)".
 
-    Of the three, two are the bridge calling the service, and they are the members here.
+    Of the three, two are the bridge calling the service, and they are the first members
+    here. The other two tell the service of a Stop, which voids what a stopped turn asked,
+    also a command that is still on its way to becoming a request: the bridge takes a
+    ``mark`` as a turn starts and gives it back to ``stopped``. Neither may wait.
     The person's reply to a ``workspace`` request goes back to the workspace service,
     never to an adapter (section 8), and a request becomes void when its turn is
     stopped, its session ends or the service restarts (section 8). The third, handing a
@@ -79,6 +82,8 @@ class WorkspaceApprovals(Protocol):
 
     async def answer(self, reply: ApprovalReply) -> None: ...
     async def expire(self, approval_id: str) -> None: ...
+    def mark(self) -> int: ...
+    def stopped(self, session_id: str, since: int) -> None: ...
 
 
 class References(Protocol):

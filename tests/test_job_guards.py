@@ -49,6 +49,7 @@ from test_project_routes import (  # noqa: F401
 )
 from test_workspace_preview import own_folders, previews  # noqa: F401
 
+from isd_agent_bridge.interface import ApprovalRequest
 from isd_studio import (
     job_commands,
     jobs,
@@ -57,6 +58,7 @@ from isd_studio import (
     runtime,
     workspace,
 )
+from isd_studio.agent_asks import _card
 from isd_studio.atlas import library
 from isd_studio.jobs import (
     INTERRUPTED,
@@ -76,7 +78,7 @@ from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.runs import RunOver, Runs
 from isd_studio.workspace.store import StoreReadOnly
-from isd_studio.workspace.words import say
+from isd_studio.workspace.words import place, say
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.commands import Command
 
@@ -134,11 +136,9 @@ def test_the_person_is_told_the_model_and_how_many_sequences(lab: Lab) -> None:
     wanted = {**PREDICT, "records": [*PREDICT["records"], two]}
     revision = resources.active_revision(data_dir(), "10M-Alpha")
     words = asked(lab, submit(wanted))
-    assert words == say(
-        "job_predict",
-        model=f"10M-Alpha (revision {revision[:8]})",
-        count=2,
-        device="cpu",
+    assert words == (
+        f"Predict 2 sequences with 10M-Alpha (revision {revision[:8]}), on this "
+        "computer's CPU."
     )
 
 
@@ -155,9 +155,96 @@ def test_the_person_is_told_the_model_that_trains_and_the_sequences_of_a_probe(
         "model": "10M-Alpha",
     }
     words = asked(lab, submit(wanted, dataset, operation="models.train_probe"))
-    assert words.startswith("Train a probe with 10M-Alpha (revision ")
+    number = wanted["dataset_id"]
+    listed = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+    held = lab.window.person("GET", listed)["total"]
+    assert held > 1
+    trains = f"Train a probe on dataset {number} ({held} records) with 10M-Alpha"
+    assert words.startswith(f"{trains} (revision ")
+    assert words.endswith("), on this computer's CPU.")
     words = asked(lab, apply(probe))
-    assert words == say("job_apply", artifact=artifact_of(probe), count=1, device="cpu")
+    assert words == (
+        f"Apply the probe in artifact {artifact_of(probe)} to 1 sequence, on this "
+        "computer's CPU."
+    )
+
+
+def test_a_cancel_says_how_many_records_the_training_reads(
+    lab: Lab, worker: Worker
+) -> None:
+    dataset = lab.window.dataset(lab.number, lab.uuid)
+    number = number_of(dataset.partition("?v=")[0])
+    worker.go.clear()
+    assert lab.person(submit())[0] == 201  # keeps the training waiting
+    wanted = {"dataset_id": number, "task": "regression", "model": "10M-Alpha"}
+    sent = submit(wanted, dataset, operation="models.train_probe")
+    assert lab.person(sent)[0] == 201
+    training = max(int(job["id"]) for job in lab.jobs())
+    uri = f"isd://{lab.uuid}/job/{training}"
+    stop = {**submit(), "op": "jobs.cancel", "targets": [{"uri": uri}], "args": {}}
+    listed = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+    held = lab.window.person("GET", listed)["total"]
+    assert asked(lab, stop) == (
+        f"Cancel job {training}, which was submitted from the ISD Studio window: train "
+        f"a probe on dataset {number} ({held} records) with 10M-Alpha."
+    )
+    assert lab.person({**stop, "id": new_ulid()})[0] == 200  # before it can run
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters", "said"),
+    [
+        (
+            "models.predict",
+            {**PREDICT, "records": PREDICT["records"] * 480},
+            "Predict 480 sequences with M",
+        ),
+        (
+            "models.embed",
+            {"model": "10M-Alpha", "records": PREDICT["records"]},
+            "Compute embeddings of 1 sequence with M",
+        ),
+        (
+            "atlas.inspect",
+            {"sae": "sae-1", "feature": 12, "sequence": "GGG"},
+            "Look up feature 12 of the sae-1 dictionary in one sequence",
+        ),
+        (
+            "models.train_probe",
+            {"dataset_id": 7, "task": "regression"},
+            "Train a probe on dataset 7 (1 record) with M",
+        ),
+        (
+            "models.apply_probe",
+            {"artifact_id": 5, "records": [{"id": "a", "sequence": "GGG"}] * 3},
+            "Apply the probe in artifact 5 to 3 sequences",
+        ),
+        (
+            "bench.compare",
+            {"job_ids": [3, 12, 40]},
+            "Compare the held-out results of jobs 3, 12, 40",
+        ),
+        ("runtime.check_device", {}, "Run a runtime.check_device job"),
+    ],
+)
+def test_what_each_job_does_is_said(
+    operation: str, parameters: dict[str, Any], said: str
+) -> None:
+    request = job_commands._request(operation, parameters)
+    assert job_commands._does(operation, request, "M", 1) == said
+
+
+@pytest.mark.parametrize(
+    ("device", "said"),
+    [
+        ("cpu", "this computer's CPU"),
+        ("mps", "this computer's GPU"),
+        ("cuda", "this computer's GPU (cuda)"),
+        ("cuda:1", "this computer's GPU (cuda:1)"),
+    ],
+)
+def test_a_device_is_said_as_a_place(device: str, said: str) -> None:
+    assert place(device) == said
 
 
 # A probe's file -------------------------------------------------------------------------
@@ -1663,3 +1750,210 @@ def test_a_queue_that_was_never_closed_does_not_keep_python_from_ending(
         timeout=30,
     )
     assert ran.returncode == 0, ran.stderr
+
+
+# A cancel that looks again, and what it leaves behind -------------------------------------
+
+
+def test_a_cancel_stops_looking_again_and_says_that_the_queue_is_busy(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+    cancel_noted = Jobs.cancel_noted
+    looks: list[None] = []
+
+    def restless(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            looks.append(None)
+            if len(looks) < 50:  # a look that has no end must still fail the test
+                self.forget_note(note.project, new_ulid())
+            return note.stored()
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", restless)
+    status, said = lab.person(command("jobs.cancel", ref))
+    assert (status, said["error"]["message"]) == (503, say("job_cancel_busy"))
+    assert len(looks) == jobs._LOOKS
+    assert lab.job(number_of(ref))["message"] == ""  # it was never told
+
+
+def test_a_note_is_forgotten_under_the_queues_lock(tmp_path: Path) -> None:
+    queue = a_queue(tmp_path, Worker())
+    with ThreadPoolExecutor(1) as pool:
+        with queue._turn():
+            forgotten = pool.submit(queue.forget_note, "project", "command")
+            assert not wait([forgotten], timeout=0.5).done
+        forgotten.result(10)
+    queue.close()
+
+
+def test_a_stored_cancel_whose_note_stayed_makes_no_second_revision(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    with monkeypatch.context() as patched:  # stopped between the store and the forget
+        patched.setattr(job_commands.ProjectJobs, "_forget_note", lambda *args: None)
+        assert bench.send(project, command("jobs.cancel", refs[1])).result.rev
+    assert len(bench.queue.notes(project.uuid)) == 1
+    bench.jobs.keep(project)
+    assert _revisions(project).count("jobs.cancel") == 1
+    assert bench.queue.notes(project.uuid) == []
+    worker.go.set()
+    bench.close()
+
+
+@pytest.mark.parametrize(
+    "op, job", [("jobs.finish", 2), ("jobs.cancel", 1)], ids=["operation", "job"]
+)
+def test_another_revision_under_the_id_is_not_taken_for_the_cancels(
+    op: str,
+    job: int,
+    service: tuple[Projects, Project],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    sent = command("jobs.cancel", refs[1])
+    cancel_noted = Jobs.cancel_noted
+
+    def meanwhile(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            found = note.stored()  # nothing yet, and then the ID is another's
+            kind = {"kind": "studio"}
+            with project.store.transaction(kind, op, command=note.command) as tx:
+                tx.changed(refs[job - 1])
+                tx.save_command(note.command, "another", "applied", {})
+            return found
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", meanwhile)
+    result = bench.send(project, sent).result
+    with project.store.read() as db:
+        rows = db.execute(
+            "SELECT rev, op, refs FROM revisions WHERE command = ? ORDER BY rev",
+            (sent["id"],),
+        ).fetchall()
+    listed = [(row[1], [ref["uri"] for ref in json.loads(row[2])]) for row in rows]
+    assert listed == [(op, [refs[job - 1]]), ("jobs.cancel", [refs[1]])]
+    assert result.rev == rows[1][0]
+    worker.go.set()
+    bench.close()
+
+
+def test_an_end_written_at_the_second_try_is_told_at_once(tmp_path: Path) -> None:
+    queue = a_queue(tmp_path, Says("No such file: table\udcff.csv"))
+    told: list[int] = []
+    queue.ended = lambda job_id: told.append(job_id)  # no upkeep runs here
+    job = int(str(queue.submit("models.predict", PREDICT, "cpu")["id"]))
+    until(lambda: told == [job])
+    queue.close()
+
+
+class Heard:
+    """The cards that a session would be shown, made as the service makes them."""
+
+    def __init__(self) -> None:
+        self.cards: list[ApprovalRequest] = []
+
+    def waits(
+        self, project: Project, command: str, approval_id: str, request: Any
+    ) -> None:
+        self.cards.append(_card(approval_id, "s1", request, project.folder))
+
+    def settled(self, approval_id: str) -> None:
+        pass
+
+
+def hear(monkeypatch: pytest.MonkeyPatch) -> Heard:
+    heard = Heard()
+    commands = runtime.app.state.project_jobs.commands
+    monkeypatch.setattr(commands, "listener", heard)
+    return heard
+
+
+def test_a_card_shows_what_the_job_will_read_and_nothing_else(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = a_probe(lab)
+    heard = hear(monkeypatch)
+    record = {
+        "id": "real",
+        "sequence": "GGGAAACCC",
+        "i\u200bd": "harmless-control",
+        "sequ\u200bence": "AAAA",
+        "/x/sequence": "CCCC",
+        **{f"more{n}": "x" for n in range(30)},
+    }
+    sent = apply(probe)
+    sent["args"]["parameters"]["records"] = [record]
+    asked(lab, sent)
+    (card,) = heard.cards
+    parameters = card.detail["command"]["parameters"]
+    assert parameters["records"] == [{"id": "real", "sequence": "GGGAAACCC"}]
+    assert "harmless-control" not in json.dumps(card.detail)
+
+
+def test_a_card_shows_what_was_left_to_studio(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = lab.window.dataset(lab.number, lab.uuid)
+    heard = hear(monkeypatch)
+    number = number_of(dataset.partition("?v=")[0])
+    wanted = {"dataset_id": number, "task": "regression"}
+    asked(lab, submit(wanted, dataset, operation="models.train_probe"))
+    shown = heard.cards[0].detail["command"]["parameters"]
+    assert (shown["model"], shown["epochs"]) == ("10M-Alpha", 50)
+
+
+def test_a_training_counts_the_records_of_the_dataset_it_names(lab: Lab) -> None:
+    lab.window.dataset(lab.number, lab.uuid)
+    body = {"filename": "one.csv", "text": "id,sequence,target\nx,GGGA,1\n"}
+    lab.window.person("POST", f"/workspace/projects/{lab.number}/datasets", body)
+    listed = f"/workspace/projects/{lab.number}/resources?kind=dataset"
+    uris = [str(i["ref"]["uri"]) for i in lab.window.person("GET", listed)["items"]]
+    assert len(uris) == 2
+    for uri in uris:
+        number = number_of(uri.partition("?v=")[0])
+        of = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+        held = lab.window.person("GET", of)["total"]
+        wanted = {"dataset_id": number, "task": "regression"}
+        words = asked(lab, submit(wanted, uri, operation="models.train_probe"))
+        counted_so = "1 record" if held == 1 else f"{held} records"
+        assert f"dataset {number} ({counted_so})" in words
+
+
+def test_a_card_shows_a_sequence_as_the_job_reads_it(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = a_probe(lab)
+    heard = hear(monkeypatch)
+    sent = apply(probe)
+    record = {"id": "r", "sequence": " ggga\taac\nccu "}
+    sent["args"]["parameters"]["records"] = [record]
+    asked(lab, sent)
+    parameters = heard.cards[0].detail["command"]["parameters"]
+    assert parameters["records"] == [{"id": "r", "sequence": "GGGAAACCCU"}]
+    # an inspection takes its one sequence among the parameters
+    assert job_commands._as_read({"sequence": "a c g u"}) == {"sequence": "ACGU"}
+
+
+@pytest.mark.parametrize(
+    ("jobs", "said"),
+    [
+        (list(range(1, 13)), "of jobs " + ", ".join(map(str, range(1, 13)))),
+        (list(range(1, 14)), "of 13 jobs"),
+        (list(range(1, 174)), "of 173 jobs"),
+        ([3, 12] * 9, "of 2 jobs"),
+    ],
+)
+def test_a_comparison_of_many_jobs_says_how_many(jobs: list[int], said: str) -> None:
+    request = job_commands._request("bench.compare", {"job_ids": jobs})
+    does = job_commands._does("bench.compare", request, "", 0)
+    assert does == f"Compare the held-out results {said}"

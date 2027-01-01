@@ -2,7 +2,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 
-test.use({ baseURL: DEV, viewport: { width: 900, height: 640 } });
+test.use({ baseURL: DEV, viewport: { width: 900, height: 812 } });
 
 const drawing = (page: Page) =>
 	page.getByRole("application", { name: /secondary structure$/ });
@@ -14,6 +14,9 @@ const outline = (page: Page) => page.locator("[data-slot=drawing-outline]");
 const cursor = (page: Page) => page.locator("[data-slot=drawing-cursor]");
 const button = (page: Page, name: string) =>
 	page.getByRole("button", { name, exact: true });
+/** One of the drawing: the tracks have buttons of the same name. */
+const tool = (page: Page, name: string) =>
+	page.locator('[data-view="2D"]').getByRole("button", { name, exact: true });
 const restore = (page: Page) =>
 	page.getByRole("button", { name: /^Select .* again$/ });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -126,7 +129,7 @@ test.describe("with the pointer", () => {
 		await page.mouse.up();
 		await expect(selection(page)).toHaveText("C45 of RNA-001");
 		expect((await placeOf(page, 45)).x).toBeCloseTo(after.x, 0);
-		await button(page, "Fit").click();
+		await tool(page, "Fit").click();
 		await expect
 			.poll(async () => Math.round((await placeOf(page, 45)).x - x))
 			.toBe(0);
@@ -184,7 +187,7 @@ test.describe("with the pointer", () => {
 		await base(page, 1).click();
 		const before = await placeOf(page, 1);
 		const width = await widthOf(page);
-		for (let i = 0; i < 3; i++) await button(page, "Zoom in").click();
+		for (let i = 0; i < 3; i++) await tool(page, "Zoom in").click();
 		// The edge of a base stays 1 pixel wide.
 		expect(await widthOf(page)).toBeCloseTo((width - 1) * 1.25 ** 3 + 1, 0);
 		expect((await placeOf(page, 1)).x).toBeCloseTo(before.x, 0);
@@ -192,7 +195,7 @@ test.describe("with the pointer", () => {
 		expect((await placeOf(page, 1)).x).toBeCloseTo(before.x - 40, 0);
 		await button(page, "Move the view down").click();
 		expect((await placeOf(page, 1)).y).toBeCloseTo(before.y - 40, 0);
-		await button(page, "Fit").click();
+		await tool(page, "Fit").click();
 		expect(await widthOf(page)).toBeCloseTo(width, 0);
 		await expect(button(page, "Move the view right")).toHaveCount(0);
 	});
@@ -483,7 +486,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Home");
 		for (let i = 0; i < 2; i++) await page.keyboard.press("PageDown");
 		await page.keyboard.press("ArrowRight");
-		await expect(readout(page)).toContainText("C22 · unpaired");
+		await expect(readout(page)).toContainText("C22 · Hairpin loop 1");
 	});
 
 	test("what is said is heard again where a second key comes to the same", async ({
@@ -660,7 +663,7 @@ test.describe("with the keyboard", () => {
 		await expect(said).toContainText("Stem 1 of RNA-001");
 		await page.keyboard.press("Home");
 		for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
-		await expect(said).toHaveText(/^U8 · unpaired · Multiloop 1 · SHAPE /);
+		await expect(said).toHaveText(/^U8 · Multiloop 1 · SHAPE /);
 		await page.keyboard.press("Space");
 		await expect(said).toHaveText(/^U8 added\. 15 nt of RNA-001: /);
 		await page.keyboard.press("Shift+ArrowRight");
@@ -708,7 +711,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 		.poll(clipboard)
 		.toBe(">RNA-001/1-7\nAGGCUCG\n>RNA-001/66-72\nCGAGCCU");
 	// One record, as other programs read two strands: alone, neither would be balanced.
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(">RNA-001/1-7,66-72\nAGGCUCG&CGAGCCU\n(((((((&)))))))");
@@ -716,7 +719,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 	// Pairs that leave the selection are missing from the copy, and it says so.
 	await base(page, 7).click();
 	await base(page, 11).click({ modifiers: ["Shift"] });
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(
@@ -739,7 +742,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 	await page.keyboard.press("Tab");
 	await drawing(page).focus();
 	await page.keyboard.press(`${MOD}+a`);
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(
@@ -765,6 +768,9 @@ test("whatever a key selects, the menu can select as well", async ({
 	await expect(selection(page)).toHaveText(
 		"25 nt of RNA-001: 1–7, 42–52 and 66–72",
 	);
+	await does(/^Take out Hairpin loop 2/);
+	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
+	await does(/^Add Hairpin loop 2/);
 	// What the first one says it does is what it does, and what was there can come back.
 	await does(/^Select Hairpin loop 2/);
 	await expect(selection(page)).toContainText("Hairpin loop 2 of RNA-001");
@@ -773,7 +779,7 @@ test("whatever a key selects, the menu can select as well", async ({
 	await button(page, "More for the selection").click();
 	// What would change nothing is not offered.
 	await expect(page.getByRole("menuitem").first()).toBeVisible();
-	for (const name of [/^Select Stem 1/, /^Add Stem 1/, /^Add the partners/])
+	for (const name of [/^Select Stem/, /^(Add|Take out) Stem/, /^Add the/])
 		await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
@@ -873,7 +879,7 @@ test("Go to in a long RNA leads to letters that can be read, and zooming stays t
 	await expect(
 		drawing(page).locator("[data-slot=letters] text").first(),
 	).toBeVisible();
-	for (let i = 0; i < 3; i++) await button(page, "Zoom in").click();
+	for (let i = 0; i < 3; i++) await tool(page, "Zoom in").click();
 	expect((await placeOf(page, 700)).x).toBeCloseTo(at.x, 0);
 	// From a name to the next one.
 	await button(page, "Go to…").click();
@@ -894,7 +900,7 @@ test("Go to with the mouse moves nothing before it is known where to, and brings
 	page,
 }) => {
 	await opens(page, "large");
-	for (let i = 0; i < 8; i++) await button(page, "Zoom in").click();
+	for (let i = 0; i < 8; i++) await tool(page, "Zoom in").click();
 	const pane = await drawing(page).boundingBox();
 	if (!pane) throw new Error("no pane");
 	// As far from the first base as one hand movement goes.
@@ -1080,7 +1086,7 @@ test("what is measured is not cut in a pane of middling width", async ({
 	page,
 }) => {
 	for (const width of [620, 700, 800]) {
-		await page.setViewportSize({ width, height: 520 });
+		await page.setViewportSize({ width, height: 692 });
 		await opens(page, "kissing");
 		await base(page, 11).hover();
 		await expect(readout(page)).toHaveText(
@@ -1096,7 +1102,7 @@ test("what is measured is not cut in a pane of middling width", async ({
 test("in a small pane the drawing keeps its place whatever is said under it", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 360, height: 480 });
+	await page.setViewportSize({ width: 360, height: 652 });
 	await opens(page);
 	const box = () => drawing(page).boundingBox();
 	const was = await box();
