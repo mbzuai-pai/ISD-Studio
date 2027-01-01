@@ -86,6 +86,9 @@ _BOM: Final = b"\xef\xbb\xbf"
 _SEPARATOR: Final = re.compile(rb"(?i:sep)=([,;\t|])(?:\r\n|\r|\n|\Z)")
 # One line and its end, where quotes count for nothing: of a comment.
 _LINE: Final = re.compile(rb"([^\r\n]*+)(?:\r\n|\r|\n|\Z)")
+# What stands in quotes in a row of which it is not known yet what parts it: a quote
+# counts at the start of a field.
+_ASIDE: Final = re.compile(rb'(?<![^,;\t\r\n])"(?:[^"]++|"")*+"?')
 # A quoted field: what is inside, its closing quote, and what stands behind that.
 _QUOTED: Final = re.compile(rb'"((?:[^"]++|"")*+)("?)(.*+)', re.DOTALL)
 
@@ -287,19 +290,16 @@ def _after_comments(data: bytes, at: int) -> tuple[int, bytes | None]:
 
 def _delimiter(start: bytes, encoding: str) -> bytes:
     """A ``.csv``'s, told by its first row, which is of several lines where a name in
-    quotes has a line break: a semicolon or a tab where the row, read with it, has more
-    of them than it has commas, read with commas. It is semicolons, too, where the row
-    read with them is numbers alone and more than one: those of a file with no names
-    that writes ``1,5``."""
-
-    def cells(delimiter: bytes) -> list[bytes]:
-        row = _PATTERNS[delimiter][0].match(start)
-        return _fields(row[1], delimiter) if row else []
-
-    numbers = [cell.decode(encoding, "replace").strip() for cell in cells(b";")]
+    quotes has a line break: a semicolon or a tab where the row has more of them than
+    commas, what stands in quotes aside. It is semicolons, too, where what they part is
+    numbers alone: those of a file with no names that writes ``1,5``."""
+    bare = _ASIDE.sub(b"", start)
+    line = _LINE.match(bare)
+    row = line[1] if line else b""
+    numbers = [cell.decode(encoding, "replace").strip() for cell in row.split(b";")]
     if len(numbers) > 1 and all(_number(text, True) is not None for text in numbers):
         return b";"
-    return max((b",", b";", b"\t"), key=lambda delimiter: len(cells(delimiter)))
+    return max((b",", b";", b"\t"), key=row.count)
 
 
 def index(data: bytes, suffix: str) -> Index:
@@ -339,6 +339,8 @@ def index(data: bytes, suffix: str) -> Index:
         titles = (
             second is not None
             and not any(numbers(head))
+            # a name is not "NA"; the first one is often left out
+            and _NOTHING.isdisjoint(cell.strip() for cell in head[1:])
             and any(numbers(texts(data[second[0] : second[1]])))
         )
         if named is not None and len(named) == len(head) > 1 and not titles:
@@ -661,7 +663,7 @@ def _matcher(table: Index, find: str) -> Callable[[bytes], bool]:
                 if not possible(row):
                     return False
             elif b'"' not in row:
-                if parted or in_text not in _folded(table.text(row), motif):
+                if parted or in_text not in _comparable(table.text(row), motif):
                     return False
                 if not motif:
                     return True  # it stands as it is written, in every kind of column
@@ -676,7 +678,7 @@ def folded(text: str) -> str:
     return text.lower().replace("\u00b5", "\u03bc")
 
 
-def _folded(text: str, motif: bool) -> str:
+def _comparable(text: str, motif: bool) -> str:
     """``text`` as it is searched: :func:`folded`, and for a motif with U for T."""
     text = folded(text)
     return text.replace("t", "u") if motif else text
@@ -686,9 +688,9 @@ def _contains(text: str, word: str, motif: bool) -> bool:
     """Whether ``text``, as it is searched, contains ``word``. A long one is taken in
     pieces."""
     if len(text) <= _PIECE:
-        return word in _folded(text, motif)
+        return word in _comparable(text, motif)
     # what is found spans no more characters of the text than the word has
     return any(
-        word in _folded(text[at : at + _PIECE + len(word)], motif)
+        word in _comparable(text[at : at + _PIECE + len(word)], motif)
         for at in range(0, len(text), _PIECE)
     )

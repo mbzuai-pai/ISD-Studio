@@ -25,6 +25,7 @@ import {
 	subjectOf,
 } from "./about";
 import { shortIn } from "./card";
+import { written } from "./dates";
 import {
 	answeredIn,
 	type Followed,
@@ -130,8 +131,9 @@ export function turnsOf(
 	);
 	return session.turns.map((turn, i) => {
 		const next = session.turns[i + 1]?.at;
+		// What was told before anybody wrote anything stands with the first turn: there is nowhere else for it.
 		const apart = session.apart.filter(
-			({ at }) => at >= turn.at && (!next || at < next),
+			({ at }) => (i === 0 || at >= turn.at) && (!next || at < next),
 		);
 		return turnOf(turn, i + 1, apart, {
 			session,
@@ -459,7 +461,12 @@ function turnOf(
 				more: looked.more_files ?? 0,
 				isShared: looked.other_sessions === true,
 			},
-			unheard: isUnheard(turn, during, requests) || undefined,
+			unheard:
+				isUnheard(
+					turn,
+					during.filter(({ at }) => at >= turn.at),
+					requests,
+				) || undefined,
 			worked,
 			waited,
 		}),
@@ -1222,9 +1229,9 @@ function noteOf(
 	if (item.kind === "error") {
 		const { code, message } = item.data;
 		if (code === "process-ended")
-			// The turn that it ended says so itself.
-			return turn.end?.status === "failed" &&
-				between(turn.end.at, item.at) < 1000
+			// The turn that it ended says so itself, and the message that came after it has started it again.
+			return item.at < turn.at ||
+				(turn.end?.status === "failed" && between(turn.end.at, item.at) < 1000)
 				? []
 				: note(`${RUNTIME_STOPPED}. Your next message starts it again.`);
 		if (!message || message === turn.end?.error) return [];
@@ -1232,7 +1239,7 @@ function noteOf(
 		return note(code ? message : `The runtime says: ${message}`);
 	}
 	if (item.kind !== "notice") return [];
-	const { code, message, session_approval_id, approval_id } = item.data;
+	const { code, message, session_approval_id, approval_id, status } = item.data;
 	const limits = limitsIn(turn, session);
 	switch (code) {
 		case "approval-suspended":
@@ -1266,6 +1273,20 @@ function noteOf(
 		// It is for the settings.
 		case "runtime-config":
 			return [];
+		// That it starts is no news: that it did not is.
+		case "mcpServer/startupStatus/updated":
+			return message && status !== "starting" && status !== "ready"
+				? note(message)
+				: [];
+		case "thread-started-again":
+			return item.data.nothing_lost
+				? []
+				: note("The agent has nothing of what was said here before.");
+		case "warning":
+		case "configWarning":
+		case "deprecationNotice":
+		case "guardianWarning":
+			return message ? note(`The runtime says: ${message}`) : [];
 		default:
 			return message ? note(message) : [];
 	}
@@ -1307,11 +1328,7 @@ export function took(ms: number) {
 }
 
 /** "07:12", where the person is. */
-export const clock = (at: string) =>
-	new Date(at).toLocaleTimeString("en-GB", {
-		hour: "2-digit",
-		minute: "2-digit",
-	});
+export const clock = (at: string) => written("time", at);
 
 /** A path from the project's folder on, where it lies in it. */
 const short = ({ folder }: Place) => shortIn(folder);

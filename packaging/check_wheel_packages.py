@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_FILES = (
     "isd_workspace_protocol/schema/workspace-protocol.schema.json",
     "isd_agent_bridge/schema/bridge.schema.json",
+    "isd_studio/skills/isd-find-project-data-and-results/SKILL.md",
 )
 
 

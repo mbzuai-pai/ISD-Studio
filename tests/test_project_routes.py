@@ -159,6 +159,7 @@ def test_the_routes_are_added_for_a_preview_and_taken_out_again(desktop: None) -
     app.openapi_schema = None
     document = json.dumps(app.openapi(), sort_keys=True)
     routes = len(app.router.routes)
+    lifespan = app.router.lifespan_context
     assert not ADDED & paths_of(app)
     for _ in range(2):  # a second run adds them once, not twice
         with window():
@@ -167,6 +168,7 @@ def test_the_routes_are_added_for_a_preview_and_taken_out_again(desktop: None) -
             assert app.state.sessions is not None
             assert app.state.permissions is not None
         assert len(app.router.routes) == routes
+        assert app.router.lifespan_context is lifespan
         assert json.dumps(app.openapi(), sort_keys=True) == document
         assert app.state.sessions is None and app.state.permissions is None
         assert app.state.sessions_changed is None

@@ -1,9 +1,8 @@
 // The agent panel of the development page with all the sessions of a project, as the window will have it: what a pretended service
 // has (`sessionsStandIn.ts`), through what follows the real one (`../agent/sessions.ts`, `../agent/AgentSessions.tsx`).
 import { type ReactNode, useMemo, useSyncExternalStore } from "react";
-import { AgentSessions, useShownSession } from "../agent/AgentSessions";
+import { AgentSessions } from "../agent/AgentSessions";
 import { useSessionEntries } from "../agent/SessionViews";
-import type { AgentSession } from "../agent/session";
 import { sessionRows } from "../agent/sessionRows";
 import { Sessions } from "../agent/sessions";
 import type { LiveSessionProps } from "../agent/useLiveSession";
@@ -12,7 +11,6 @@ import type { AgentStatus } from "../TitleRow";
 import { PROJECT_FOLDER } from "./serviceStandIn";
 import { OFFERS, SessionsStandIn } from "./sessionsStandIn";
 
-const PROJECT = 1;
 const HOUR = 3_600_000;
 /** What was asked in the sessions that there are at the start, the oldest first, and how long ago. */
 const BEFORE = [
@@ -25,18 +23,19 @@ const BEFORE = [
 ] as const;
 
 export function useSessionsStandIn(
-	asked: { offers: string | null; has: number } | null,
+	asked: { project: number; offers: string | null; has: number } | null,
 	say: (words: string) => void,
 	look?: LiveSessionProps["look"],
 ): {
 	service: SessionsStandIn;
 	sessions: Sessions | null;
-	session: AgentSession | undefined;
 	status: AgentStatus | null;
 	hosts: ReactNode;
 	/** For the palette. */
 	entries: readonly PaletteEntry[];
 } {
+	// Each project has its own sessions, and only the first has some from before.
+	const project = asked?.project ?? 1;
 	const offers = asked?.offers;
 	const has = asked?.has ?? 0;
 	const { service, sessions } = useMemo(() => {
@@ -50,11 +49,10 @@ export function useSessionsStandIn(
 				detail: "Studio is stopping.",
 				record: null,
 			};
-		for (const [text, ago] of BEFORE.slice(0, has))
+		for (const [text, ago] of BEFORE.slice(0, project === 1 ? has : 0))
 			void service.has(text, ago, [text]);
-		return { service, sessions: new Sessions(service.routes, PROJECT) };
-	}, [offers, has]);
-	const session = useShownSession(sessions);
+		return { service, sessions: new Sessions(service.routes, project) };
+	}, [project, offers, has]);
 	const entries = useSessionEntries(sessions);
 	const status = useSyncExternalStore(sessions.subscribe, () => {
 		const states = sessionRows(sessions).map(({ state }) => state);
@@ -68,7 +66,6 @@ export function useSessionsStandIn(
 		return {
 			service,
 			sessions: null,
-			session: undefined,
 			status: null,
 			hosts: null,
 			entries: [],
@@ -76,7 +73,6 @@ export function useSessionsStandIn(
 	return {
 		service,
 		sessions,
-		session,
 		status,
 		entries,
 		hosts: (

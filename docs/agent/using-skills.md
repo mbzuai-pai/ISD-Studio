@@ -1,8 +1,8 @@
 # Using skills
 
 This page is for whoever uses a skill. To write one, see
-[Agent Skills in ISD Studio](skills.md). Studio does not give skills to agent sessions yet:
-what needs Studio's plugin or switch is marked as planned.
+[Agent Skills in ISD Studio](skills.md). Studio does not run agent sessions in the app yet,
+so nobody gets its skills there; what needs Studio's plugin or switch is marked as planned.
 
 ## Skills from others
 
@@ -50,17 +50,20 @@ takes precedence.
 | One of Studio's skills (planned) | Studio's switch. By hand, a deny rule `Skill(isd-studio:<name>)` stops the agent from loading it, but it is still listed and typing its command still loads it. `skillOverrides` does not apply to a plugin's skill. |
 | All of Studio's skills (planned) | `"enabledPlugins": {"isd-studio@inline": false}`. A session that does not read your own settings file does not see this. |
 
-## How Studio delivers them (planned)
+## How Studio delivers them
 
-Not built yet. Studio writes nothing into `~/.codex`, `~/.claude` or the project.
+Studio writes nothing into `~/.codex`, `~/.claude` or the project for this; the decision is
+[ADR 0022](../adr/0022-studios-skills-reach-a-session-from-a-folder-of-its-own.md).
 
-- At the start of a session's process, Studio writes the skills that are on into a folder of
-  its own, without `tests/`. A skill that is turned off in Studio is not written, which works
-  for both runtimes.
+- At each start, resume and fork of a session, Studio's service writes its skills, without
+  `tests/`, into a folder of its own in its data directory. All of them are on; a switch that
+  leaves a skill out is planned. Where that cannot be done, the session starts without them
+  and says so.
 - Codex: the app-server request `skills/extraRoots/set` names the folder. It lasts as long as
-  the process. Studio does not call `skills/config/write`, which writes into the person's
+  the process. A Codex that does not take it starts the session without the skills, and the
+  session says so. Studio does not call `skills/config/write`, which writes into the person's
   `config.toml`.
-- Claude Code: the folder is a plugin, with `.claude-plugin/plugin.json` naming it
+- Claude Code (planned): the folder is a plugin, with `.claude-plugin/plugin.json` naming it
   `isd-studio`, passed with `--plugin-dir`. Its `skills/` folder is also passed with
   `--add-dir`, because Studio's limit on reads outside the project would otherwise refuse a
   skill's other files, and is protected against writes. The skills are then called

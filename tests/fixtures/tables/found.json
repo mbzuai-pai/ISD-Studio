@@ -88,6 +88,10 @@
 		["5 \u212b", "text", "5 \u00e5", ".", true],
 		["5 \u00b5M", "number", "5 \u03bcm", ".", true],
 		["5 \u03bcM", "number", "\u00b5m", ".", true],
+		["0.000012345678", "number", "457e-5", ".", true],
+		["0.000012345678", "number", "678e-5", ".", false],
+		["705377.35E09", "number", "14", ".", true],
+		["705377.35E09", "number", "15", ".", false],
 		["\ufb01bre", "text", "fib", ".", false]
 	]
 }

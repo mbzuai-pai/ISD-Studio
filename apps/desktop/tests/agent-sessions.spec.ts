@@ -21,7 +21,7 @@ import {
 	send,
 	stop,
 } from "./sessions-page";
-import { openShell } from "./shell-page";
+import { choose as inMenu, openShell } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
@@ -676,6 +676,23 @@ test.describe("what is missing", () => {
 });
 
 test.describe("several sessions", () => {
+	test("in the strip under the canvas the box of one project is not kept for another", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 820, height: 700, service: "sessions" });
+		const box = page
+			.locator("[data-slot=composer-one-row]")
+			.getByRole("textbox");
+		await box.fill("For alpha");
+		const was = await box.elementHandle();
+		// The project is chosen in the sidebar, which is put away at this width.
+		await page.getByRole("button", { name: "Sidebar", exact: true }).click();
+		await inMenu(page, "Project beta");
+		await expect(box).toHaveValue("");
+		// Until a session of this project has been drawn there is no box: it would be the one of the other, and send there.
+		expect(await was?.evaluate((element) => element.isConnected)).toBe(false);
+	});
+
 	test("each keep their draft, and New session leads back to the one that was being written", async ({
 		page,
 	}) => {
@@ -727,7 +744,7 @@ test.describe("several sessions", () => {
 			/^Is this stem conserved\?/,
 		]);
 		await expect(row(page, /Fold rna-7/)).toHaveAccessibleDescription(
-			/^Agent 2\. Last used on /,
+			/^Agent 2\. Last used on \d+ (January|February|March|April|May|June|July|August|September|October|November|December) \d{4} at \d\d:\d\d/,
 		);
 		await head(page).click();
 		const items = page.getByRole("menuitemradio");
