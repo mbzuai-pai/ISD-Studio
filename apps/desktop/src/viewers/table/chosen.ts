@@ -20,8 +20,10 @@ export type Chosen = {
 	blocks: readonly Block[];
 	/** Rows that are taken and are not among those that are shown, by their numbers in the file. */
 	away: readonly number[];
-	/** What was taken before somebody looked for something, until something else is taken. */
+	/** What was taken before somebody looked for something, until something else is taken instead of it. */
 	before?: readonly Block[];
+	/** More rows were taken by then than can wait by their numbers: they are known from `before` alone. */
+	isShort?: boolean;
 	/** Somebody has gone to one of the rows that were found. */
 	isAt: boolean;
 	/** With keys: the next block is taken beside the others, and not instead of them. */
@@ -51,21 +53,27 @@ export function isLone({ blocks, extent }: Chosen) {
 	return taken?.of === "cells" && taken.cells === 1 && !taken.isNamed;
 }
 
-/** All that is taken from now on. */
+/** All that is taken of the rows that are shown. */
 function takes(now: Chosen, blocks: readonly Block[], to = now.place): Chosen {
 	return {
 		...now,
 		blocks,
 		place: to,
 		isAt: to.at >= 0,
-		before: undefined,
 		isAdding: false,
 		anew: undefined,
 	};
 }
+/** What is not seen is let go of. */
+const alone = (now: Chosen): Chosen => ({
+	...now,
+	away: [],
+	before: undefined,
+	isShort: undefined,
+});
 /** This alone. */
 export const only = (now: Chosen, block: Block, to = block.to) =>
-	takes({ ...now, away: [] }, [block], to);
+	takes(alone(now), [block], to);
 /** One cell alone. */
 export const at = (now: Chosen, to: Place) => only(now, { from: to, to });
 /** Who comes with the keys is on a cell, as in a spreadsheet; but not where rows are waiting. */
@@ -75,10 +83,10 @@ export const comes = (now: Chosen) =>
 	now.isAdding ||
 	now.place.at < 0
 		? now
-		: at(now, now.place);
+		: { ...now, blocks: [{ from: now.place, to: now.place }] };
 /** Nothing. Where somebody is does not change. */
 export const nothing = (now: Chosen): Chosen => ({
-	...takes({ ...now, away: [] }, []),
+	...takes(alone(now), []),
 	isAt: now.isAt,
 });
 /** All rows. The keys go on from where they were. */
@@ -126,25 +134,38 @@ export function takesColumn(
 	isFurther: boolean,
 ): Chosen {
 	const to = { at: -1, column };
-	const last = now.blocks.at(-1);
-	if (!isFurther || !last || now.anew || now.isAdding)
-		return toggles(now, blockOf(to, to));
-	const from = { at: -1, column: last.from.column };
-	return takes(now, [...now.blocks.slice(0, -1), blockOf(from, to)], to);
+	const isAnew = now.anew !== undefined || now.isAdding;
+	const last = isAnew ? undefined : now.blocks.at(-1);
+	if (!isFurther || !(last || isAnew))
+		return now.isAdding
+			? adds(now, blockOf(to, to))
+			: toggles(now, blockOf(to, to));
+	const from = { at: -1, column: (last?.from ?? now.place).column };
+	return last
+		? takes(now, [...now.blocks.slice(0, -1), blockOf(from, to)], to)
+		: adds(now, blockOf(from, to));
 }
 
 const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => ({
 	...takes(now, without(from, spanOf(hole, now.extent), now.extent), hole.to),
+	before: undefined,
+	isShort: undefined,
 	anew: hole.of === "rows" ? "rows" : "cells",
 });
-/** Another block beside those there are; or, where all of it is taken already, those without it. */
-export function toggles(now: Chosen, next: Block): Chosen {
-	const { blocks, extent } = now;
-	const span = spanOf(next, extent);
-	return blocks.some((one) => isWithin(span, spanOf(one, extent)))
-		? letsGo(now, blocks, next)
-		: takes(now, [...(next.of && isLone(now) ? [] : blocks), next], next.to);
+/** All of it is in one of these. */
+const isIn = (next: Block, blocks: readonly Block[], extent: Extent) =>
+	blocks.some((one) => isWithin(spanOf(next, extent), spanOf(one, extent)));
+/** Another block beside those there are, and beside those that were there before somebody looked for something. */
+export function adds(now: Chosen, next: Block): Chosen {
+	const all = next.of && isLone(now) ? [] : now.blocks;
+	const isThere = isIn(next, all, now.extent);
+	return takes(now, isThere ? all : [...all, next], next.to);
 }
+/** The same; or, where all of it is taken already, those without it. */
+export const toggles = (now: Chosen, next: Block): Chosen =>
+	isIn(next, now.blocks, now.extent)
+		? letsGo(now, now.blocks, next)
+		: adds(now, next);
 
 /** With a press a drag begins. */
 export function presses(
@@ -177,7 +198,7 @@ export function draws(now: Chosen, to: Place): Chosen {
 				...letsGo(now, held.was.blocks, next),
 				held: { ...held, hole: next },
 			}
-		: { ...takes(now, [...blocks.slice(0, -1), next], next.to), held };
+		: takes(now, [...blocks.slice(0, -1), next], next.to);
 }
 /** It began on a name, and can go along the names. */
 export const isFromName = ({ held, blocks }: Chosen) =>
@@ -187,6 +208,15 @@ export const lets = (now: Chosen): Chosen => ({ ...now, held: undefined });
 /** It is as it was before the press. */
 export const gaveUp = (now: Chosen): Chosen => now.held?.was ?? now;
 
+/** Some rows are not selected any more, and nobody has let go of them: they were too many to wait. */
+export const hasLost = (
+	was: Chosen,
+	now: Chosen,
+	{ isTooMany, isBack }: { isTooMany: boolean; isBack: boolean },
+) =>
+	(isTooMany && was.blocks !== was.before) ||
+	(was.isShort === true && !now.isShort && !isBack);
+
 /** Other rows are shown: others were looked for, or the order is another one. */
 export function lands(
 	now: Chosen,
@@ -195,6 +225,7 @@ export function lands(
 		at,
 		rows,
 		away,
+		isTooMany,
 		name,
 		back,
 		isBack,
@@ -206,6 +237,8 @@ export function lands(
 		/** The rows that stay taken, and those of them that are not here. */
 		rows: readonly Block[];
 		away: readonly number[];
+		/** There were more rows than can wait. */
+		isTooMany: boolean;
 		/** A column that was found by its name. */
 		name: number | undefined;
 		/** Where somebody was, in this same order. */
@@ -217,36 +250,42 @@ export function lands(
 	},
 ): Chosen {
 	const { place, before } = now;
+	const isAsBefore = isBack && before !== undefined;
 	const next = {
 		...lets(now),
 		extent,
-		away,
+		away: isAsBefore ? [] : away,
 		isAt: at !== null,
 		anew: undefined,
 		before: isLooking ? before : undefined,
+		isShort:
+			(isLooking && (now.isShort || (isTooMany && now.blocks === before))) ||
+			undefined,
 	};
 	// Whole columns are the same columns, whichever rows are shown.
 	const kept = [
 		...now.blocks.filter(({ of }) => of === "columns"),
 		...(extent.total > 0 ? rows : []),
 	];
+	// What was taken beside it meanwhile is taken too.
+	const blocks = isAsBefore
+		? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
+		: kept;
 	if (at !== null) {
 		const to = { at, column: place.column };
 		return {
 			...next,
 			place: to,
-			blocks: kept.length > 0 ? kept : [{ from: to, to }],
+			blocks: blocks.length > 0 ? blocks : [{ from: to, to }],
 		};
 	}
 	const isOnNames = extent.total === 0 || (place.at < 0 && name === undefined);
-	const isAsBefore = isBack && before !== undefined;
 	return {
 		...next,
 		place: {
 			at: isOnNames ? -1 : (back?.at ?? 0),
 			column: name ?? (back ?? place).column,
 		},
-		blocks: isAsBefore ? before : kept,
-		away: isAsBefore ? [] : away,
+		blocks,
 	};
 }

@@ -392,6 +392,12 @@ test("a number is looked for as a number, as papers write it too", () => {
 	expect(meant("3 x 104")).toBe("3 x 104");
 	expect(meant(" 5–10 nt")).toBe("5–10 nt");
 	expect(meant("RNA−7")).toBe("RNA−7");
+	// With a comma where the file has one.
+	expect(meant("1,5 × 10⁻⁶", ",")).toBe("1,5e-6");
+	expect(meant("−2,5", ",")).toBe("-2,5");
+	expect(meant("−2.5", ",")).toBe("-2.5");
+	expect(meant("1,5 × 10⁻⁶")).toBe("1,5 × 10⁻⁶");
+	expect(meant("−2,5")).toBe("−2,5");
 });
 
 test("cells are copied as the file has them, and none of them becomes a formula", () => {
@@ -687,6 +693,9 @@ test("rows of which a part is here can be had as a whole: those in sight, togeth
 		[3, 3, true],
 		[20, 1, true],
 	]);
+	// What has come is not asked for again.
+	pages.wantsWhole([3, 4, 5]);
+	expect(asked).toHaveLength(2);
 	// Where that fails the part stays, nothing is said, and it is not tried again and again.
 	asked[1].fails();
 	await settle();

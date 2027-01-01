@@ -92,7 +92,9 @@ export class Pages {
 		void this.#asksWhole();
 	};
 	async #asksWhole() {
-		const at = this.#parts.find((at) => !this.#tried.has(at));
+		const at = this.#parts.find(
+			(at) => this.#rows.get(at)?.cut && !this.#tried.has(at),
+		);
 		if (at === undefined || this.#isReading) return;
 		// Those that stand together come together, as many of them as have room in an answer.
 		let to = at;
@@ -107,7 +109,6 @@ export class Pages {
 		// Also where it is still not all.
 		this.#tried.add(at);
 		this.#isReading = false;
-		this.#parts = this.#parts.filter((at) => this.#rows.get(at)?.cut);
 		void this.#asksWhole();
 	}
 

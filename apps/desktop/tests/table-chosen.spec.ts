@@ -85,11 +85,17 @@ test("with the keys a block, a row or a column is added to what is taken, and th
 	expect(size(chosen.at(more, { at: 7, column: 3 }))).toBe("1 cell");
 	expect(size(to(7, 4)(taken))).toBe("13 cells");
 	const column = chosen.takesColumn(
-		adds(chosen.takesColumn(start, 1, false)),
+		chosen.goes(adds(chosen.takesColumn(start, 1, false)), {
+			at: -1,
+			column: 4,
+		}),
 		4,
 		true,
 	);
 	expect(size(column)).toBe("2 columns");
+	// What is taken already is not let go of by it.
+	expect(chosen.adds(adds(taken), row(2)).blocks).toEqual(taken.blocks);
+	expect(size(chosen.takesColumn(adds(column), 1, false))).toBe("2 columns");
 	expect(size(chosen.takesColumn({ ...column }, 6, true))).toBe("4 columns");
 });
 
@@ -116,7 +122,10 @@ test("a drag that is given up leaves everything as it was before the press", () 
 				(now, at) => chosen.draws(now, { at, column: 5 }),
 				chosen.presses(before, next, how),
 			);
-			expect(drawn.before).toBeUndefined();
+			// What was taken before is let go of by who takes something instead of it.
+			expect(drawn.before === undefined).toBe(
+				how === "only" || (how === "more" && next.of === "rows"),
+			);
 			expect(chosen.gaveUp(drawn)).toBe(before);
 		}
 });
@@ -155,6 +164,7 @@ const anew = {
 	at: null,
 	rows: [],
 	away: [],
+	isTooMany: false,
 	name: undefined,
 	back: undefined,
 	isBack: false,
@@ -162,7 +172,11 @@ const anew = {
 };
 test("where other rows are shown, the rows that were taken are, and the rest of them waits", () => {
 	const found = chosen.lands(
-		{ ...after(...press(row(2))), before: [cell(1, 1)], anew: "rows" },
+		{
+			...after(...press(row(2))),
+			before: [cell(1, 1), row(2)],
+			anew: "rows",
+		},
 		{
 			...anew,
 			extent: { total: 5, columns: 9 },
@@ -174,7 +188,7 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 	expect(rowsOf(found)).toEqual([0, 3]);
 	expect(found).toMatchObject({
 		away: [41],
-		before: [cell(1, 1)],
+		before: [cell(1, 1), row(2)],
 		anew: undefined,
 		place: { at: 0, column: 2 },
 		extent: { total: 5 },
@@ -187,11 +201,33 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		isBack: true,
 	});
 	expect(back).toMatchObject({
-		blocks: [cell(1, 1)],
+		blocks: [cell(1, 1), row(2)],
 		place: { at: 1, column: 1 },
 		away: [],
 		before: undefined,
 	});
+	// With what they have taken beside it meanwhile, and not where they have let go of some of it.
+	const more = chosen.lands(chosen.adds(found, row(1)), {
+		...anew,
+		rows: rowsAt([2, 30], 2),
+		isBack: true,
+	});
+	expect(more.blocks).toEqual([cell(1, 1), row(2), row(30)]);
+	// Also where they are at one of the rows that they have added.
+	const there = chosen.lands(chosen.adds(found, row(1)), {
+		...anew,
+		at: 30,
+		rows: rowsAt([2, 30], 2),
+		isBack: true,
+	});
+	expect(there.blocks).toEqual(more.blocks);
+	expect(there.place.at).toBe(30);
+	const less = chosen.lands(chosen.toggles(found, row(0)), {
+		...anew,
+		rows: rowsAt([7], 2),
+		isBack: true,
+	});
+	expect(less.blocks).toEqual(rowsAt([7], 2));
 	// And whoever has taken something else has that.
 	const other = chosen.lands(chosen.at(found, { at: 1, column: 1 }), {
 		...anew,
@@ -199,6 +235,72 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		isBack: true,
 	});
 	expect(rowsOf(other)).toEqual([2]);
+});
+
+test("more rows than can wait are known as long as what was taken before is", () => {
+	const all = after(...press(row(0)), ...press(row(80), "further"));
+	const looking = { ...anew, isTooMany: true, isLooking: true };
+	const found = chosen.lands({ ...all, before: all.blocks }, looking);
+	expect(found.isShort).toBe(true);
+	const was = { ...all, before: all.blocks };
+	expect(chosen.hasLost(was, found, looking)).toBe(false);
+	// Those that are taken among the ones that were found are in nothing else.
+	const many = chosen.adds(found, { ...row(0), to: { at: 90, column: 2 } });
+	const gone = chosen.lands(many, looking);
+	expect(gone.isShort).toBe(true);
+	expect(chosen.hasLost(many, gone, looking)).toBe(true);
+	const back = { ...anew, isTooMany: true, isBack: true };
+	expect(chosen.hasLost(many, chosen.lands(many, back), back)).toBe(true);
+	const none = { ...anew, isBack: true };
+	expect(chosen.hasLost(found, chosen.lands(found, none), none)).toBe(false);
+	// In another order what was there before does not come back.
+	expect(chosen.hasLost(found, chosen.lands(found, anew), anew)).toBe(true);
+	// Another word, or another order.
+	const other = chosen.lands(found, { ...looking, isTooMany: false });
+	expect(other.isShort).toBe(true);
+	expect(chosen.adds(other, row(1)).isShort).toBe(true);
+	expect(chosen.toggles(chosen.adds(other, row(1)), row(1)).isShort).toBe(
+		undefined,
+	);
+	expect(chosen.only(other, row(1)).isShort).toBeUndefined();
+	expect(chosen.lands(other, { ...anew, isBack: true })).toMatchObject({
+		blocks: all.blocks,
+		isShort: undefined,
+	});
+	// Where nothing was taken before, nothing is short.
+	expect(chosen.lands(start, looking).isShort).toBeUndefined();
+});
+
+test("with Shift+F8 somebody goes on, looks for other rows and goes to what they have found, and it is still on", () => {
+	const on = adds(after(...press(row(2))));
+	expect(chosen.lands(on, { ...anew, isLooking: true }).isAdding).toBe(true);
+	const there = chosen.goes(on, { at: 4, column: 1 });
+	expect(there).toMatchObject({ isAdding: true, isAt: true });
+	expect(chosen.goes(on, { at: -1, column: 1 }).isAt).toBe(false);
+});
+
+test("with Shift from a name into the rows they are taken without the names, and along the names from where one was let go of", () => {
+	const name = chosen.goes(start, { at: -1, column: 3 });
+	expect(size(chosen.reaches(name, { at: 4, column: 5 }))).toBe("1 cell");
+	const columns = after(
+		(now) => chosen.takesColumn(now, 1, false),
+		(now) => chosen.takesColumn(now, 4, true),
+		(now) => chosen.takesColumn(now, 2, false),
+	);
+	expect(size(columns)).toBe("3 columns");
+	expect(size(chosen.takesColumn(columns, 4, true))).toBe("4 columns");
+	expect(size(chosen.takesColumn(columns, 6, true))).toBe("6 columns");
+	expect(size(chosen.takesColumn(start, 6, true))).toBe("1 column");
+});
+
+test("where everything is taken the keys stay where they are", () => {
+	const all = chosen.all(chosen.goes(start, { at: 7, column: 3 }));
+	expect(size(all)).toBe("99 rows");
+	expect(all.place).toEqual({ at: 7, column: 3 });
+	expect(chosen.all(chosen.goes(start, { at: -1, column: 3 })).place).toEqual({
+		at: 0,
+		column: 3,
+	});
 });
 
 test("a drag ends where other rows come, and whoever gives up later does not get the old ones", () => {

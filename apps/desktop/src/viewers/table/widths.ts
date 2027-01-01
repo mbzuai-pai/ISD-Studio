@@ -27,7 +27,7 @@ export const clamp = (value: number, least: number, most: number) =>
 
 /** What a cell shows of what stands in the file. */
 export const textOf = (text: string, kind: Column["kind"]) =>
-	kind === "number" ? shortened(text) : oneLine(text);
+	oneLine(kind === "number" ? shortened(text) : text);
 
 /** Names are heavier than what stands in a cell. */
 type Words = { text: string; isCode?: boolean; isCell?: boolean };

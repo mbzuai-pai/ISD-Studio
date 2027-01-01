@@ -107,7 +107,7 @@ const plain = (text: string, find: string) =>
 
 const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 /** What somebody typed, as it is looked for: with a power of ten and a minus as a paper sets them it is still a number. */
-export function meant(words: string) {
+export function meant(words: string, decimal: TablePage["decimal"] = ".") {
 	const text = words.trim();
 	const isRaised = /[⁺⁻⁰¹²³⁴-⁹]/.test(text);
 	const plainer = text
@@ -115,13 +115,13 @@ export function meant(words: string) {
 		.replace(/⁺/g, "+")
 		.replace(/[⁻−–]/g, "-");
 	const [, value, sign, power] =
-		/^([-+]?\d+(?:\.\d+)?)\s*[x×·*]\s*10\s*(\^?\s*[-+]?)(\d+)$/i.exec(
+		/^([-+]?\d+(?:[.,]\d+)?)\s*[x×·*]\s*10\s*(\^?\s*[-+]?)(\d+)$/i.exec(
 			plainer,
 		) ?? [];
 	// "10 x 10" can be how large something is.
-	if (value && (isRaised || sign))
+	if (value && (isRaised || sign) && (decimal === "," || !value.includes(",")))
 		return `${value}e${sign.includes("-") ? "-" : ""}${power}`;
-	return NUMBER.test(plainer) ? plainer : text;
+	return NUMBER.test(pointed(plainer, decimal)) ? plainer : text;
 }
 
 /** With a point, whichever sign the file has. */

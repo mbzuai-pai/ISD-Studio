@@ -202,8 +202,16 @@ export function TableView({
 	useSyncExternalStore(pages.subscribe, pages.version);
 	const { query } = pages;
 	const { total } = pages.first;
-	/** What somebody types to find it. */
+	/** What somebody types to find it, and what is looked for by it. */
 	const [words, setWords] = useState(start?.words ?? "");
+	const wanted = meant(words, first.decimal) || undefined;
+	/** The columns that have the word in their names, where no row has it. */
+	const [named, setNamed] = useState<{
+		find: string;
+		columns: readonly number[];
+	}>();
+	/** What was found last. */
+	const marked = named?.find ?? query.find;
 	/** What is asked for now, until it is there. */
 	const [asked, setAsked] = useState<Query>();
 	const isLast = useRef<Query>(undefined);
@@ -212,12 +220,7 @@ export function TableView({
 	/** These rows are not those that somebody has asked for: nothing of them is taken by mistake. */
 	const isOff =
 		asked !== undefined ||
-		(failed !== undefined && failed.query.find !== query.find);
-	/** The columns that have the word in their names, where no row has it. */
-	const [named, setNamed] = useState<{
-		find: string;
-		columns: readonly number[];
-	}>();
+		(failed !== undefined && failed.query.find !== marked);
 	/** Whoever pressed Enter in the field wants to be at what was found. */
 	const goes = useRef(false);
 	/** Where somebody was before they looked for something, and in which order. */
@@ -295,7 +298,6 @@ export function TableView({
 			const was = before.current;
 			const isBack =
 				!next.find &&
-				row === undefined &&
 				was?.query.sort === next.sort &&
 				was?.query.down === next.down;
 			if (!next.find) before.current = undefined;
@@ -306,8 +308,10 @@ export function TableView({
 			);
 			setPages(open(shown, page));
 			const at = places.map((_, i) => page?.places?.[i] ?? null);
-			// All rows are all rows in any order.
-			const isSame = isAll && shown.find === query.find;
+			// All rows are all rows in any order; and where only a name was looked for, these are the same as before.
+			const isSame =
+				shown.find === query.find &&
+				(isAll || (shown.sort === query.sort && !shown.down === !query.down));
 			setLanding({
 				query: shown,
 				page,
@@ -323,11 +327,8 @@ export function TableView({
 							place.column,
 						),
 				away: isSame ? now.away : places.filter((_, i) => at[i] === null),
+				isTooMany: !kept && !isSame,
 			});
-			if (!kept && !isSame && !(isBack && latest.current.before))
-				onSay(
-					`Only up to ${KEPT_AT_MOST} rows stay selected through a search or another order.`,
-				);
 			tells(
 				names.length > 0 && !isSameName
 					? `${columnsText(names.length)} named ${next.find}`
@@ -353,9 +354,9 @@ export function TableView({
 		forgets();
 		const extent = { total, columns: columns.length };
 		const from = back?.place;
-		becomes(
-			chosen.lands(latest.current, { ...rest, extent, at, name, back: from }),
-		);
+		const { current: was } = latest;
+		becomes(chosen.lands(was, { ...rest, extent, at, name, back: from }));
+		if (chosen.hasLost(was, latest.current, rest)) saysFew();
 		setTop(at === null ? (back?.top ?? 0) : at * ROW - room.height / 2);
 		if (at === null && back) setLeft(back.left);
 		if (name !== undefined) brings(name);
@@ -368,9 +369,13 @@ export function TableView({
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: once for each answer
 	useLayoutEffect(() => lands(), [landing]);
+	const saysFew = () =>
+		onSay(
+			`Only up to ${KEPT_AT_MOST} rows stay selected through a search or another order.`,
+		);
 	const goesOnAs = useEffectEvent(() => {
 		if (!start) return;
-		const find = meant(start.words) || undefined;
+		const find = wanted;
 		const sort = keys.indexOf(start.order?.key ?? "");
 		const order = sort < 0 ? {} : { sort, down: start.order?.down };
 		const back = { ...start, place: { at: 0, column: 0 } };
@@ -444,6 +449,8 @@ export function TableView({
 	useEffect(() => {
 		if (failure) saysFailure(failure);
 	}, [failure]);
+	/** So often somebody has moved what they see. */
+	const pans = useRef(0);
 	const pan = (right: number, down: number) => {
 		const next = {
 			top: clamp(top - down, 0, most.top),
@@ -452,6 +459,7 @@ export function TableView({
 		setTop(next.top);
 		setLeft(next.left);
 		moves();
+		pans.current++;
 		if (next.top === top && next.left === left) return false;
 		setOpened(undefined);
 		return true;
@@ -524,9 +532,12 @@ export function TableView({
 	};
 	/** What somebody does to what is taken. */
 	const takes = (does: (now: chosen.Chosen) => chosen.Chosen) => {
-		const next = does(latest.current);
-		if (next === latest.current) return;
+		const { current: was } = latest;
+		const next = does(was);
+		if (next === was) return;
 		becomes(next);
+		// What is let go of among those that were found cannot be told from the many that wait.
+		if (was.isShort && !next.isShort && next.anew) saysFew();
 		forgets();
 		moves();
 		const size = takenOf(next.blocks, next.extent);
@@ -696,8 +707,8 @@ export function TableView({
 	};
 	const sorts = (column: number) => {
 		becomes(chosen.goes(latest.current, { at: -1, column }));
-		const shown = { ...query, find: query.find ?? named?.find };
-		void asks(turned(asked ?? shown, column));
+		// What stands in the field counts, also where it could not be read before.
+		void asks(turned({ ...(asked ?? query), find: wanted }, column));
 	};
 	const onName = (event: MouseEvent, column: number) => {
 		if (isOtherButton(event) || wasDrawn.current) return;
@@ -812,15 +823,16 @@ export function TableView({
 		);
 	/** Whether something is asked for now that was not before. */
 	const looks = () => {
-		const find = meant(words) || undefined;
+		const find = wanted;
 		const now = asked ?? query;
-		if (find === (asked ? now.find : (named?.find ?? now.find))) {
+		if (find === (asked ? now.find : marked)) {
 			setFailed(undefined);
 			return false;
 		}
 		if (!find && named && !asked) {
 			// All rows are here already.
 			setNamed(undefined);
+			setFailed(undefined);
 			before.current = undefined;
 			becomes({ ...latest.current, before: undefined });
 			tells(rowsText(total));
@@ -856,6 +868,8 @@ export function TableView({
 	/** To what was found in this row, which may not be here yet: the first of it, or the last. */
 	const goesToHit = async (at: number, find: string, way: 1 | -1) => {
 		const { current: was } = latest;
+		const { current: sight } = pans;
+		const isStill = () => latest.current === was && pans.current === sight;
 		try {
 			let row = await pages.one(at);
 			// It can stand in a part of a cell that is not given at once.
@@ -863,10 +877,9 @@ export function TableView({
 				[row] = await pages.all(at, at, row.cut);
 			const column = hitsIn(row, find).at(way > 0 ? 0 : -1);
 			// Whoever has done something else meanwhile is not taken away from it.
-			if (column !== undefined && latest.current === was)
-				goesTo({ at, column }, row);
+			if (column !== undefined && isStill()) goesTo({ at, column }, row);
 		} catch (error) {
-			if (latest.current === was) onSay((error as Error).message);
+			if (isStill()) onSay((error as Error).message);
 		}
 	};
 	const goesToFirst = ({ find }: Query, names: readonly number[]) => {
@@ -919,7 +932,6 @@ export function TableView({
 		grid.current?.focus({ preventScroll: true });
 		if (words.trim()) onEnter();
 	};
-	const marked = named?.find ?? query.find;
 	/** A row was found by something that is not here of it: then it is read as a whole. */
 	const isUnseen = lines.filter((at) => {
 		const row = pages.rowAt(at);
@@ -993,6 +1005,13 @@ export function TableView({
 				tells("The next block is added");
 			});
 		if (!isHere) return;
+		if (key === "Escape" && now.isAdding) {
+			event.stopPropagation();
+			return does(() => {
+				becomes({ ...latest.current, isAdding: false });
+				tells("The next block is not added");
+			});
+		}
 		if (key === "Escape" && (blocks.length > 0 || words)) {
 			event.stopPropagation();
 			// One cell alone is only where somebody is. And what could not be found is not looked for any more.
@@ -1042,7 +1061,7 @@ export function TableView({
 			const row: Block = { from: place, to: place, of: "rows" };
 			return does(() =>
 				takes((now) =>
-					now.isAdding ? chosen.toggles(now, row) : chosen.only(now, row),
+					now.isAdding ? chosen.adds(now, row) : chosen.only(now, row),
 				),
 			);
 		}
