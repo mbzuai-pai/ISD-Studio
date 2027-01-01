@@ -65,6 +65,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         policy_gate(settings.snapshot),
         {**OPERATIONS, **jobs.operations},
         view_operations(partial(_sees_view, settings), sessions.ended),
+        carried=jobs.carried,
     )
     jobs.commands = commands
     upkeep = _Upkeep(projects, settings, sessions, commands, jobs)
@@ -224,14 +225,24 @@ class _Upkeep:
             self._failed.discard(project.uuid)
 
     def _keep(self, project: Project) -> None:
+        """Every step, whatever became of the ones before it."""
+        try:
+            self._end_follow(project)
+        finally:
+            try:
+                self._serve_externals(project)
+            finally:
+                self._jobs.keep(project)  # last: its folder and its queue can be slow
+
+    def _end_follow(self, project: Project) -> None:
         followed = project.store.snapshot().state.get("follow_agent")
         if followed and self._sessions.ended(project.uuid, followed):
             end_follow(project, followed)
+
+    def _serve_externals(self, project: Project) -> None:
         for session_id in self._settings.standing_externals(project.uuid):
             if not self._sessions.tokens.serves(session_id):
                 # under the lock of what ends the tokens of a project that was let go
                 with self._lock:
                     if self._projects.live(project.project_id) is project:
                         self._sessions.tokens.serve_external(session_id, project.uuid)
-        # last, so that a queue that cannot be had stops nothing of the above
-        self._jobs.keep(project)

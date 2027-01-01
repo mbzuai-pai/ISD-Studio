@@ -12,8 +12,9 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing, contextmanager, nullcontext, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -46,13 +47,33 @@ from test_project_routes import (  # noqa: F401
 )
 from test_workspace_preview import own_folders, previews  # noqa: F401
 
-from isd_studio import job_commands, jobs, probe_files, runtime, workspace
+from isd_studio import (
+    job_commands,
+    jobs,
+    probe_files,
+    project_routes,
+    runtime,
+    workspace,
+)
 from isd_studio.atlas import library
-from isd_studio.jobs import INTERRUPTED, NOT_STARTED, Commanded, JobContext, Jobs
+from isd_studio.jobs import (
+    INTERRUPTED,
+    NOT_STARTED,
+    Commanded,
+    CommandReused,
+    JobContext,
+    Jobs,
+    Note,
+)
+from isd_studio.policy.state import SettingsStore
 from isd_studio.providers import resources
 from isd_studio.workspace import reader
+from isd_studio.workspace.answering import Unanswered
+from isd_studio.workspace.commands import Commands
+from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.runs import RunOver, Runs
+from isd_studio.workspace.store import StoreReadOnly
 from isd_studio.workspace.words import say
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.commands import Command
@@ -934,3 +955,493 @@ def test_the_run_of_a_look_up_names_the_dictionary(
         pin.uri for pin in Runs(lab.project).read(run_ref.rsplit("/", 1)[1]).models
     ]
     assert models[-1] == f"isd:sae/{sae}?v={library.dictionary(sae).revision}"
+
+
+# A queue that cannot be written while a job is at work ------------------------------------
+
+
+def a_queue(tmp_path: Path, worker: Worker) -> Jobs:
+    return Jobs(tmp_path / "jobs.sqlite3", {"models.predict": worker})
+
+
+def test_a_job_whose_start_cannot_be_written_waits_and_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = Worker()
+    queue = a_queue(tmp_path, worker)
+    full = Full(monkeypatch)
+    job = queue.hold("models.predict", PREDICT, "cpu")
+    full.on = True
+    queue.release(job)
+    time.sleep(0.5)
+    assert queue.get(job)["status"] == "queued" and worker.ran == []
+    full.on = False
+    until(lambda: queue.get(job)["status"] == "succeeded")
+    assert len(worker.ran) == 1
+    queue.close()
+
+
+class Filling(Worker):
+    """One whose disk is full by the time it has computed."""
+
+    def __init__(self, full: Full) -> None:
+        super().__init__()
+        self.full = full
+
+    def __call__(self, parameters: dict[str, Any], context: JobContext) -> Any:
+        result = super().__call__(parameters, context)
+        self.full.on = True
+        return result
+
+
+def test_what_a_job_computed_is_kept_until_it_can_be_written(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, project = service
+    full = Full(monkeypatch)
+    worker = Filling(full)
+    bench = bench_of_one(service, tmp_path, worker)
+    until(lambda: full.on)
+    time.sleep(0.5)
+    assert bench.queue.get(1)["status"] == "running"
+    bench.queue.cancel(1)  # it has ended: this changes nothing, and writes nothing
+    full.on = False
+    until(lambda: bench.queue.commanded(1).recorded)  # type: ignore[union-attr]
+    job = bench.queue.get(1)
+    assert (job["status"], job["result"]) == ("succeeded", {"predictions": 1})
+    assert Runs(project).read(Runs(project).ids()[0]).status == "succeeded"
+    bench.close()
+
+
+def test_a_job_that_waits_to_be_written_does_not_hold_up_a_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = Full(monkeypatch)
+    queue = a_queue(tmp_path, Filling(full))
+    job = queue.submit("models.predict", PREDICT, "cpu")["id"]
+    until(lambda: full.on)
+    stop = threading.Thread(target=queue.close, daemon=True)
+    stop.start()
+    stop.join(5)
+    stopped = not stop.is_alive()
+    full.on = False
+    assert stopped
+    assert queue.get(int(str(job)))["status"] == "running"  # interrupted, at a restart
+
+
+def test_progress_that_cannot_be_written_ends_no_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = Full(monkeypatch)
+
+    class Reports(Worker):
+        def __call__(self, parameters: dict[str, Any], context: JobContext) -> Any:
+            full.on = True
+            context.progress(0.5, "half")
+            full.on = False
+            return super().__call__(parameters, context)
+
+    queue = a_queue(tmp_path, Reports())
+    job = int(str(queue.submit("models.predict", PREDICT, "cpu")["id"]))
+    until(lambda: queue.get(job)["status"] not in ("queued", "running"))
+    assert queue.get(job)["status"] == "succeeded"
+    queue.close()
+
+
+def test_a_cancel_that_cannot_be_written_is_said_so_and_cancels_nothing(
+    lab: Lab, worker: Worker
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+    assert worker.started.wait(10)
+    path = runtime.app.state.jobs.path
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TRIGGER full BEFORE INSERT ON job_notes "
+            "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+        )
+    status, said = lab.person(command("jobs.cancel", ref))
+    assert (status, said["error"]["code"]) == (503, "unavailable")
+    assert said["error"]["message"] == say("job_cancel_busy")
+    worker.go.set()
+    lab.finished(number_of(ref))
+    assert lab.job(number_of(ref))["status"] == "succeeded"  # it was never told
+    assert "jobs.cancel" not in [op for op, _, _ in lab.revisions()]
+
+
+@pytest.mark.parametrize("read", ["submitter", "get", "cancel_noted"])
+def test_a_busy_queue_under_a_cancel_is_said_of_the_cancel(
+    read: str, lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+
+    def busy(*args: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Jobs, read, busy)
+    status, said = lab.person(command("jobs.cancel", ref))
+    assert (status, said["error"]["message"]) == (503, say("job_cancel_busy"))
+
+
+def test_nobody_is_asked_about_a_cancel_of_a_job_that_has_ended(
+    lab: Lab, worker: Worker
+) -> None:
+    ref = lab.person(submit())[1]["refs"][0]["uri"]  # not the agent's own
+    lab.finished(number_of(ref))
+    status, said = lab.agent(command("jobs.cancel", ref))
+    assert (status, said["status"], said["rev"]) == (200, "applied", None)
+    assert [op for op, _, _ in lab.revisions()] == ["jobs.submit", "jobs.finish"]
+
+
+def test_a_cancel_that_is_stored_as_it_is_made_leaves_no_note(
+    service: tuple[Projects, Project], tmp_path: Path
+) -> None:
+    _, project = service
+    worker = Worker()
+    worker.go.clear()
+    bench = bench_of_one(service, tmp_path, worker)
+    sent = command("jobs.cancel", f"isd://{project.uuid}/job/1")
+    assert bench.send(project, sent).result.rev is not None
+    assert bench.queue.notes(project.uuid) == []  # no upkeep runs in a Bench
+    worker.go.set()
+    bench.close()
+
+
+# One command ID ---------------------------------------------------------------------------
+
+
+def test_the_queue_holds_one_thing_under_a_command_id(tmp_path: Path) -> None:
+    worker = Worker()
+    worker.go.clear()
+    queue = a_queue(tmp_path, worker)
+    job = queue.hold(
+        "models.predict", PREDICT, "cpu", 1, commanded=Commanded("u", "c", "d", "{}")
+    )
+    queue.sweep()  # ends no job that is still held
+    assert queue.get(job)["status"] == "queued"
+    queue.release(job)
+    other = queue.hold("models.predict", PREDICT, "cpu", 1)
+    queue.release(other)
+    note = Note("u", "c2", "x", lambda: None, lambda live: "{}")
+    assert queue.cancel_noted(other, note) == "{}"
+    for reused in (
+        replace(note, digest="y"),  # the ID of a cancel, with another body
+        replace(note, command="c"),  # the ID of a job
+        replace(note, command="c3", stored=lambda: "y"),  # of a stored command
+    ):
+        with pytest.raises(CommandReused):
+            queue.cancel_noted(job, reused)
+    with pytest.raises(CommandReused):
+        queue.hold(
+            "models.predict",
+            PREDICT,
+            "cpu",
+            1,
+            commanded=Commanded("u", "c2", "d", "{}"),
+        )
+    # and one that the project has already is carried out no second time
+    assert queue.cancel_noted(job, replace(note, command="c4", stored=lambda: "x")) is (
+        None
+    )
+    assert queue.get(job)["status"] == "running"
+    worker.go.set()
+    queue.close()
+
+
+def both_at_once(
+    monkeypatch: pytest.MonkeyPatch, waits: Callable[[Note, int], bool]
+) -> threading.Event:
+    """Two cancels are let past the look for their ID before either is carried out, and
+    the one that ``waits`` names is carried out once the event is set."""
+    both, turn = threading.Barrier(2, timeout=10), threading.Event()
+    cancel_noted = Jobs.cancel_noted
+    arrived: list[None] = []
+
+    def held(self: Jobs, job_id: int, note: Note) -> str | None:
+        arrived.append(None)
+        order = len(arrived)
+        both.wait()
+        if waits(note, order):
+            assert turn.wait(20)
+        return cancel_noted(self, job_id, note)
+
+    monkeypatch.setattr(Jobs, "cancel_noted", held)
+    return turn
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["stored", "not yet stored"])
+def test_one_id_sent_for_two_jobs_at_once_cancels_one(
+    busy: bool, lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    refs = [lab.person(submit())[1]["refs"][0]["uri"] for _ in range(2)]
+    first = command("jobs.cancel", refs[0])
+    second = {**command("jobs.cancel", refs[1]), "id": first["id"]}
+    turn = both_at_once(monkeypatch, lambda note, order: order == 2)
+    held = another_write(lab.project) if busy else nullcontext()
+    with held, ThreadPoolExecutor(2) as pool:
+        sent = [pool.submit(lab.person, body) for body in (first, second)]
+        wait(sent, timeout=20, return_when=FIRST_COMPLETED)
+        turn.set()
+        answers = [each.result(20)[1] for each in sent]
+    assert sorted(a["status"] for a in answers) == ["applied", "rejected"]
+    (refused_,) = [a for a in answers if a["status"] == "rejected"]
+    assert refused_["error"]["message"] == say("command_id_reused")
+    states = [lab.job(number_of(ref))["message"] for ref in refs]
+    assert states.count("Cancellation requested") == 1
+    until(lambda: "jobs.cancel" in [op for op, _, _ in lab.revisions()], 30)
+    assert [op for op, _, _ in lab.revisions()].count("jobs.cancel") == 1
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["stored", "not yet stored"])
+def test_another_senders_cancel_of_the_same_id_is_not_answered_for_it(
+    busy: bool, lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    lab.grant("models.predict")
+    ref = lab.agent(submit())[1]["refs"][0]["uri"]  # its own, to cancel unasked
+    assert worker.started.wait(10)
+    sent = command("jobs.cancel", ref)
+    turn = both_at_once(monkeypatch, lambda note, order: '"agent"' in note.text(False))
+    held = another_write(lab.project) if busy else nullcontext()
+    with held, ThreadPoolExecutor(2) as pool:
+        person = pool.submit(lab.person, sent)
+        agent = pool.submit(lab.agent, sent)
+        assert person.result(20)[1]["status"] == "applied"
+        turn.set()
+        status, said = agent.result(20)
+    assert (status, said["error"]["message"]) == (422, say("command_id_reused"))
+
+
+def test_an_id_of_a_cancel_that_is_not_stored_yet_is_the_cancels(
+    lab: Lab, worker: Worker
+) -> None:
+    worker.go.clear()
+    refs = [lab.person(submit())[1]["refs"][0]["uri"] for _ in range(2)]
+    first = command("jobs.cancel", refs[1])
+    path = f"{lab.commands}/{first['id']}"
+    with another_write(lab.project):
+        assert lab.person(first)[1]["rev"] is None
+        again = lab.person(first)[1]
+        assert (again["replayed"], again["rev"]) == (True, None)
+        assert lab.window.person("GET", path)["status"] == "applied"
+        assert lab.window.ask(lab.token, "GET", path)[0] == 404  # not the session's
+        for other in (
+            lab.person({**command("jobs.cancel", refs[0]), "id": first["id"]}),
+            lab.agent(first),
+        ):
+            assert other[1]["error"]["message"] == say("command_id_reused")
+        assert lab.job(number_of(refs[0]))["message"] == ""
+    until(lambda: "jobs.cancel" in [op for op, _, _ in lab.revisions()], 30)
+    assert lab.person(first)[1]["rev"] is not None
+    assert lab.project.store.command(first["id"]).status == "applied"  # type: ignore[union-attr]
+
+
+def test_a_cancel_sent_again_after_a_stop_keeps_its_revision(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, project = service
+    worker = Worker()
+    worker.go.clear()
+    first = Bench(tmp_path / "data", projects, worker)
+    ref = first.send(project, submit()).result.refs[0].uri
+    assert worker.started.wait(10)
+    sent = command("jobs.cancel", ref)
+    with monkeypatch.context() as patched:
+        patched.setattr(Commands, "store_done", _killed)  # stopped before it stored
+        with pytest.raises(Kill):
+            first.send(project, sent)
+    first.queue.give_up()
+    first.close()
+    monkeypatch.setattr(jobs, "_owner_alive", lambda pid: False)
+    second = Bench(tmp_path / "data", projects, Worker())
+    again = second.send(project, sent).result
+    assert (again.status, again.replayed, again.rev) == ("applied", True, None)
+    second.jobs.keep(project)
+    assert _revisions(project) == ["jobs.submit", "jobs.cancel", "jobs.finish"]
+    assert second.queue.notes(project.uuid) == []  # forgotten once it is stored
+    assert second.send(project, sent).result.rev is not None
+    second.close()
+
+
+def test_a_cancel_of_two_jobs_is_refused_before_either_is_looked_up(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    refs = [lab.person(submit())[1]["refs"][0]["uri"] for _ in range(2)]
+    seen: list[int] = []
+    get = Jobs.get
+
+    def noted(self: Jobs, job_id: int) -> Any:
+        seen.append(job_id)
+        return get(self, job_id)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Jobs, "get", noted)
+        status, said = lab.person(command("jobs.cancel", *refs))
+    assert (status, said["error"]["message"]) == (422, say("job_cancel_one"))
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        Unanswered("folder_not_answering", Path("p"), 5),
+        StoreReadOnly("closed", "closed", folder=Path("p")),
+    ],
+    ids=["unanswered", "closed"],
+)
+def test_a_project_that_cannot_be_read_under_a_cancel_keeps_the_id_free(
+    raised: Exception, lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+    sent = command("jobs.cancel", ref)
+
+    def cannot(self: Jobs, job_id: int, note: Note) -> str | None:
+        raise raised
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Jobs, "cancel_noted", cannot)
+        status, said = lab.person(sent)
+    assert (status, said["error"]["code"]) != (409, "conflict")
+    assert lab.project.store.command(sent["id"]) is None
+    assert lab.person(sent)[1]["status"] == "applied"
+
+
+@pytest.mark.parametrize("route", ["command", "version 1"])
+def test_a_job_that_ends_just_before_its_cancel_makes_no_cancel_revision(
+    route: str, lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+    assert worker.started.wait(10)
+    cancel_noted = Jobs.cancel_noted
+
+    def late(self: Jobs, job_id: int, note: Note) -> str | None:
+        worker.go.set()
+        lab.finished(job_id)
+        return cancel_noted(self, job_id, note)
+
+    monkeypatch.setattr(Jobs, "cancel_noted", late)
+    if route == "command":
+        status, said = lab.person(command("jobs.cancel", ref))
+        assert (status, said["status"], said["rev"]) == (200, "applied", None)
+    else:
+        lab.window.person("POST", f"/jobs/{number_of(ref)}/cancel")
+        runtime.app.state.project_jobs.keep(lab.project)
+    assert [op for op, _, _ in lab.revisions()] == ["jobs.submit", "jobs.finish"]
+    assert lab.job(number_of(ref))["status"] == "succeeded"
+
+
+def test_a_note_that_cannot_be_read_stops_nothing(
+    service: tuple[Projects, Project], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, project = service
+    worker = Worker()
+    worker.go.clear()
+    bench = bench_of_one(service, tmp_path, worker)
+    with closing(sqlite3.connect(bench.queue.path)) as db, db:  # of a newer Studio
+        db.execute(
+            "INSERT INTO job_notes VALUES (?, ?, 'x', '{\"new\": 1}')",
+            (project.uuid, new_ulid()),
+        )
+    with caplog.at_level(logging.WARNING, "isd_studio.job_commands"):
+        worker.go.set()
+        until(lambda: bench.queue.commanded(1).recorded)  # type: ignore[union-attr]
+        bench.jobs.keep(project)
+        bench.jobs.keep(project)
+    assert _revisions(project) == ["jobs.submit", "jobs.finish"]
+    assert len([r for r in caplog.records if "cannot be read" in r.getMessage()]) == 1
+    assert len(bench.queue.notes(project.uuid)) == 1  # left as it is
+    bench.close()
+
+
+# The upkeep and the locks -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broken", ["follow", "external sessions"])
+def test_an_upkeep_step_that_fails_stops_none_of_the_others(
+    broken: str,
+    desktop: None,
+    worker: Worker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looked_at_often(monkeypatch)
+
+    def fails(*args: object) -> None:
+        raise OSError("The settings cannot be read")
+
+    if broken == "follow":
+        monkeypatch.setattr(project_routes._Upkeep, "_end_follow", fails)
+    else:
+        monkeypatch.setattr(SettingsStore, "standing_externals", fails)
+    finish = Runs.finish
+    tried: list[bool] = []
+
+    def busy_once(self: Runs, *args: Any, **kwargs: Any) -> Any:
+        if not tried:
+            tried.append(True)
+            raise OSError("The folder is busy")
+        return finish(self, *args, **kwargs)
+
+    monkeypatch.setattr(Runs, "finish", busy_once)
+    with window() as ask:
+        lab = Lab(ask)
+        job = number_of(lab.person(submit())[1]["refs"][0]["uri"])
+        lab.finished(job)  # the upkeep records it, whatever else it could not do
+        assert tried
+
+
+def test_a_probe_is_read_while_the_project_takes_writes(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = a_probe(lab)
+    reading, read_on = threading.Event(), threading.Event()
+    content = reader.Reader.content
+
+    def slow(self: reader.Reader, name: str, limit: int) -> bytes | None:
+        if name == "probe.json":
+            reading.set()
+            read_on.wait(20)
+        return content(self, name, limit)
+
+    monkeypatch.setattr(reader.Reader, "content", slow)
+    with ThreadPoolExecutor(1) as pool:
+        sent = pool.submit(lab.person, apply(probe))
+        assert reading.wait(10)
+        try:
+            with lab.project.store.transaction(
+                {"kind": "person"}, "test.meanwhile", wait=3
+            ):
+                pass
+        finally:
+            read_on.set()
+        assert sent.result(20)[1]["status"] == "applied"
+
+
+def test_the_pause_between_tries_stops_growing(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, project = service
+    worker = Worker()
+    worker.go.clear()
+    tries: list[None] = []
+    now = [0.0]
+
+    def never(self: Runs, *args: Any, **kwargs: Any) -> Any:
+        tries.append(None)
+        raise OSError("The run record is damaged")
+
+    monkeypatch.setattr(Runs, "finish", never)
+    bench = bench_of_one(service, tmp_path, worker)
+    bench.jobs.clock = lambda: now[0]
+    worker.go.set()
+    until(lambda: bool(tries))
+    for _ in range(14):
+        now[0] += job_commands._LONGEST_PAUSE
+        before = len(tries)
+        bench.jobs.keep(project)
+        assert len(tries) == before + 1
+    bench.close()

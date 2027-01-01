@@ -500,6 +500,9 @@ SENTENCES: Final[dict[str, str]] = {
     "targets. Nothing was run.",
     "job_queue_busy": "Studio's list of jobs could not be read or written. Nothing was "
     "run. Try again.",
+    "job_cancel_busy": "Studio's list of jobs could not be read or written, so the job "
+    "was not cancelled. Try again.",
+    "job_cancel_one": "A cancel names one job. Nothing was cancelled.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",

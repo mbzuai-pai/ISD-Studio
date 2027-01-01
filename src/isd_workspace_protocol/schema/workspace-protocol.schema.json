@@ -1942,7 +1942,7 @@
               "type": "null"
             }
           ],
-          "description": "The revision the command made, when it made one."
+          "description": "The revision the command made, when it made one. Null also where it is not stored\nyet, as a cancel that did not wait for the project's writes can be: send the same ID\nagain, or read the job."
         },
         "refs": {
           "description": "The resources it made or changed, pinned.",

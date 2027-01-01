@@ -22,7 +22,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -32,10 +32,18 @@ from pydantic import BaseModel, Field, JsonValue, PrivateAttr, ValidationError
 
 from isd_studio.atlas import library
 from isd_studio.job_inputs import parsed
-from isd_studio.jobs import WAIT, Commanded, CommandedJob, CommandReused, Jobs
+from isd_studio.jobs import (
+    WAIT,
+    Commanded,
+    CommandedJob,
+    CommandReused,
+    Jobs,
+    Note,
+)
 from isd_studio.jobs_api import select_device
 from isd_studio.probe_files import Unread, probe_bytes
 from isd_studio.providers import resources, riboloop
+from isd_studio.workspace.answering import Unanswered
 from isd_studio.workspace.commands import (
     Affected,
     Commands,
@@ -44,6 +52,7 @@ from isd_studio.workspace.commands import (
     Operation,
     Plan,
     Refused,
+    Reused,
     Sent,
     carried_out,
 )
@@ -52,7 +61,12 @@ from isd_studio.workspace.jobscope import CURRENT, JobScope
 from isd_studio.workspace.projects import Project, ProjectMissing, Projects
 from isd_studio.workspace.registry import UnknownProject
 from isd_studio.workspace.runs import ModelPin, Pin, Run, RunOver, Runs
-from isd_studio.workspace.store import JOBS_FINISH, Maker, Transaction
+from isd_studio.workspace.store import (
+    JOBS_FINISH,
+    Maker,
+    StoreError,
+    Transaction,
+)
 from isd_studio.workspace.versions import details_revision
 from isd_studio.workspace.words import say
 from isd_workspace_protocol import Actor
@@ -86,6 +100,9 @@ MOST: Final = 1000
 # between tries to record an end that cannot be recorded: the first pause, and the longest
 _PAUSE: Final = 2.0
 _LONGEST_PAUSE: Final = 600.0
+_NOT_CANCELLED: Final = "job_cancel_busy"  # what a cancel says of a busy queue
+# a look that only spares work: what it misses is found under the queue's lock
+_GLANCE: Final = 0.5
 
 
 @dataclass(frozen=True)
@@ -120,7 +137,7 @@ class _Gone(RuntimeError):
 
 
 @contextmanager
-def _queue_at_hand() -> Iterator[None]:
+def _queue_at_hand(sentence: str = "job_queue_busy") -> Iterator[None]:
     """Round what a command asks of the queue: a short wait for its database, and one that
     cannot be had is said so, and is no fault of the project's."""
     token = WAIT.set(_SOON)
@@ -128,7 +145,7 @@ def _queue_at_hand() -> Iterator[None]:
         yield
     except (sqlite3.Error, OSError) as exc:
         log.warning("The list of jobs could not be had", exc_info=True)
-        raise Refused("unavailable", say("job_queue_busy")) from exc
+        raise Refused("unavailable", say(sentence)) from exc
     finally:
         WAIT.reset(token)
 
@@ -143,6 +160,7 @@ class ProjectJobs:
         self.clock = time.monotonic
         # by job whose end could not be recorded: when to try again, the pause and why
         self._late: dict[int, tuple[float, float, str]] = {}
+        self._unread: set[tuple[str, str]] = set()  # notes that are said to be unread
         queue.running = self.running
         queue.ended = self.ended
         self.operations: Mapping[str, Operation] = {
@@ -158,9 +176,10 @@ class ProjectJobs:
             ),
             "jobs.cancel": Operation(
                 _Cancel,
-                self._find_job,
+                self._find_cancelled,
                 self._check_cancel,
                 self._cancel,
+                prepare=self._prepare_cancel,
                 at_once=self._cancel_at_once,
             ),
         }
@@ -275,7 +294,8 @@ class ProjectJobs:
         if len(ref.path) != 1:
             raise Refused("invalid", say("job_inputs"))
         if ref.kind == "job":
-            return self._find_job(tx, ref)
+            with _queue_at_hand():
+                return self._find_job(tx, ref)
         if ref.kind not in ("dataset", "artifact"):
             raise Refused("invalid", say("job_inputs"))
         number = ref.path[0].id
@@ -359,7 +379,7 @@ class ProjectJobs:
                 commanded=commanded,
             )
         except CommandReused as exc:
-            raise Refused("invalid", say("command_id_reused")) from exc
+            raise Reused() from exc
         except RuntimeError as exc:
             raise Refused("unavailable", str(exc)) from exc
         tx.undo(lambda: self.queue.drop(job_id))
@@ -383,8 +403,8 @@ class ProjectJobs:
 
     # jobs.cancel -----------------------------------------------------------------------
 
-    @_queue_at_hand()
     def _find_job(self, tx: Transaction, ref: ParsedRef) -> Found | None:
+        """A job that a command names, looked up within :func:`_queue_at_hand`."""
         if len(ref.path) != 1 or ref.kind != "job":
             raise Refused("invalid", say("job_inputs"))
         assert ref.project is not None
@@ -397,7 +417,21 @@ class ProjectJobs:
         actor = who.model_dump(exclude_none=True)
         return Found(None, Maker(actor, 0, "jobs.submit", None))
 
-    @_queue_at_hand()
+    def _prepare_cancel(
+        self,
+        project: Project,
+        sent: Sent,
+        args: _Cancel,
+        targets: tuple[ParsedRef, ...],
+    ) -> None:
+        if len(targets) != 1:  # refused before any of them is looked up
+            raise Refused("invalid", say("job_cancel_one"))
+
+    @_queue_at_hand(_NOT_CANCELLED)
+    def _find_cancelled(self, tx: Transaction, ref: ParsedRef) -> Found | None:
+        return self._find_job(tx, ref)
+
+    @_queue_at_hand(_NOT_CANCELLED)
     def _check_cancel(
         self,
         tx: Transaction,
@@ -405,14 +439,12 @@ class ProjectJobs:
         targets: tuple[ParsedRef, ...],
         affected: tuple[Affected, ...],
     ) -> Plan | None:
-        if len(targets) != 1:
-            raise Refused("invalid", say("job_inputs"))
         job_id = int(targets[0].path[0].id)
         if self.queue.get(job_id)["status"] not in ("queued", "running"):
             return None
         return Plan(say("job_cancel", job=job_id), {})
 
-    @_queue_at_hand()
+    @_queue_at_hand(_NOT_CANCELLED)
     def _cancel(
         self,
         tx: Transaction,
@@ -431,18 +463,59 @@ class ProjectJobs:
         tx.changed(uri)
         return [ResourceRef(uri=uri)]
 
-    @_queue_at_hand()
+    @_queue_at_hand(_NOT_CANCELLED)
     def _cancel_at_once(
         self, project: Project, done: Done, targets: tuple[ParsedRef, ...]
-    ) -> Callable[[], None]:
+    ) -> tuple[Done, Callable[[], None]] | None:
         """Cancel in the queue, which keeps what the project is to store until it is."""
-        job_id = int(targets[0].path[0].id)
-        note = (project.uuid, done.command, json.dumps(asdict(done)))
+
+        def stored() -> str | None:
+            found = project.store.command(done.command)
+            return None if found is None else found.digest
+
+        def text(live: bool) -> str:
+            # a job that had ended is not changed, and makes no revision
+            return json.dumps(asdict(done if live else replace(done, changed=[])))
+
+        note = Note(project.uuid, done.command, done.digest, stored, text)
         try:
-            self.queue.cancel(job_id, note=note)
+            kept = self.queue.cancel_noted(int(targets[0].path[0].id), note)
+        except CommandReused as exc:
+            raise Reused() from exc
+        except (StoreError, Unanswered):
+            raise  # of the project, which the engine answers for
         except RuntimeError as exc:
             raise Refused("conflict", str(exc)) from exc
-        return partial(self._forget_note, project.uuid, done.command)
+        if kept is None:
+            return None
+        before = self._read_note(project.uuid, done.command, kept)
+        if before is None:
+            raise Refused("unavailable", say(_NOT_CANCELLED))
+        return before, partial(self._forget_note, project.uuid, done.command)
+
+    def carried(self, project: Project, command_id: str) -> Done | None:
+        """What was carried out under a command's ID and its project has yet to store.
+        A queue that cannot be read says nothing here: a command that needs the queue is
+        told by what it does with it."""
+        token = WAIT.set(_GLANCE)
+        try:
+            note = self.queue.note(project.uuid, command_id)
+        except (sqlite3.Error, OSError):
+            return None
+        finally:
+            WAIT.reset(token)
+        return None if note is None else self._read_note(project.uuid, command_id, note)
+
+    def _read_note(self, uuid: str, command: str, note: str) -> Done | None:
+        """A note of the queue's, or None for one that this Studio cannot read, as a newer
+        one may leave: it is said once and left as it is."""
+        try:
+            return Done(**json.loads(note))
+        except (ValueError, TypeError):
+            if (uuid, command) not in self._unread:
+                self._unread.add((uuid, command))
+                log.warning("What was kept of command %s cannot be read", command)
+            return None
 
     def _forget_note(self, uuid: str, command: str) -> None:
         try:
@@ -456,8 +529,10 @@ class ProjectJobs:
     def _store_done(self, project: Project) -> None:
         """Store in a project what was carried out for it and is not stored there yet."""
         for command, note in self.queue.notes(project.uuid):
-            self.commands.store_done(project, Done(**json.loads(note)))
-            self.queue.forget_note(project.uuid, command)
+            done = self._read_note(project.uuid, command, note)
+            if done is not None:
+                self.commands.store_done(project, done)
+                self.queue.forget_note(project.uuid, command)
 
     def _job_here(self, uuid: str, job_id: int) -> dict[str, Any] | None:
         """A job of the project of ``uuid``, or None."""
@@ -641,7 +716,7 @@ class ProjectJobs:
         whatever has become of its project, which is told later. None for any other job.
         """
         try:
-            with _queue_at_hand():
+            with _queue_at_hand(_NOT_CANCELLED):
                 kept = self.queue.commanded(job_id)
                 if kept is None:
                     return None
@@ -654,8 +729,16 @@ class ProjectJobs:
                         targets=[Target(uri=uri)],
                     )
                     done = carried_out(command, actor, changed=True)
-                    note = (kept.project, command.id, json.dumps(asdict(done)))
-                    self.queue.cancel(job_id, note=note)
+
+                    def text(live: bool) -> str:
+                        kept_as = done if live else replace(done, changed=[])
+                        return json.dumps(asdict(kept_as))
+
+                    # a new ID, which no project has anything under
+                    note = Note(
+                        kept.project, command.id, done.digest, lambda: None, text
+                    )
+                    self.queue.cancel_noted(job_id, note)
                 return self.queue.get(job_id)
         except Refused as exc:
             raise HTTPException(503, detail=exc.message) from exc

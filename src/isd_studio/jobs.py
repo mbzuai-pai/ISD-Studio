@@ -9,7 +9,13 @@ import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextlib import (
+    AbstractContextManager,
+    closing,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,7 +155,25 @@ class CommandedJob(Commanded):
 
 
 class CommandReused(ValueError):
-    """The command ID asked for a job already, with another body or for another."""
+    """The command ID was used already, with another body or by another."""
+
+
+@dataclass(frozen=True)
+class Note:
+    """A command that the queue carries out alone, and what is kept of it until its
+    project has stored it (ADR 0023)."""
+
+    project: str  # its UUID
+    command: str
+    digest: str  # of what was sent
+    stored: Callable[[], str | None]  # the digest of what the project has under the ID
+    text: Callable[[bool], str]  # what is to be stored: was anything left to do?
+
+
+_CANCEL: Final = (
+    "UPDATE jobs SET message='Cancellation requested',"
+    "status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END WHERE id=?"
+)
 
 
 class Jobs:
@@ -166,6 +190,8 @@ class Jobs:
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
         self._given_up: set[int] = set()  # these record nothing more of themselves
+        self._over: set[int] = set()  # these have ended, and their row may not say so
+        self._closing = threading.Event()
         # by job: what a held job is to run, until it is released to the worker
         self._held: dict[int, tuple[str, dict[str, JsonValue], JobContext]] = {}
         self._closed = False
@@ -205,8 +231,8 @@ class Jobs:
                 BEGIN DELETE FROM job_commands WHERE job_id = OLD.id; END""")
             # A command that was carried out here and that its project has yet to store.
             db.execute("""CREATE TABLE IF NOT EXISTS job_notes (
-                project TEXT NOT NULL, command TEXT NOT NULL, note TEXT NOT NULL,
-                PRIMARY KEY (project, command))""")
+                project TEXT NOT NULL, command TEXT NOT NULL, digest TEXT NOT NULL,
+                note TEXT NOT NULL, PRIMARY KEY (project, command))""")
         self.sweep()
 
     def sweep(self) -> None:
@@ -379,6 +405,12 @@ class Jobs:
             with self._db() as db:
                 job_id = None
                 if commanded is not None:
+                    noted = db.execute(
+                        "SELECT 1 FROM job_notes WHERE project=? AND command=?",
+                        (commanded.project, commanded.command),
+                    ).fetchone()
+                    if noted is not None:
+                        raise CommandReused(commanded.command)
                     earlier = db.execute(
                         """SELECT job_id, digest, released, kind, session
                         FROM job_commands LEFT JOIN job_submitters USING (job_id)
@@ -444,7 +476,8 @@ class Jobs:
                         )
 
             def report(fraction: float, message: str) -> None:
-                with self._db() as db:
+                # progress that cannot be written is dropped: it ends no job
+                with suppress(sqlite3.Error, OSError), self._db() as db:
                     db.execute(
                         "UPDATE jobs SET progress=?,message=? WHERE id=? AND status='running'",
                         (fraction, message, job_id),
@@ -549,6 +582,15 @@ class Jobs:
             ).fetchall()
         return [(row[0], row[1]) for row in rows]
 
+    def note(self, project: str, command: str) -> str | None:
+        """What was carried out under a command's ID and is yet to be stored."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT note FROM job_notes WHERE project=? AND command=?",
+                (project, command),
+            ).fetchone()
+        return None if row is None else str(row[0])
+
     def forget_note(self, project: str, command: str) -> None:
         with self._db() as db:
             db.execute(
@@ -572,6 +614,34 @@ class Jobs:
                     (why, job_id),
                 )
 
+    def _written(
+        self, job_id: int, write: Callable[[sqlite3.Connection], object]
+    ) -> bool:
+        """Write what becomes of a job, waiting for as long as the queue cannot be
+        written, as on a full or busy one: the worker keeps the job, and what it
+        computed, until it can. False where the queue closes, or the service gives the
+        job up, first."""
+        pause, said = 0.1, False
+        while True:
+            try:
+                with self._lock:
+                    if job_id in self._given_up:
+                        return False
+                    with self._db() as db:
+                        write(db)
+                return True
+            except (sqlite3.OperationalError, OSError):  # what can pass
+                if not said:
+                    logging.getLogger(__name__).warning(
+                        "Job %d waits until the list of jobs can be written",
+                        job_id,
+                        exc_info=True,
+                    )
+                    said = True
+                if self._closing.wait(pause):
+                    return False
+                pause = min(2 * pause, 5.0)
+
     def _run(
         self,
         job_id: int,
@@ -581,10 +651,22 @@ class Jobs:
     ) -> None:
         result = error = None
         status = "succeeded"
+
+        def start(db: sqlite3.Connection) -> None:
+            ctx.checkpoint()
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+
+        def end(db: sqlite3.Connection) -> None:
+            db.execute(
+                """UPDATE jobs SET status=?,result=?,error=?,
+                progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END
+                WHERE id=?""",
+                (status, result, error, status, job_id),
+            )
+
         try:
-            with self._lock, self._db() as db:
-                ctx.checkpoint()
-                db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+            if not self._written(job_id, start):
+                raise CancelledError
             with self.running(job_id):
                 result = json.dumps(handler(parameters, ctx), allow_nan=False)
         except CancelledError:
@@ -594,27 +676,25 @@ class Jobs:
             status, error = "failed", str(exc) or type(exc).__name__
         finally:
             with self._lock:
-                late = job_id in self._given_up
-                if late:
-                    logging.getLogger(__name__).warning(
-                        "Job %d ended after Studio had stopped, and stays recorded as "
-                        "interrupted",
-                        job_id,
-                    )
-                else:
-                    with self._db() as db:
-                        try:
-                            ctx.checkpoint()
-                        except CancelledError:
-                            status, result, error = "cancelled", None, None
-                        db.execute(
-                            """UPDATE jobs SET status=?,result=?,error=?,
-                            progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END
-                            WHERE id=?""",
-                            (status, result, error, status, job_id),
+                try:
+                    ctx.checkpoint()
+                except CancelledError:
+                    status, result, error = "cancelled", None, None
+                self._over.add(job_id)  # a cancel from here on is too late
+            written = False
+            try:
+                written = self._written(job_id, end)
+            finally:  # whatever the write raised, nothing holds the job now
+                with self._lock:
+                    if job_id in self._given_up:
+                        logging.getLogger(__name__).warning(
+                            "Job %d ended after Studio had stopped, and stays recorded "
+                            "as interrupted",
+                            job_id,
                         )
-                self._contexts.pop(job_id, None)
-            if not late:  # outside the lock: what records it takes the project's
+                    self._contexts.pop(job_id, None)
+                    self._over.discard(job_id)
+            if written:  # outside the lock: what records it takes the project's
                 self.tell_end(job_id)
 
     def check_cancel(self, job_id: int) -> None:
@@ -626,35 +706,64 @@ class Jobs:
                     "Cancel this job in the Studio runtime that submitted it"
                 )
 
-    def cancel(
-        self, job_id: int, *, note: tuple[str, str, str] | None = None
-    ) -> dict[str, JsonValue]:
-        """Cancel a job, if it has not ended. ``note`` is a project, a command's ID and
-        what its project is to store of it (:meth:`notes`); it is there before the job can
-        record its end."""
+    def _live(self, job_id: int) -> bool:
+        """Whether there is anything left of a job to cancel. Called under the lock."""
+        return (
+            job_id in self._contexts
+            and job_id not in self._over
+            and self.get(job_id)["status"] in ("queued", "running")
+        )
+
+    def cancel(self, job_id: int) -> dict[str, JsonValue]:
+        """Cancel a job, if it has not ended."""
         with self._turn():
             self.check_cancel(job_id)
-            ctx = self._contexts.get(job_id)
-            live = ctx is not None and self.get(job_id)["status"] in (
-                "queued",
-                "running",
-            )
-            if ctx is not None and live:
-                ctx.cancel()
-            with self._db() as db:
-                if live:
-                    db.execute(
-                        """UPDATE jobs SET message='Cancellation requested',
-                        status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END WHERE id=?""",
-                        (job_id,),
-                    )
-                if note is not None:
-                    db.execute(
-                        "INSERT OR IGNORE INTO job_notes(project, command, note) "
-                        "VALUES (?,?,?)",
-                        note,
-                    )
+            if self._live(job_id):
+                self._contexts[job_id].cancel()  # also where the row cannot say so
+                with self._db() as db:
+                    db.execute(_CANCEL, (job_id,))
         return self.get(job_id)
+
+    def cancel_noted(self, job_id: int, note: Note) -> str | None:
+        """Cancel a job for a command, and keep with that, in one write, what its project
+        is to store. A job is told only once that is written.
+
+        Returns what is kept under the command's ID, which for a command that is kept
+        already is what was kept then; None where the project has it. Raises
+        :class:`CommandReused` where the ID is another command's."""
+        with self._turn():
+            self.check_cancel(job_id)
+            live = self._live(job_id)
+            with self._db() as db:
+                of = (note.project, note.command)
+                kept = db.execute(
+                    "SELECT digest, note FROM job_notes WHERE project=? AND command=?",
+                    of,
+                ).fetchone()
+                job = db.execute(
+                    "SELECT 1 FROM job_commands WHERE project=? AND command=?", of
+                ).fetchone()
+                if job is not None or (kept and kept["digest"] != note.digest):
+                    raise CommandReused(note.command)
+                if kept is not None:
+                    return str(kept["note"])
+                # looked for after the note, which is forgotten only once it is stored
+                stored = note.stored()
+                if stored is not None:
+                    if stored != note.digest:
+                        raise CommandReused(note.command)
+                    return None
+                text = note.text(live)
+                db.execute(
+                    "INSERT INTO job_notes(project, command, digest, note) "
+                    "VALUES (?,?,?,?)",
+                    (*of, note.digest, text),
+                )
+                if live:
+                    db.execute(_CANCEL, (job_id,))
+            if live:
+                self._contexts[job_id].cancel()
+        return text
 
     def kill_processes(self) -> None:
         """Kill the programs that jobs are running, taking no lock and waiting for
@@ -664,6 +773,7 @@ class Jobs:
                 process.kill()
 
     def close(self) -> None:
+        self._closing.set()  # what waits to write gives up
         with self._lock:
             self._closed = True
             for ctx in self._contexts.values():
