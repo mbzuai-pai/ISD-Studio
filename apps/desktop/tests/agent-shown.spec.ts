@@ -133,6 +133,81 @@ test("a command that was allowed stands under the answer that let it run", () =>
 	expect(summary(again).at(-1)).toBe("Worked 15 s");
 });
 
+test("what a session says before the first message stands with the first turn", () => {
+	const early = (code: string, message: string): Told => [
+		"notice",
+		{ code, message },
+		null,
+		null,
+	];
+	const [first, second] = turns(
+		events(
+			early("runtime-config", "Your own servers are on."),
+			early("skills-not-loaded", "No skills."),
+			...begin,
+			ran("c1"),
+			ends(),
+			early("commands-left", "One is left."),
+			["input.sent", { message_id: "m2", text: "More" }, null, "t2"],
+			["turn.started", { preset: "project" }, null, "t2"],
+			early("commands-left", "Two are there."),
+		),
+	);
+	// What the person's own runtime brings along is for the settings.
+	expect(read(first)[0]).toBe("No skills.");
+	expect(JSON.stringify(first)).not.toContain("Two are there.");
+	expect(JSON.stringify(second)).toContain("Two are there.");
+	expect(JSON.stringify(first)).toContain("One is left.");
+	expect(JSON.stringify(second)).not.toMatch(/skills|left/);
+});
+
+test("of what a session says before the first message only what a person can use is told", () => {
+	const early = (kind: "notice" | "error", data: object): Told => [
+		kind,
+		data as NoticeData,
+		null,
+		null,
+	];
+	const starts = (server: string, status: string, why = "") =>
+		early("notice", {
+			code: "mcpServer/startupStatus/updated",
+			message: `MCP server ${server}: ${status}${why}`,
+			server,
+			status,
+		});
+	const again = (nothing_lost: boolean) =>
+		early("notice", {
+			code: "thread-started-again",
+			message: "Codex holds no record of this session's thread.",
+			nothing_lost,
+		});
+	const [turn] = turns(
+		events(
+			starts("isd", "starting"),
+			starts("blast", "starting"),
+			starts("isd", "ready"),
+			starts("blast", "failed", " (No such file)"),
+			early("error", { code: "unparseable-output", message: "Lost." }),
+			early("error", { code: "process-ended", message: "It ended." }),
+			again(true),
+			early("notice", { code: "warning", message: "Unknown model." }),
+			...begin,
+			ends(),
+		),
+	);
+	expect(turn.parts.map(line)).toEqual([
+		"MCP server blast: failed (No such file)",
+		"Lost.",
+		"The runtime says: Unknown model.",
+	]);
+	// What was lost before the turn has nothing to do with what the turn changed.
+	expect(turn.unheard).toBeUndefined();
+	const [anew] = turns(events(again(false), ...begin, ends()));
+	expect(anew.parts.map(line)).toEqual([
+		"The agent has nothing of what was said here before.",
+	]);
+});
+
 test("what was denied never counts as run", () => {
 	const [denied] = turns(recorded("request-denied"));
 	expect(read(denied)).toEqual([

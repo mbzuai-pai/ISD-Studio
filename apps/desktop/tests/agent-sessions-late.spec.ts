@@ -440,6 +440,161 @@ test("a closed session that somebody removes says so, and gives what is written 
 	await expect(turns(page)).toHaveCount(0);
 });
 
+test("one that somebody closes and removes says so to a message too, where its end has not been heard", async ({
+	page,
+}) => {
+	await open(page, { has: 1 });
+	await row(page, /Is this stem/).click();
+	await expect(turns(page)).toContainText("Is this stem conserved?");
+	await newSession(page);
+	await say(page, "Hello");
+	await expect(turns(page)).toContainText("You wrote: Hello");
+	await does(page, (sessions) => {
+		const one = sessions.of("session-2");
+		one.tells(false);
+		one.end();
+		sessions.remove("session-2");
+	});
+	await say(page, "Go on");
+	await expect(composer(page)).toContainText(
+		"This session is not in this project any more. You can still read it here.",
+	);
+	await expect(composer(page)).toContainText(
+		"Not sent: “Go on in a new session” takes your words along",
+	);
+	await expect(composer(page)).not.toContainText("no such session");
+	await expect(field(page)).toHaveText("Go on");
+	// What it told last changes nothing.
+	await does(page, (sessions) => sessions.of("session-2").tells(true));
+	await expect(row(page, /Hello/)).toContainText("removed");
+	await expect(composer(page)).toContainText("not in this project any more");
+	// Nor has it anything to do with another that is open.
+	await expect(row(page, /Is this stem/)).not.toContainText("removed");
+	await row(page, /Is this stem/).click();
+	await expect(turns(page)).toContainText("Is this stem conserved?");
+	await expect(composer(page)).not.toContainText("any more");
+});
+
+test("one that the service says it does not know is not said to be removed while its list has it", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Hello");
+	await expect(turns(page)).toContainText("You wrote: Hello");
+	await does(page, (sessions) => {
+		const one = sessions.of("session-1");
+		one.tells(false);
+		one.end();
+		const { resumeSession } = sessions.routes;
+		Object.assign(sessions.routes, {
+			resumeSession: async () => {
+				Object.assign(sessions.routes, { resumeSession });
+				throw {
+					status: 404,
+					code: "unknown_session",
+					detail: "There is no such session.",
+				};
+			},
+		});
+	});
+	await say(page, "Go on");
+	await expect(composer(page)).toContainText(
+		"Not sent: the session was not opened again. There is no such session.",
+	);
+	await expect(composer(page)).not.toContainText("any more");
+	await does(page, (sessions) => sessions.of("session-1").tells(true));
+	await isClosedHere(page, /Hello/);
+	await field(page).press("Enter");
+	await expect(turns(page).last()).toContainText("You wrote: Go on");
+});
+
+test("one that runs is not said to be removed because its name was not kept and the list leaves it out", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Run touch one.txt");
+	await expect(card(page)).toContainText("Allow once");
+	await does(page, ({ routes }) => {
+		const { listSessions } = routes;
+		Object.assign(routes, {
+			listSessions: async (project: number) => {
+				const listed = await listSessions(project);
+				document.body.dataset.listed = "without it";
+				return listed.filter(({ session_id }) => session_id !== "session-1");
+			},
+			renameSession: async () => {
+				throw {
+					status: 404,
+					code: "unknown_session",
+					detail: "There is no such session.",
+				};
+			},
+		});
+	});
+	await row(page, /Run touch/).focus();
+	await page.keyboard.press("F2");
+	await page.keyboard.type("Stem");
+	await page.keyboard.press("Enter");
+	await expect(page.locator("body")).toHaveAttribute("data-listed", /./);
+	// What the window makes of the list comes right after it.
+	await expect(page.locator("[data-slot=name-field]")).toHaveCount(0);
+	await page.waitForTimeout(300);
+	await expect(card(page)).toContainText("Allow once");
+	await expect(composer(page)).not.toContainText("any more");
+});
+
+for (const [what, answers] of [
+	["fails", "fails"],
+	["came late, and a later one has it", "late"],
+] as const)
+	test(`a session is not said to be removed where the list ${what}`, async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Hello");
+		await expect(turns(page)).toContainText("You wrote: Hello");
+		await page.evaluate((answers) => {
+			const { sessions } = window.shellDev ?? {};
+			if (!sessions) throw new Error("no sessions");
+			const one = sessions.of("session-1");
+			one.tells(false);
+			one.end();
+			const { resumeSession, listSessions } = sessions.routes;
+			let asked = 0;
+			Object.assign(sessions.routes, {
+				resumeSession: async () => {
+					Object.assign(sessions.routes, {
+						resumeSession,
+						listSessions: async (project: number) => {
+							if (answers === "late" && ++asked > 1)
+								return listSessions(project);
+							await new Promise((go) => setTimeout(go, 600));
+							Object.assign(sessions, { hasAnswered: true });
+							if (answers === "late") return [];
+							throw { status: 503, code: null, detail: "Not now." };
+						},
+					});
+					throw {
+						status: 404,
+						code: "unknown_session",
+						detail: "There is no such session.",
+					};
+				},
+			});
+		}, answers);
+		await field(page).fill("Go on");
+		await field(page).press("Enter");
+		if (answers === "late") await comesBack(page);
+		await page.waitForFunction(
+			() => "hasAnswered" in (window.shellDev?.sessions ?? {}),
+		);
+		await expect(composer(page)).toContainText(
+			"Not sent: the session was not opened again. There is no such session.",
+		);
+		await expect(composer(page)).not.toContainText("any more");
+		await expect(composer(page)).not.toContainText("in a new session");
+	});
+
 test("a session that the service cannot find twice in a row is not said to be removed while its list has it", async ({
 	page,
 }) => {
