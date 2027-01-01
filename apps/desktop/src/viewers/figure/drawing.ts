@@ -45,7 +45,8 @@ export function sized(bytes: Uint8Array<ArrayBuffer>): BlobPart {
 				view ? String(view[side]) : isLength(own) ? (own ?? "") : NONE[side],
 			);
 		}
-		return new XMLSerializer().serializeToString(all);
+		// Without what stood before it, which may name another encoding than these letters have by now.
+		return new XMLSerializer().serializeToString(root);
 	} catch {
 		return bytes;
 	}
