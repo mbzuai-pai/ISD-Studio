@@ -74,6 +74,7 @@ __all__ = [
     "Question",
     "Refused",
     "Reply",
+    "Sent",
     "ViewOperation",
     "rejection",
 ]
@@ -99,8 +100,8 @@ class Reply:
 class Found:
     """A target as the project holds it now."""
 
-    version: str
-    """What a pin of it names now."""
+    version: str | None
+    """What a pin of it names now; None for a thing that has no versions, a job."""
     made_by: Maker | None
     """Who made that version; None is "not known"."""
     label: str | None = None
@@ -127,6 +128,8 @@ class Question:
     project: str
     targets: tuple[Affected, ...]
     can_wait: bool
+    scope: str | None = None
+    """What a grant would have to name, as a job's operation."""
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,17 @@ class Plan:
     """What is there now and would be replaced, as ``words`` shows it. Whoever decides the
     question later refuses when a fresh check finds something else: a dataset's pin, for
     one, does not move when its label does."""
+    scope: str | None = None
+    """What the gate is to look for a grant of."""
+
+
+@dataclass(frozen=True)
+class Sent:
+    """A command as it arrived, for an operation that reaches beyond the project."""
+
+    command: str  # its ID
+    digest: str
+    actor: Actor
 
 
 @dataclass(frozen=True)
@@ -197,6 +211,13 @@ class Operation:
     """Do it, list what changed with :meth:`Transaction.changed` and return the references,
     pinned. It may raise :class:`Refused`."""
     creates: bool = False
+    prepare: Callable[[Project, Sent, Any, tuple[ParsedRef, ...]], None] | None = None
+    """What the command takes that is too slow for the transaction, as looking at files
+    is, done before it: as the command arrives, and again as the person allows it. It
+    keeps what it finds on the arguments, and may raise :class:`Refused`."""
+    quiet: bool = False
+    """Where ``check`` returns None nothing is changed: the command is applied, its
+    refs are its targets, and it makes no revision."""
 
 
 @dataclass(frozen=True)
@@ -271,6 +292,10 @@ class _Remembered:
             del self._of[sender]
 
 
+class _Unchanged(Exception):
+    """A quiet operation found nothing to do; the transaction is left without a trace."""
+
+
 class _Ask(Exception):
     def __init__(self, asked: Asked, plan: Plan, args: RequestModel) -> None:
         super().__init__(asked.reason)
@@ -332,6 +357,8 @@ class Commands:
                 project, command, digest, operation, args, targets, actor, can_wait
             )
         except Refused as refused:
+            if refused.code == "unavailable":  # says nothing about the command
+                return rejection(command.id, refused)
             return self._reject(project, command, digest, actor, refused)
         except _Ask as ask:
             return self._wait(project, command, digest, actor, sent, ask)
@@ -476,6 +503,8 @@ class Commands:
                 raise Refused("denied", say("person_denied"))
             self._apply_asked(project, command_id, stored.digest, record)
         except Refused as refused:
+            if refused.code == "unavailable":
+                raise  # the command still waits
             result = _rejected(command_id, refused)
             # "expired" has no status of its own: the command keeps the one it had
             status = ERROR_HTTP_STATUS[refused.code] or record["http"]
@@ -507,11 +536,15 @@ class Commands:
         targets = _targets(project, command)
         status = 201 if operation.creates else 200
         who = _who(sender)
+        if operation.prepare is not None:
+            sent = Sent(command_id, digest, sender)
+            operation.prepare(project, sent, args, targets)
         with project.store.transaction(who, command.op, command=command_id) as tx:
             affected = _affected(tx, operation, command, targets)
             plan = operation.check(tx, args, targets, affected)
+            scope = None if plan is None else plan.scope
             now = self._gate(
-                Question(sender, command.op, project.uuid, affected, can_wait=True)
+                Question(sender, command.op, project.uuid, affected, True, scope)
             )
             if isinstance(now, Denied):
                 if now.reason == "session_closed":
@@ -560,32 +593,51 @@ class Commands:
     ) -> Reply:
         status = 201 if operation.creates else 200
         who = _who(actor)
-        with project.store.transaction(who, command.op, command=command.id) as tx:
-            # Looked for again under the write lock: stored since this request looked,
-            # it is replayed. A send never takes a waiting command over.
-            found = project.store.command(command.id)
-            if found is not None:
-                raise CommandExists(command.id, found.status, found.digest == digest)
-            affected = _affected(tx, operation, command, targets)
-            plan = operation.check(tx, args, targets, affected)
-            decision = self._gate(
-                Question(actor, command.op, project.uuid, affected, can_wait)
-            )
-            if isinstance(decision, Denied):
-                raise Refused("denied", _denial(decision.reason))
-            if isinstance(decision, Asked) and plan is not None:
-                if can_wait:
-                    raise _Ask(decision, plan, args)
-                if decision.grant is None:
-                    raise Refused("denied", say("needs_the_person_only"))
-                message = say("needs_the_person", grant=decision.grant)
-                raise Refused("denied", message)
-            refs = operation.apply(tx, project, args, targets)
+        if operation.prepare is not None:
+            operation.prepare(project, Sent(command.id, digest, actor), args, targets)
+        try:
+            with project.store.transaction(who, command.op, command=command.id) as tx:
+                # Looked for again under the write lock: stored since this request
+                # looked, it is replayed. A send never takes a waiting command over.
+                found = project.store.command(command.id)
+                if found is not None:
+                    same = found.digest == digest
+                    raise CommandExists(command.id, found.status, same)
+                affected = _affected(tx, operation, command, targets)
+                plan = operation.check(tx, args, targets, affected)
+                scope = None if plan is None else plan.scope
+                decision = self._gate(
+                    Question(actor, command.op, project.uuid, affected, can_wait, scope)
+                )
+                if isinstance(decision, Denied):
+                    raise Refused("denied", _denial(decision.reason))
+                if isinstance(decision, Asked) and plan is not None:
+                    if can_wait:
+                        raise _Ask(decision, plan, args)
+                    if decision.grant is None:
+                        raise Refused("denied", say("needs_the_person_only"))
+                    message = say("needs_the_person", grant=decision.grant)
+                    raise Refused("denied", message)
+                if plan is None and operation.quiet:
+                    raise _Unchanged()
+                refs = operation.apply(tx, project, args, targets)
+                result = Result(
+                    command=command.id,
+                    status="applied",
+                    rev=None,
+                    refs=refs,
+                    error=None,
+                )
+                record = {**_stored(result, status), "actor": who}
+                tx.save_command(command.id, digest, "applied", record)
+        except _Unchanged:
+            refs = [ResourceRef(uri=target.uri) for target in command.targets]
             result = Result(
                 command=command.id, status="applied", rev=None, refs=refs, error=None
             )
-            record = {**_stored(result, status), "actor": who}
-            tx.save_command(command.id, digest, "applied", record)
+            return self._record(
+                project, command, digest, actor, "applied", result, status, {}
+            )
         assert tx.revision is not None
         return Reply(result.model_copy(update={"rev": tx.revision.rev}), status)
 
@@ -726,13 +778,14 @@ def _targets(
     project: Project, command: Command, *, pinned: bool = True
 ) -> tuple[ParsedRef, ...]:
     """The targets taken apart: each this project's, and pinned unless the command only
-    sets the view."""
+    sets the view. A job has no versions and is named without one (ADR 0023)."""
     targets = tuple(parse_ref(target.uri) for target in command.targets)
     for ref in targets:
         if ref.project != project.uuid:
             message = say("target_missing", name=project.entry.name)
             raise Refused("not_found", message)
-        if pinned and ref.version is None:
+        job = len(ref.path) == 1 and ref.kind == "job"
+        if pinned and ref.version is None and not job:
             raise Refused("invalid", say("target_unpinned"))
     return targets
 

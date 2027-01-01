@@ -24,6 +24,7 @@ from fastapi import FastAPI
 from isd_studio import caller
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
+from isd_studio.job_commands import ProjectJobs
 from isd_studio.policy.state import VIEW, SettingsStore
 from isd_studio.reads_api import reads_router
 from isd_studio.structures_api import structures_router
@@ -58,17 +59,19 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         used=settings.used,
         holds=partial(_holds, projects),
     )
+    jobs = ProjectJobs(app.state.jobs, projects)
     # the gate, the view grant and the ended sessions are all read from ``settings``
     commands = Commands(
         policy_gate(settings.snapshot),
-        OPERATIONS,
+        {**OPERATIONS, **jobs.operations},
         view_operations(partial(_sees_view, settings), sessions.ended),
     )
-    upkeep = _Upkeep(projects, settings, sessions, commands)
+    jobs.commands = commands
+    upkeep = _Upkeep(projects, settings, sessions, commands, jobs)
     routes = len(app.router.routes)
     was = {
         name: getattr(app.state, name, None)
-        for name in ("sessions", "permissions", "sessions_changed")
+        for name in ("sessions", "permissions", "sessions_changed", "project_jobs")
     }
     sessions.tokens.sweep()  # the files of launches that have ended
     try:
@@ -79,6 +82,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         app.include_router(caller.session_router())
         app.state.sessions, app.state.permissions = sessions, settings
         app.state.sessions_changed = upkeep.look
+        app.state.project_jobs = jobs
         with upkeep:
             yield
     finally:
@@ -128,11 +132,13 @@ class _Upkeep:
         settings: SettingsStore,
         sessions: caller.Sessions,
         commands: Commands,
+        jobs: ProjectJobs,
     ) -> None:
         self._projects = projects
         self._settings = settings
         self._sessions = sessions
         self._commands = commands
+        self._jobs = jobs
         self._lock = threading.Lock()
         self._over = threading.Event()
         self._thread = threading.Thread(
@@ -218,6 +224,7 @@ class _Upkeep:
             self._failed.discard(project.uuid)
 
     def _keep(self, project: Project) -> None:
+        self._jobs.keep(project)
         followed = project.store.snapshot().state.get("follow_agent")
         if followed and self._sessions.ended(project.uuid, followed):
             end_follow(project, followed)

@@ -457,6 +457,35 @@ SENTENCES: Final[dict[str, str]] = {
     "applies_next_request": "Studio's own tools follow this from the session's next "
     "request. The agent's own commands follow new limits from its next turn. What "
     "Studio had already allowed finishes, and a job already submitted is not cancelled.",
+    # a job, as the person is asked about it, and why one was not recorded
+    "job_predict": "Predict with {model}. Sequences: {count}. Device: {device}.",
+    "job_embed": "Compute embeddings with {model}. Sequences: {count}. "
+    "Device: {device}.",
+    "job_inspect": "Look up feature {feature} of the {sae} dictionary in one sequence. "
+    "Device: {device}.",
+    "job_train": "Train a probe with {model} on dataset {dataset}. Device: {device}.",
+    "job_apply": "Apply the probe in artifact {artifact}. Sequences: {count}. "
+    "Device: {device}.",
+    "job_compare": "Compare the held-out results of jobs {jobs}. Device: {device}.",
+    "job_other": "Run a {operation} job. Device: {device}.",
+    "job_cancel": "Cancel job {job}.",
+    "job_inputs": "The command does not name what this job reads. Name each dataset, "
+    "probe or job that the parameters use, pinned as the project has it, and nothing "
+    "else.",
+    "job_not_for_agents": "Studio does not let an agent run {operation} jobs.",
+    "job_not_started": "Studio could not write the record of this job's run, so the job "
+    "was not started. {why}",
+    "job_not_recorded": "Studio could not record this job in the project it was "
+    "submitted in. What it computed is kept with the job. {why}",
+    "job_project_gone": "Studio can no longer write the project that this job was "
+    "submitted in.",
+    "job_other_project": "'{name}' is not the project that this job was submitted in. "
+    "Nothing was changed.",
+    "probe_unhashed": "Studio could not read the probe's file when it was saved, so it "
+    "cannot tell whether the file has changed. Train the probe again.",
+    "probe_changed": "The file of the probe in artifact {artifact} is not the one that "
+    "was saved. Nothing was run.",
+    "probe_not_one": "The file in artifact {artifact} is not a saved probe.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",

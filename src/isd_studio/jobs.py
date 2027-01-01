@@ -9,7 +9,8 @@ import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
 
@@ -123,6 +124,29 @@ def _owner_alive(pid: int) -> bool:
 INTERRUPTED = "Runtime stopped before completion"
 
 
+@dataclass(frozen=True)
+class Commanded:
+    """The command of a version 2.0 project that asks for a job (ADR 0023)."""
+
+    project: str  # its UUID
+    command: str
+    digest: str  # of what was sent
+    run: str  # the run's record, as the job is submitted
+
+
+@dataclass(frozen=True)
+class CommandedJob(Commanded):
+    """A job that a command asked for, as the queue keeps it."""
+
+    job: int
+    project_id: int
+    recorded: bool  # its project has the end of it
+
+
+class CommandReused(ValueError):
+    """The command ID asked for a job already, with another body or for another."""
+
+
 class Jobs:
     def __init__(
         self,
@@ -137,7 +161,16 @@ class Jobs:
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
         self._given_up: set[int] = set()  # these record nothing more of themselves
+        # by job: what a held job is to run, until it is released to the worker
+        self._held: dict[int, tuple[str, dict[str, JsonValue], JobContext]] = {}
         self._closed = False
+        # Set by what keeps the runs of projects. ``running`` is held round a job's
+        # handler; ``ended`` is told of a job that is over and says why it could not be
+        # recorded, if it could not.
+        self.running: Callable[[int], AbstractContextManager[None]] = lambda job_id: (
+            nullcontext()
+        )
+        self.ended: Callable[[int], str | None] = lambda job_id: None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isd-job")
         with self._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs (
@@ -155,6 +188,21 @@ class Jobs:
             db.execute("""CREATE TRIGGER IF NOT EXISTS job_submitter_goes_with_its_job
                 AFTER DELETE ON jobs
                 BEGIN DELETE FROM job_submitters WHERE job_id = OLD.id; END""")
+            # The command that asked for a job of a project in a folder: one job for
+            # each project and command ID.
+            db.execute("""CREATE TABLE IF NOT EXISTS job_commands (
+                job_id INTEGER PRIMARY KEY, project TEXT NOT NULL, command TEXT NOT NULL,
+                digest TEXT NOT NULL, run TEXT NOT NULL,
+                released INTEGER NOT NULL DEFAULT 0, recorded INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (project, command))""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS job_command_goes_with_its_job
+                AFTER DELETE ON jobs
+                BEGIN DELETE FROM job_commands WHERE job_id = OLD.id; END""")
+        self.sweep()
+
+    def sweep(self) -> None:
+        """Record as interrupted what a process that is gone left queued or running."""
+        with self._db() as db:
             owners = db.execute(
                 "SELECT DISTINCT owner FROM jobs WHERE status IN ('running','queued')"
             )
@@ -222,6 +270,35 @@ class Jobs:
                 for row in db.execute(query + " ORDER BY id DESC", args)
             ]
 
+    def check(
+        self,
+        operation: str,
+        parameters: dict[str, JsonValue],
+        project_id: int | None,
+    ) -> None:
+        """Refuse a job that cannot run, now and not when it is run; nothing is written."""
+        if operation not in self.handlers:
+            raise ValueError(f"Unknown job operation: {operation}")
+        check = self.checks.get(operation)
+        if check is None:
+            return
+        try:
+            check(parameters, project_id)
+        except TypeError as exc:
+            raise ValueError(str(exc)) from exc
+        except OSError as exc:
+            # The request may be fine: the service could not read its own files.
+            # Refuse it with a reason (HTTP 503), not an internal error.
+            name = exc.filename or "a file in the Studio data folder"
+            reason = exc.strerror or type(exc).__name__
+            raise RuntimeError(
+                bounded(
+                    f"Studio could not check this request because it could not "
+                    f"read {name} ({reason}). Check that the Studio data folder "
+                    "is readable, then submit the request again."
+                )
+            ) from exc
+
     def submit(
         self,
         operation: str,
@@ -233,51 +310,101 @@ class Jobs:
     ) -> dict[str, JsonValue]:
         """Queue a job. ``submitter`` is who asked, as the caller's credential says;
         leave it out where the credential does not say."""
-        if operation not in self.handlers:
-            raise ValueError(f"Unknown job operation: {operation}")
+        self.check(operation, parameters, project_id)
+        with self._lock:
+            job_id = self.hold(
+                operation, parameters, device, project_id, submitter=submitter
+            )
+            self.release(job_id)
+        return self.get(job_id)
+
+    def hold(
+        self,
+        operation: str,
+        parameters: dict[str, JsonValue],
+        device: str,
+        project_id: int | None = None,
+        *,
+        submitter: Actor | None = None,
+        commanded: Commanded | None = None,
+    ) -> int:
+        """Queue a job that no worker gets until :meth:`release`, and return its number.
+
+        There is one job for a command of a project. Where an earlier try of the same
+        command left one that never reached a worker, that one is held again; one that
+        did reach it is returned as it is, and :meth:`release` and :meth:`drop` leave
+        it alone."""
         if submitter is not None and submitter.kind not in get_args(ActorKind):
             raise ValueError(f"Unknown actor kind: {submitter.kind}")
-        check = self.checks.get(operation)
-        if check is not None:
-            # A request that cannot run is refused now, not queued to fail later.
-            try:
-                check(parameters, project_id)
-            except TypeError as exc:
-                raise ValueError(str(exc)) from exc
-            except OSError as exc:
-                # The request may be fine: the service could not read its own files.
-                # Refuse it with a reason (HTTP 503), not an internal error.
-                name = exc.filename or "a file in the Studio data folder"
-                reason = exc.strerror or type(exc).__name__
-                raise RuntimeError(
-                    bounded(
-                        f"Studio could not check this request because it could not "
-                        f"read {name} ({reason}). Check that the Studio data folder "
-                        "is readable, then submit the request again."
-                    )
-                ) from exc
         with self._lock:
             if self._closed:
                 raise RuntimeError("The runtime is shutting down")
             with self._db() as db:
-                cursor = db.execute(
-                    """INSERT INTO jobs
-                    (project_id,operation,device,parameters,owner,status) VALUES (?,?,?,?,?,'queued')""",
-                    (
-                        project_id,
-                        operation,
-                        device,
-                        json.dumps(parameters, allow_nan=False),
-                        os.getpid(),
-                    ),
-                )
-                assert cursor.lastrowid is not None
-                job_id = cursor.lastrowid
-                if submitter is not None:  # in the same transaction as the job
-                    db.execute(
-                        "INSERT INTO job_submitters(job_id, kind, session) VALUES (?,?,?)",
-                        (job_id, submitter.kind, submitter.session),
+                job_id = None
+                if commanded is not None:
+                    earlier = db.execute(
+                        """SELECT job_id, digest, released, kind, session
+                        FROM job_commands LEFT JOIN job_submitters USING (job_id)
+                        WHERE project=? AND command=?""",
+                        (commanded.project, commanded.command),
+                    ).fetchone()
+                    if earlier is not None:
+                        who: tuple[str | None, str | None] = (None, None)
+                        if submitter is not None:
+                            who = (submitter.kind, submitter.session)
+                        was = (earlier["digest"], earlier["kind"], earlier["session"])
+                        if was != (commanded.digest, *who):
+                            raise CommandReused(commanded.command)
+                        job_id = int(earlier["job_id"])
+                        if earlier["released"]:
+                            return job_id
+                        if job_id in self._held:  # the other try has yet to end
+                            raise RuntimeError(
+                                "The same command is still being applied; send it again"
+                            )
+                        db.execute(
+                            """UPDATE jobs SET status='queued',owner=?,device=?,
+                            progress=0,message='',error=NULL WHERE id=?""",
+                            (os.getpid(), device, job_id),
+                        )
+                        db.execute(
+                            "UPDATE job_commands SET run=? WHERE job_id=?",
+                            (commanded.run, job_id),
+                        )
+                if job_id is None:
+                    cursor = db.execute(
+                        """INSERT INTO jobs
+                        (project_id,operation,device,parameters,owner,status)
+                        VALUES (?,?,?,?,?,'queued')""",
+                        (
+                            project_id,
+                            operation,
+                            device,
+                            json.dumps(parameters, allow_nan=False),
+                            os.getpid(),
+                        ),
                     )
+                    assert cursor.lastrowid is not None
+                    job_id = cursor.lastrowid
+                    if submitter is not None:  # in the same transaction as the job
+                        db.execute(
+                            "INSERT INTO job_submitters(job_id, kind, session) "
+                            "VALUES (?,?,?)",
+                            (job_id, submitter.kind, submitter.session),
+                        )
+                    if commanded is not None:
+                        db.execute(
+                            "INSERT INTO job_commands"
+                            "(job_id, project, command, digest, run) "
+                            "VALUES (?,?,?,?,?)",
+                            (
+                                job_id,
+                                commanded.project,
+                                commanded.command,
+                                commanded.digest,
+                                commanded.run,
+                            ),
+                        )
 
             def report(fraction: float, message: str) -> None:
                 with self._db() as db:
@@ -288,10 +415,104 @@ class Jobs:
 
             context = JobContext(device, project_id, report)
             self._contexts[job_id] = context
+            self._held[job_id] = (operation, parameters, context)
+        return job_id
+
+    def release(self, job_id: int) -> None:
+        """Give a held job to the worker."""
+        with self._lock:
+            held = self._held.pop(job_id, None)
+            if held is None:
+                return
+            operation, parameters, context = held
+            try:
+                with self._db() as db:
+                    db.execute(
+                        "UPDATE job_commands SET released=1 WHERE job_id=?", (job_id,)
+                    )
+            except sqlite3.Error:  # its command is stored, so it runs all the same
+                logging.getLogger(__name__).exception("Job %d was not marked", job_id)
+            if self._closed:
+                self._contexts.pop(job_id, None)
+                self.record_interrupted([job_id])
+                return
             self._pool.submit(
                 self._run, job_id, self.handlers[operation], parameters, context
             )
-        return self.get(job_id)
+
+    def drop(self, job_id: int) -> None:
+        """Take a held job out of the queue: what asked for it was not stored."""
+        with self._lock:
+            if self._held.pop(job_id, None) is None:
+                return
+            self._contexts.pop(job_id, None)
+            with self._db() as db:
+                db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+
+    def abandon(self, job_id: int, why: str) -> None:
+        """End a held job that cannot be started, as failed."""
+        with self._lock:
+            if self._held.pop(job_id, None) is None:
+                return
+            self._contexts.pop(job_id, None)
+            with self._db() as db:
+                db.execute(
+                    "UPDATE jobs SET status='failed',error=? WHERE id=?", (why, job_id)
+                )
+                db.execute(
+                    "UPDATE job_commands SET released=1 WHERE job_id=?", (job_id,)
+                )
+
+    def commanded(self, job_id: int) -> CommandedJob | None:
+        """The command that asked for a job, or None where none did."""
+        with self._db() as db:
+            row = db.execute(
+                """SELECT c.*, j.project_id FROM job_commands c
+                JOIN jobs j ON j.id = c.job_id WHERE c.job_id=?""",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return CommandedJob(
+            project=row["project"],
+            command=row["command"],
+            digest=row["digest"],
+            run=row["run"],
+            job=job_id,
+            project_id=row["project_id"],
+            recorded=bool(row["recorded"]),
+        )
+
+    def unrecorded(self, project: str) -> Sequence[int]:
+        """The ended jobs of a project's commands whose end the project may not have."""
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT c.job_id FROM job_commands c JOIN jobs j ON j.id = c.job_id
+                WHERE c.project=? AND c.recorded=0
+                AND j.status IN ('succeeded','failed','cancelled') ORDER BY c.job_id""",
+                (project,),
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def set_recorded(self, job_id: int) -> None:
+        with self._db() as db:
+            db.execute("UPDATE job_commands SET recorded=1 WHERE job_id=?", (job_id,))
+
+    def tell_end(self, job_id: int) -> None:
+        """Have a job that is over recorded where it belongs; one that succeeded and
+        cannot be is recorded as failed, and keeps its result."""
+        try:
+            why = self.ended(job_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Job %d was not recorded", job_id)
+            return
+        if why is not None:
+            with self._lock, self._db() as db:
+                db.execute(
+                    "UPDATE jobs SET status='failed',error=? "
+                    "WHERE id=? AND status='succeeded'",
+                    (why, job_id),
+                )
 
     def _run(
         self,
@@ -306,7 +527,8 @@ class Jobs:
             with self._lock, self._db() as db:
                 ctx.checkpoint()
                 db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
-            result = json.dumps(handler(parameters, ctx), allow_nan=False)
+            with self.running(job_id):
+                result = json.dumps(handler(parameters, ctx), allow_nan=False)
         except CancelledError:
             status = "cancelled"
         except Exception as exc:
@@ -314,7 +536,8 @@ class Jobs:
             status, error = "failed", str(exc) or type(exc).__name__
         finally:
             with self._lock:
-                if job_id in self._given_up:
+                late = job_id in self._given_up
+                if late:
                     logging.getLogger(__name__).warning(
                         "Job %d ended after Studio had stopped, and stays recorded as "
                         "interrupted",
@@ -333,16 +556,23 @@ class Jobs:
                             (status, result, error, status, job_id),
                         )
                 self._contexts.pop(job_id, None)
+            if not late:  # outside the lock: what records it takes the project's
+                self.tell_end(job_id)
+
+    def check_cancel(self, job_id: int) -> None:
+        """Refuse a cancel that this service cannot carry out, and change nothing."""
+        with self._lock:
+            status = self.get(job_id)["status"]
+            if status in ("queued", "running") and job_id not in self._contexts:
+                raise RuntimeError(
+                    "Cancel this job in the Studio runtime that submitted it"
+                )
 
     def cancel(self, job_id: int) -> dict[str, JsonValue]:
         with self._lock:
-            record = self.get(job_id)
-            if record["status"] in ("queued", "running"):
-                ctx = self._contexts.get(job_id)
-                if ctx is None:
-                    raise RuntimeError(
-                        "Cancel this job in the Studio runtime that submitted it"
-                    )
+            self.check_cancel(job_id)
+            ctx = self._contexts.get(job_id)
+            if ctx is not None and self.get(job_id)["status"] in ("queued", "running"):
                 ctx.cancel()
                 with self._db() as db:
                     db.execute(

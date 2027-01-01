@@ -42,6 +42,7 @@ from isd_studio.workspace.datafiles import (
     hash_file,
     stage_csv,
 )
+from isd_studio.workspace.jobscope import CURRENT as JOB
 from isd_studio.workspace.lock import NotOwner
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import (
@@ -134,11 +135,15 @@ class Content:
         exist" elsewhere. ``unknown`` is the first kind of message.
         """
         try:
-            return self.projects.use(project_id)
+            project = self.projects.use(project_id)
         except UnknownProject as exc:
             raise NotFound(unknown or f"Project {project_id} does not exist") from exc
         except ProjectMissing as exc:
             raise NotFound(str(exc)) from exc
+        job = JOB.get()
+        if job is not None and project.uuid != job.project:
+            raise ProjectError("job_other_project", name=project.entry.name)
+        return project
 
     def _read(
         self,
@@ -417,6 +422,11 @@ class Content:
         prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
         with project.store.transaction(_written(actor), op) as tx:
             _require_dataset(tx.db, project_id, dataset_id)
+            job = JOB.get()
+            if job is not None and op == JOBS_FINISH:
+                # This revision is the job's one: it says that the job made it.
+                for uri in job.refs:
+                    tx.changed(uri)
             now = timestamp()
             key = tx.db.execute(
                 "INSERT INTO experiments(dataset_id, name, created) VALUES (?, ?, ?)",
