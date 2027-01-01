@@ -12,6 +12,12 @@ from typing import Any
 from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
+from isd_workspace_protocol.arrays import (
+    ArrayEntry,
+    ArrayFile,
+    ArraySummary,
+    ArrayValues,
+)
 from isd_workspace_protocol.commands import Command, CommandError, Result, Target
 from isd_workspace_protocol.figures import Figure, Picture
 from isd_workspace_protocol.jobs import (
@@ -137,6 +143,10 @@ MODELS: tuple[type[BaseModel], ...] = (
     Table,
     TextLine,
     TextFile,
+    ArrayEntry,
+    ArrayFile,
+    ArraySummary,
+    ArrayValues,
     Project,
     Dataset,
     DatasetRecord,

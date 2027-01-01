@@ -22,6 +22,7 @@ from typing import Final
 from fastapi import FastAPI
 
 from isd_studio import caller
+from isd_studio.arrays_api import arrays_router
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
 from isd_studio.figures_api import figures_router
@@ -88,6 +89,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
             reads_router(projects, caller.reader, partial(JobReads, app.state.jobs))
         )
         app.include_router(structures_router(projects, caller.reader))
+        app.include_router(arrays_router(projects, caller.reader))
         app.include_router(figures_router(projects, caller.reader))
         app.include_router(tables_router(projects, caller.reader))
         app.include_router(text_router(projects, caller.reader))

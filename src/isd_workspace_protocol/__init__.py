@@ -9,6 +9,12 @@ This package imports nothing from ``isd_studio`` or ``isd_agent_bridge``. It nee
 pydantic, which is in the ``runtime`` and ``mcp`` extras and not in the base install.
 """
 
+from isd_workspace_protocol.arrays import (
+    ArrayEntry,
+    ArrayFile,
+    ArraySummary,
+    ArrayValues,
+)
 from isd_workspace_protocol.base import (
     PROTOCOL_VERSION,
     Lineage,
@@ -133,6 +139,10 @@ __all__ = [
     "Actor",
     "ActorKind",
     "ApplyRequest",
+    "ArrayEntry",
+    "ArrayFile",
+    "ArraySummary",
+    "ArrayValues",
     "Artifact",
     "ArtifactInfo",
     "Attribution",

@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+	ArrayFile,
+	ArrayValues,
 	Figure,
 	Listing,
 	ModelStructure,
@@ -13,8 +15,8 @@ import type {
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
 // keeps an answer or asks a second time: who no longer wants one drops it. That does not
-// cancel the request: the service has two places for structures, two for figures and two
-// for pictures, and a request holds one of its kind's until it is answered.
+// cancel the request: the service has two places for structures, two for figures, two for
+// pictures and two for arrays, and a request holds one of its kind's until it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
@@ -168,6 +170,55 @@ export const readText = async (
 	const sent = { ...query, only: one(only), whole: one(whole) };
 	return wanted<TextFile>(signal, "text", projectId, sent);
 };
+
+/**
+ * What is in the `.npy`, `.npz` or `.safetensors` file of an artifact: its arrays and, of
+ * a Safetensors file, the text pairs of its header. A `signal` does not stop the service,
+ * which reads a file whole the first time.
+ */
+export const readArrays = async (
+	projectId: number,
+	ref: string,
+	signal?: AbortSignal,
+) => wanted<ArrayFile>(signal, "arrays", projectId, { ref });
+
+/** Which array of a file, and which of its values. */
+export type ArrayQuery = {
+	ref: string;
+	/** As `readArrays` names it; left out for the one array of a `.npy`. */
+	name?: string;
+	/** The place on each axis before the last two; the first of each where left out. */
+	at?: readonly number[];
+	/** The first row of the window, from 0. */
+	from?: number;
+	/** Rows: 200 where left out, and at most 1,000. */
+	limit?: number;
+	/** The first column of the window, from 0. */
+	left?: number;
+	/** Columns: 50 where left out, and at most 200. */
+	across?: number;
+	/**
+	 * false: the answer does not wait for a summary that is not made yet. It then has none,
+	 * and its `summarized` is false: ask again without this, with a small window.
+	 */
+	summary?: boolean;
+};
+
+/**
+ * One array of such a file: its entry, its summary and a window of its values, each as
+ * text. A `signal` does not stop the service: the first summary of a large array reads
+ * all of it, which `summary: false` does not wait for.
+ */
+export const readArray = async (
+	projectId: number,
+	{ at, summary, ...query }: ArrayQuery,
+	signal?: AbortSignal,
+) =>
+	wanted<ArrayValues>(signal, "array", projectId, {
+		...query,
+		at: at?.join(","),
+		summary: summary === false ? 0 : undefined, // the shell takes no boolean
+	});
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });
