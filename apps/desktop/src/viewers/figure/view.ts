@@ -102,6 +102,25 @@ export function between(a: Point, b: Point, figure: Size): Area | undefined {
 }
 
 /** What of an area is taken hold of: its sides, one or two of them, or all of it. */
+/** The corner of an area that is furthest from a point: from there on it is drawn to that point. */
+export const cornerAcross = (
+	{ x, y, width, height }: Area,
+	from: Point,
+): Point => ({
+	x: from.x < x + width / 2 ? x + width : x,
+	y: from.y < y + height / 2 ? y + height : y,
+});
+
+/** An area of this figure as it lies in it. One program rounds the side of a drawing up and another one down: such a pixel too much is cut off. */
+export function inFigure(area: Area, figure: Size): Area | undefined {
+	const width = Math.min(area.width, figure.width - area.x);
+	const height = Math.min(area.height, figure.height - area.y);
+	if (width === area.width && height === area.height) return area;
+	if (width < 1 || height < 1) return undefined;
+	if (area.width - width > 1 || area.height - height > 1) return undefined;
+	return { ...area, width, height };
+}
+
 export type Hold = { right: -1 | 0 | 1; down: -1 | 0 | 1 };
 /** Within so many pixels of the screen a side is taken. */
 const NEAR = 6;

@@ -4,10 +4,12 @@ import {
 	between,
 	changed,
 	closerBy,
+	cornerAcross,
 	filled,
 	fitted,
 	held,
 	holdAt,
+	inFigure,
 	inPane,
 	middleOf,
 	showing,
@@ -34,6 +36,29 @@ test("all of it is in view, in the middle, and pixels are never blown up", () =>
 	expect(fitted(FIGURE, { width: 1, height: 1 }, false).unit).toBeGreaterThan(
 		0,
 	);
+});
+
+test("an area is one of this figure where no more than a pixel of it is not", () => {
+	const all = { x: 0, y: 0, ...FIGURE };
+	expect(inFigure(all, FIGURE)).toBe(all);
+	const more = { x: 100, y: 200, width: 701, height: 401 };
+	expect(inFigure(more, FIGURE)).toEqual({ ...more, width: 700, height: 400 });
+	expect(inFigure({ ...more, width: 702 }, FIGURE)).toBeUndefined();
+	expect(inFigure({ ...more, height: 402 }, FIGURE)).toBeUndefined();
+	// Nothing would be left of it.
+	expect(
+		inFigure({ x: 800, y: 0, width: 1, height: 9 }, FIGURE),
+	).toBeUndefined();
+	expect(
+		inFigure({ x: 0, y: 600, width: 9, height: 1 }, FIGURE),
+	).toBeUndefined();
+});
+
+test("an area goes on from the corner that is furthest from where one presses", () => {
+	const area = { x: 100, y: 200, width: 40, height: 20 };
+	expect(cornerAcross(area, { x: 10, y: 10 })).toEqual({ x: 140, y: 220 });
+	expect(cornerAcross(area, { x: 500, y: 10 })).toEqual({ x: 100, y: 220 });
+	expect(cornerAcross(area, { x: 119, y: 211 })).toEqual({ x: 140, y: 200 });
 });
 
 test("larger, and what is under the pointer stays there", () => {

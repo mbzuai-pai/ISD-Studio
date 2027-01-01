@@ -13,6 +13,8 @@ export function useCopying() {
 	const [times, setTimes] = useState(0);
 	const [isBusy, setBusy] = useState(false);
 	const last = useRef(0);
+	/** Until what was copied before is in the clipboard. */
+	const writing = useRef<Promise<void>>(undefined);
 	useEffect(() => {
 		if (!times) return;
 		const timer = setTimeout(() => setTimes(0), COPIED);
@@ -31,8 +33,12 @@ export function useCopying() {
 		const isLast = () => last.current === mine;
 		setTimes(0);
 		setBusy(true);
-		const made = makes().then((all) => {
+		let write: Promise<void> | undefined;
+		const made = makes().then(async (all) => {
+			// What is being written already would come after this one otherwise.
+			await writing.current;
 			if (!isLast()) throw new Error("something else was copied.");
+			writing.current = write?.catch(() => {});
 			return all;
 		});
 		const why = made.then(
@@ -47,9 +53,10 @@ export function useCopying() {
 		});
 		try {
 			// WebKit lets a page write only in the press itself, so the clipboard is given what is still to come.
-			await navigator.clipboard.write([
+			write = navigator.clipboard.write([
 				new ClipboardItem(Object.fromEntries(items)),
 			]);
+			await write;
 			if (isLast()) setTimes((times) => times + 1);
 			return isLast();
 		} catch {

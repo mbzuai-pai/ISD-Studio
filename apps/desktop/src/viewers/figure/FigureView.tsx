@@ -36,11 +36,13 @@ import {
 	between,
 	changed,
 	closerBy,
+	cornerAcross,
 	filled,
 	fitted,
 	type Hold,
 	held,
 	holdAt,
+	inFigure,
 	inPane,
 	middleOf,
 	type Point,
@@ -136,12 +138,7 @@ export function FigureView({
 		[picture.width, picture.height],
 	);
 	/** One of a larger file that stood here before is none of this. */
-	const area =
-		given &&
-		given.x + given.width <= figure.width &&
-		given.y + given.height <= figure.height
-			? given
-			: undefined;
+	const area = useMemo(() => given && inFigure(given, figure), [given, figure]);
 	const place = useRef<HTMLDivElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	/** All that there is, with the room that the bars take once it is larger than that. */
@@ -281,6 +278,8 @@ export function FigureView({
 		hold?: Hold | "view";
 		was?: Area;
 		isMoved: boolean;
+		/** It is a press with Shift, and the pointer has not gone on from there. */
+		isPress?: boolean;
 	}>(undefined);
 	/** The area while it is drawn or changed, which nobody is told of yet. */
 	const [drawn, setDrawn] = useState<Area>();
@@ -288,7 +287,7 @@ export function FigureView({
 	const [hold, setHold] = useState<Hold>();
 	/** While the space bar is down, a drag moves the figure, as in other programs that draw. */
 	const [isHand, setHand] = useState(false);
-	/** Where somebody last pressed in the figure, in its pixels. */
+	/** Where the area was begun, in the figure's pixels, until something else changes it. */
 	const pressed = useRef<Point>(undefined);
 	const shown = drawn ?? area;
 	const box = shown && view && pane && inPane(shown, view, pane);
@@ -336,7 +335,7 @@ export function FigureView({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever something else has come under the pointer
 	useEffect(() => draws(), [view, area]);
 	const goesOn = useEffectEvent(() => {
-		if (!pane || drag.current?.hold === "view") return;
+		if (!pane || drag.current?.hold === "view" || drag.current?.isPress) return;
 		const { x, y } = pointer.current;
 		const along = (at: number, all: number) =>
 			at < EDGE ? FURTHER : at > all - EDGE ? -FURTHER : 0;
@@ -366,6 +365,7 @@ export function FigureView({
 	const takes = (next: Area | undefined) => {
 		clearTimeout(rests.current);
 		keyed.current = undefined;
+		pressed.current = undefined;
 		forgets();
 		if (!isSame(next, area)) {
 			keeps();
@@ -380,6 +380,7 @@ export function FigureView({
 		const since = keyed.current;
 		if (since === undefined || !(repeat || timeStamp - since < REST)) keeps();
 		keyed.current = timeStamp;
+		pressed.current = undefined;
 		forgets();
 		onArea(next);
 	};
@@ -389,6 +390,7 @@ export function FigureView({
 		from.current = from.current.slice(0, -1);
 		to.current = [...to.current, area];
 		keyed.current = undefined;
+		pressed.current = undefined;
 		forgets();
 		onArea(next);
 		if (next) change((view, pane) => showing(next, view, pane));
@@ -416,10 +418,15 @@ export function FigureView({
 		const at = pointOf(event);
 		pointer.current = at;
 		event.currentTarget.setPointerCapture(event.pointerId);
+		// Words that were marked elsewhere are not what is copied next.
+		getSelection()?.removeAllRanges();
 		const from = toLayout(view, pane, at);
 		const hold = isMiddle || isHand ? "view" : holdOf(at);
 		// As in a text: a press, and one with Shift, take what lies between them. So nobody has to drag.
-		const isFurther = event.shiftKey && hold !== "view" && pressed.current;
+		const isFurther =
+			event.shiftKey &&
+			hold !== "view" &&
+			(pressed.current ?? (area && cornerAcross(area, from)));
 		if (!hold && !isFurther) pressed.current = from;
 		drag.current = {
 			pointer: event.pointerId,
@@ -428,6 +435,7 @@ export function FigureView({
 			hold: isFurther ? undefined : hold,
 			was: area,
 			isMoved: Boolean(isFurther),
+			isPress: Boolean(isFurther),
 		};
 		if (!isFurther) return;
 		setDragged("area");
@@ -440,6 +448,8 @@ export function FigureView({
 		if (!from) return;
 		const before = pointer.current;
 		pointer.current = at;
+		if (from.isPress)
+			from.isPress = Math.hypot(at.x - from.at.x, at.y - from.at.y) < STILL;
 		if (!from.isMoved) {
 			const { hold } = from;
 			const isSide = hold && hold !== "view" && (hold.right || hold.down);
@@ -457,9 +467,12 @@ export function FigureView({
 		if (!from) return;
 		// Not what was last drawn: the pointer may have gone on since.
 		const next = drawnNow();
+		const { current: begun } = pressed;
 		if (next) takes(next);
 		// A press beside the area lets it go, as long as somebody sees that.
 		else if (!from.isMoved && !from.hold && area && !lost) takes(undefined);
+		// With Shift it goes on from where it was begun, unless it was moved.
+		if (!from.hold) pressed.current = begun;
 		givesUp();
 	};
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {

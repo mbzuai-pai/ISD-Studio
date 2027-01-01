@@ -1,6 +1,7 @@
 // A project's sessions as its list has them: what each is called, and what there is to know of it from outside. The most recent first.
 import type { ListedSession } from "@/agent-bridge/types";
 import type { Naming, NotKept } from "../NameField";
+import { written } from "./dates";
 import type { AgentSession } from "./session";
 import { isHeld, type Opened, type Sessions, type Unseen } from "./sessions";
 
@@ -49,21 +50,12 @@ export function sinceThen(then: number, now: number): string {
 	if (ms < 60 * MINUTE) return `${Math.floor(ms / MINUTE)} min`;
 	if (ms < DAY) return `${Math.floor(ms / (60 * MINUTE))} h`;
 	if (ms < 7 * DAY) return `${Math.floor(ms / DAY)} d`;
-	const at = new Date(then);
-	return at.toLocaleDateString("en-GB", {
-		day: "numeric",
-		month: "short",
-		...(at.getFullYear() !== new Date(now).getFullYear() && {
-			year: "numeric",
-		}),
-	});
+	const isThisYear =
+		new Date(then).getFullYear() === new Date(now).getFullYear();
+	return written(isThisYear ? "day" : "dayOfYear", then);
 }
 const inFull = (then: number) =>
-	`Last used on ${new Date(then).toLocaleDateString("en-GB", {
-		day: "numeric",
-		month: "long",
-		year: "numeric",
-	})} at ${new Date(then).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+	`Last used on ${written("dayInFull", then)} at ${written("time", then)}`;
 
 const oneLine = (text?: string | null) =>
 	text?.trim().split("\n")[0].replace(/\s+/g, " ").slice(0, 200) || undefined;

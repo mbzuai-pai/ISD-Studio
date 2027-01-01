@@ -43,6 +43,12 @@ export const newSession = (page: Page) =>
 		.locator('[data-region="sidebar"]')
 		.getByRole("button", { name: "New session" })
 		.click();
+/**
+ * The row of this session says that it is closed: the window has taken in that it has ended. What is pressed before that finds it
+ * open.
+ */
+export const isClosedHere = (page: Page, name: RegExp) =>
+	expect(row(page, name)).toHaveAccessibleDescription(/Closed/);
 /** Does this to the service of the page. */
 export const does = (page: Page, what: (service: SessionsStandIn) => void) =>
 	page.evaluate(

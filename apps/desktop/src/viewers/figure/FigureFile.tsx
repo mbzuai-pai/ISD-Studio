@@ -58,6 +58,10 @@ export function FigureFile({
 	/** The picture that was made last, and which reading is wanted: whatever else there is of them is let go, since it can be large. */
 	const made = useRef<string>(undefined);
 	const wanted = useRef(0);
+	const asks = useRef(read);
+	useEffect(() => {
+		asks.current = read;
+	});
 	const reads = useMemo(() => {
 		const lets = () => {
 			wanted.current++;
@@ -69,7 +73,7 @@ export function FigureFile({
 				// It is read anew: none is shown any more.
 				lets();
 				const mine = wanted.current;
-				const answer = await read(ref);
+				const answer = await asks.current(ref);
 				const picture = await pictureOf(answer);
 				if (wanted.current === mine) made.current = picture.src;
 				else URL.revokeObjectURL(picture.src);
@@ -77,7 +81,7 @@ export function FigureFile({
 			},
 			{ lets },
 		);
-	}, [read]);
+	}, []);
 	useEffect(() => reads.lets, [reads]);
 	const { reading, tries, again } = useFile(file.ref, "", reads);
 	return (
