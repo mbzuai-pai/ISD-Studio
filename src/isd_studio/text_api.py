@@ -106,6 +106,8 @@ def _answer(
         textfiles.TextError,
     )
     common, notes = as_content(asked, artifact, info.content, index.content)
+    if "more" in shown and asked.parsed().version == index.content:
+        common["state"] = "stale"  # an older version, whose lines are still there
     return answered(
         TextFile.model_validate(
             {
@@ -150,6 +152,10 @@ def _read(
             if held.index is None:
                 held.index = textfiles.index(remembered.as_opened(descriptor, status))
             index = held.index
+            # An older version is read on in. Its end has to be there still: a run that
+            # is started again over its log may write the same first lines, and no more.
+            if index.starts[-1] < status.st_size:
+                textfiles.check_end(index, read)
             if page.find:
                 word = folded(page.find)
                 numbers, total = held.keep(

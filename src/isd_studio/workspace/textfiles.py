@@ -291,11 +291,24 @@ def _pieces(index: Index, read: Read, number: int) -> Iterator[tuple[int, list[_
         return
     first = bisect_right(index.firsts, number) - 1
     for piece in range(first, len(index.checks)):
-        data = read(index.starts[piece], index.starts[piece + 1] - index.starts[piece])
-        # times can be too coarse to tell of a change: the bytes themselves do
-        if check_of(data) != index.checks[piece]:
-            raise remembered.Changed
+        data = _checked(index, read, piece)
         yield index.firsts[piece], shown_lines(data, index.end)[0]
+
+
+def _checked(index: Index, read: Read, piece: int) -> _Data:
+    """The bytes of a piece, unless the file has others there by now."""
+    data = read(index.starts[piece], index.starts[piece + 1] - index.starts[piece])
+    # times can be too coarse to tell of a change: the bytes themselves do
+    if check_of(data) != index.checks[piece]:
+        raise remembered.Changed
+    return data
+
+
+def check_end(index: Index, read: Read) -> None:
+    """:class:`~isd_studio.workspace.remembered.Changed` where the file no longer has the
+    last piece of what ``index`` is of."""
+    if index.checks:
+        _checked(index, read, len(index.checks) - 1)
 
 
 def page(

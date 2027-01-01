@@ -1170,15 +1170,18 @@ def test_a_person_reads_on_in_the_version_that_was_opened(
     found = ask(lab, pinned, client=client, start=1, **query).json()
     assert [line["text"] for line in found["lines"]] == ["2"]
     assert (found["lines_in_file"], found["more"]) == (2, True)
-    assert (found["ref"]["uri"], found["state"]) == (pinned, "current")
+    assert (found["ref"]["uri"], found["state"]) == (pinned, "stale")
+    assert found["notes"] == []  # it is what was added to the project
     assert found["found"] == ([1] if query else None)
     assert passes == (["search"] if query else [])
     # and it is read on, by asking for no version
     found = ask(lab, ref, client=client).json()
     assert found["ref"]["uri"] == f"{ref}?v={sha256(old + b'22' + chr(10).encode())}"
     assert found["lines_in_file"] == 3 and "more" not in found
+    assert found["state"] == "current"
     # the version before is still there for the one who reads it
-    assert ask(lab, pinned, client=client).json()["lines_in_file"] == 2
+    found = ask(lab, pinned, client=client).json()
+    assert (found["lines_in_file"], found["state"]) == (2, "stale")
 
 
 def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
@@ -1191,6 +1194,45 @@ def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
     for count, pinned in enumerate(pins, 1):
         found = ask(lab, pinned, client=client).json()
         assert (found["lines_in_file"], found["ref"]["uri"]) == (count, pinned)
+        assert (found["state"], found["more"]) == ("stale", True)
+
+
+@pytest.mark.parametrize(
+    ("pin", "state"),
+    [(sha256(b"1\n"), "stale"), ("", "current"), ("sha256:" + "0" * 64, "gone")],
+    ids=["the version that is read", "no version", "another version"],
+)
+def test_the_state_of_a_file_that_grew_while_it_was_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, pin: str, state: str
+) -> None:
+    ref, file = lab.add("run.log", b"1\n")
+    around_the_first_read(monkeypatch, lambda: added_to(file, b"2\n"), lambda: None)
+    found = ask(lab, f"{ref}?v={pin}" if pin else ref).json()
+    assert (found["lines_in_file"], found["state"], found["more"]) == (1, state, True)
+
+
+@pytest.mark.parametrize(
+    "query", [{"limit": 1}, {"find": "error", "limit": 1}], ids=["page", "search"]
+)
+def test_a_run_that_is_started_again_over_its_log_has_another_version(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, query: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(textfiles, "_PIECE", 16)
+    head = b"lr 0.1\nbatch 32\n" * 3
+    ref, file = lab.add("run.log", head + b"error: no space\n")
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client, **query).json()["ref"]["uri"]
+    # the same first lines, written over what was there, and then longer
+    new = head + b"step 1 fine\nstep 2 fine\n"
+    file.write_bytes(new)
+    # the first page would stand as it was, if only its own pieces were looked at
+    found = ask(lab, pinned, client=client, **query).json()
+    assert (found["ref"]["uri"], found["state"]) == (
+        f"{ref}?v={sha256(new)}",
+        "gone",
+    )
+    assert found["found_total"] == (0 if "find" in query else None)
+    assert "more" not in found
 
 
 @pytest.mark.parametrize("query", [{}, {"find": "9"}], ids=["page", "search"])

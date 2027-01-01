@@ -807,7 +807,10 @@ export type TextFile = {
 	rev: number;
 	/** The file, pinned to the hash of the bytes that the lines are from. */
 	ref: ResourceRef;
-	/** Of the reference asked: `gone` where it names another version than this one. */
+	/**
+	 * Of the reference asked: `stale` where it names this version and the file has
+	 * more by now (`more`), `gone` where it names another version than this one.
+	 */
 	state: "current" | "stale" | "gone" | "missing" | "unresolved";
 	/** Sentences for the person: what they must know about the file and the answer. */
 	notes: string[];

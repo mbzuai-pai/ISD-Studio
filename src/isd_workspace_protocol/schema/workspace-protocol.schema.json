@@ -2802,7 +2802,7 @@
           "description": "The file, pinned to the hash of the bytes that the lines are from."
         },
         "state": {
-          "description": "Of the reference asked: ``gone`` where it names another version than this one.",
+          "description": "Of the reference asked: ``stale`` where it names this version and the file has\nmore by now (``more``), ``gone`` where it names another version than this one.",
           "enum": [
             "current",
             "stale",
