@@ -199,8 +199,13 @@ const opensLow = async (page: Page, words: string, height: number) => {
 	await say(page, words);
 	await expect(card(page)).toBeVisible();
 	await page.setViewportSize({ width: 640, height });
+	// The panel takes the whole window then, and nothing in it is measured before it does.
 	const shows = page.getByRole("button", { name: "Show", exact: true });
-	if (await shows.isVisible()) await shows.click();
+	await expect(async () => {
+		if (await shows.isVisible()) await shows.click();
+		const box = await card(page).boundingBox({ timeout: 500 });
+		expect(box?.width).toBeGreaterThan(500);
+	}).toPass();
 };
 for (const [words, height, lines] of [
 	["Job many", 400, 5],

@@ -1485,7 +1485,15 @@ test("Studio's own tools for jobs are named where no record says what came of th
 	}
 	expect(told(...uses("jobs_erase"))).toContain("Used isd: jobs_erase.");
 	// What an agent reads before it submits a job, and after it.
-	for (const tool of ["describe", "command", "get", "list", "resolve"])
+	for (const tool of [
+		"describe",
+		"command",
+		"changes",
+		"state",
+		"get",
+		"list",
+		"resolve",
+	])
 		expect(told(...uses(`workspace_${tool}`))).not.toContain("Used isd");
 	// A question that still waits when the turn is over is on its card, and speaks for its own job alone.
 	const waiting = (op: string) => wants("p1", "workspace", { command: { op } });
