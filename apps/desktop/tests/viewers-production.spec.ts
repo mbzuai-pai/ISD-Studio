@@ -13,7 +13,7 @@ const files = (dir: URL): string[] =>
 		return statSync(child).isDirectory() ? files(child) : [child.pathname];
 	});
 
-test("no shipped screen imports a viewer; only the development page in main.tsx does", () => {
+test("no shipped screen imports a viewer; only the development pages in main.tsx do", () => {
 	const users = files(src)
 		.filter((file) => !file.includes("/src/viewers/"))
 		.filter((file) =>
@@ -24,11 +24,14 @@ test("no shipped screen imports a viewer; only the development page in main.tsx 
 	]);
 	const main = readFileSync(new URL("main.tsx", src), "utf8");
 	// Under import.meta.env.DEV and a dynamic import, so that the production build drops both.
-	expect(main).toMatch(/import\.meta\.env\.DEV && dev\.has\("structure"\)/);
-	expect(main).toMatch(
-		/await import\(\s*"\.\/viewers\/structure\/dev\/StructurePage"\s*\)/,
-	);
-	expect(main.match(/viewers\//g)).toHaveLength(1);
+	const pages = ["structure", "figure"];
+	for (const page of pages)
+		expect(main).toMatch(
+			new RegExp(
+				`if \\(import\\.meta\\.env\\.DEV && dev\\.has\\("${page}"\\)\\) \\{\\s*const \\{ \\w+ \\} = await import\\(\\s*"\\./viewers/${page}/dev/\\w+"\\s*\\)`,
+			),
+		);
+	expect(main.match(/viewers\//g)).toHaveLength(pages.length);
 });
 
 test("the production bundle holds nothing of the viewers", () => {
@@ -43,6 +46,7 @@ test("the production bundle holds nothing of the viewers", () => {
 		"takes the stem or loop",
 		"RNA-001-open",
 		"Hairpin loop",
+		"Copy the area",
 	])
 		expect(shipped.includes(text), text).toBe(false);
 });

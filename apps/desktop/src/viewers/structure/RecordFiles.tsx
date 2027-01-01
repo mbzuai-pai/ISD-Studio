@@ -26,6 +26,7 @@ import type {
 } from "../../workspace-protocol/types";
 import { listed } from "../model/file";
 import { drawnOf, linkedOf, type Told, toldOf } from "../model/read";
+import { Fails, type Reading, SOON, useFile, Waits } from "../reading";
 import type { Track } from "./paint";
 import {
 	drawingsIn,
@@ -47,68 +48,10 @@ export type ReadStructure = (
 	record: string,
 ) => Promise<StructureAnswer>;
 
-/** What is read sooner is not said to be read, in ms. */
-const SOON = 300;
-/** So long a person waits without wondering, in ms. */
-const LONG = 8000;
-
-type Reading =
-	| { state: "reading" }
-	| { state: "read"; answer: StructureAnswer }
-	| { state: "failed"; why: string };
-const READING: Reading = { state: "reading" };
-
-/** What has come of a file, and how to ask for it again. */
-function useFile(
-	file: StructureFile | undefined,
-	record: string,
-	read: ReadStructure,
-) {
-	const ref = file?.ref;
-	/** How often this one was asked for again. */
-	const [asked, setAsked] = useState<{
-		ref?: string;
-		record?: string;
-		again: number;
-	}>({ again: 0 });
-	const again = asked.ref === ref && asked.record === record ? asked.again : 0;
-	const key = file && [file.ref, record, again].join("\n");
-	const [found, setFound] = useState<{ key?: string; reading: Reading }>({
-		reading: READING,
-	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `key` has the reference, the record and how often it was asked for
-	useEffect(() => {
-		if (!ref) return;
-		let isWanted = true;
-		const comes = (reading: Reading) => {
-			// Something else is asked for by now.
-			if (isWanted) setFound({ key, reading });
-		};
-		read(ref, record).then(
-			(answer) => comes({ state: "read", answer }),
-			(error: unknown) =>
-				comes({
-					state: "failed",
-					why:
-						(error instanceof Error ? error.message : String(error)) ||
-						"No reason was given.",
-				}),
-		);
-		return () => {
-			isWanted = false;
-		};
-	}, [key, read]);
-	return {
-		reading: found.key === key ? found.reading : READING,
-		tries: again + 1,
-		again: () => setAsked({ ref, record, again: again + 1 }),
-	};
-}
-
 /** What is to be known of a file that was read: it is found out once, and not whenever the pointer moves. Nothing of one that is of another kind. */
 function useTold(
 	kind: StructureAnswer["kind"],
-	reading: Reading,
+	reading: Reading<StructureAnswer>,
 	file: string | undefined,
 	name: string,
 	sequence: string,
@@ -159,8 +102,8 @@ export function RecordFiles({
 	read: ReadStructure;
 }) {
 	const { name, sequence } = record;
-	const flat = useFile(secondary, record.ref, read);
-	const solid = useFile(model, record.ref, read);
+	const flat = useFile(secondary?.ref, record.ref, read);
+	const solid = useFile(model?.ref, record.ref, read);
 	const drawn = useMemo(() => {
 		if (flat.reading.state !== "read") return undefined;
 		const { answer } = flat.reading;
@@ -391,66 +334,6 @@ const openedBy = (at: Element | null): Element | null => {
 /** "hairpin.pdb was still not read" */
 const becameOf = (name: string, isRead: boolean, tries = 1) =>
 	`${name} ${isRead ? "is" : "was"} ${tries > 1 ? "still " : ""}not ${isRead ? "drawn" : "read"}`;
-
-/** While a file is read: nothing at first, or each quick answer would flash. */
-function Waits({ name }: { name: string }) {
-	const [passed, setPassed] = useState<0 | 1 | 2>(0);
-	useEffect(() => {
-		const timers = [
-			setTimeout(() => setPassed(1), SOON),
-			setTimeout(() => setPassed(2), LONG),
-		];
-		return () => timers.forEach(clearTimeout);
-	}, []);
-	return (
-		<div className="grid flex-1 place-content-center p-6 text-center text-sm">
-			<p className="text-quiet">
-				{passed > 0 && `Reading ${name}…`}
-				{passed > 1 && (
-					<span className="block pt-1">A large file can take a minute.</span>
-				)}
-			</p>
-		</div>
-	);
-}
-
-function Fails({
-	isRead,
-	hint,
-	tries,
-	why,
-	onAgain,
-}: {
-	/** The file is whole, and still it cannot be drawn. */
-	isRead: boolean;
-	/** What helps. */
-	hint?: string;
-	tries: number;
-	why: string;
-	onAgain: () => void;
-}) {
-	return (
-		<div className="grid min-h-0 flex-1 content-center justify-items-center gap-3 overflow-y-auto p-6 text-center text-sm">
-			<div className="grid max-w-prose gap-1">
-				{/* The name of the file stands over it, and the reason says that it was not read. */}
-				{isRead && <p>Not drawn</p>}
-				<p className={cn(isRead && "text-quiet")}>{why}</p>
-				{hint && <p className="text-quiet">{hint}</p>}
-				{/* It can fail as fast as before: then the number shows that something was done. */}
-				{tries > 1 && <p className="text-quiet">Tried {tries} times</p>}
-			</div>
-			<Button
-				size="sm"
-				variant="secondary"
-				data-slot="again"
-				className="bg-ink-2 shadow-card"
-				onClick={onAgain}
-			>
-				Read it again
-			</Button>
-		</div>
-	);
-}
 
 type Lead = InFile["onLead"];
 

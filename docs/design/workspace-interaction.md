@@ -385,7 +385,7 @@ Undo this turn
 - The list also names what was made from the things being undone and will stay: "Cluster-B.csv, made in turn 2 from Figure-2 v1, stays." A chip in the tray whose resource the undo removes goes with it.
 - Any turn can be undone, not only the last. What later turns or the person changed shows as "changed after this turn".
 - Afterwards the summary reads "Undone by you · 14:20" with Redo, whose list names each version it brings back ("Bring back Figure-2 v1 as v4"). The turn's artifact cards read "Restored to v2" or "Removed by Undo". A tab that shows a removed artifact stays open, marked "Removed", with Restore, and is read-only until then.
-- `Mod+Z` belongs to the editors. In a view of a record it goes back to the selection before this one, and `Mod+Shift+Z` on again (section 13), which changes nothing in the project. Outside of both it does nothing.
+- `Mod+Z` belongs to the editors. In a view of a record it goes back to the selection before this one, and `Mod+Shift+Z` on again (section 13); in a figure it does the same for the area. Neither changes anything in the project. Elsewhere it does nothing.
 
 **When a control cannot work**, a sentence takes its place: "Earlier contents not kept, so this cannot be undone."
 
