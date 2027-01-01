@@ -44,20 +44,24 @@ MOST_TEXT: Final = 8 * 1024 * 1024
 MOST_FOUND: Final = 10_000
 """Lines that an answer names of those that have a word."""
 _PIECE: Final = 1 << 16
-_PART: Final = 1 << 20
-"""Bytes of a long line that are dealt with in one step."""
+_PART: Final = 1 << 16
+"""Bytes of a long line that are dealt with in one step, where one step over all of it
+would hold Python's lock for long."""
 _BOM: Final = b"\xef\xbb\xbf"
 # What a program writes to a terminal beside its text: colours and the like (ESC [), a
 # title or a link (ESC ]), and the short ones, such as ``ESC ( B``. None goes over the end
 # of a line, each has a longest length, and no part of the pattern gives back what it has
-# taken.
+# taken but for one byte: a run of ESC, each of which is nothing by itself, goes at once
+# and leaves its last for what follows.
 _SEQUENCE: Final = re.compile(
     rb"\x1b(?:\[[0-?]{0,256}+[ -/]{0,16}+[@-~]?"
     rb"|\][^\x07\x1b\r\n]{0,4096}+(?:\x07|\x1b\\)"
+    rb"|\x1b*(?=\x1b)"
     rb"|[ -/]{0,4}+[0-~]?)"
 )
 _LONGEST_SEQUENCE: Final = 4_100
-"""No match of :data:`_SEQUENCE` is longer."""
+"""No sequence is longer; only a run of ESC is a longer match of :data:`_SEQUENCE`, and
+a part can end anywhere in it."""
 _VISIBLE: Final = re.compile(rb"[^ \t\r]")
 Found: TypeAlias = "tuple[array[int], int]"
 """What :func:`search` gives."""
@@ -81,8 +85,13 @@ def too_large(size: int) -> str:
 def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool]:
     """The lines of ``piece``, whole lines that ``end`` ends, as they are shown, and
     whether a colour or an overwritten state was left out of them."""
-    # all at once: line by line, as lines with CRs, they would take far longer
-    piece = piece.replace(b"\r\n", b"\n")
+    # all at once: line by line, as lines with CRs, they would take far longer. A piece
+    # of more than _PIECE is one line, which only its end is taken from: a pass over
+    # millions of CRs would hold Python's lock for long.
+    if len(piece) <= _PIECE:
+        piece = piece.replace(b"\r\n", b"\n")
+    elif piece.endswith(b"\r\n"):
+        piece = piece[:-2] + b"\n"
     ended = piece.endswith(end)  # asked before: a last line can be a sequence alone
     left_out = b"\x1b" in piece
     if left_out:
@@ -120,11 +129,20 @@ def _last_state(line: bytes) -> tuple[bytes, bool]:
     """What a terminal is left showing of a line with CRs, as a progress bar writes one:
     its last state that is not empty, blanks alone counting as empty. And whether
     anything was written before it."""
-    seen = line.rstrip(b" \t\r")
-    start = seen.rfind(b"\r") + 1
-    end = line.find(b"\r", len(seen))
+    # in steps, for a line can be a hundred million blanks
+    seen = len(line)  # what comes behind it is blanks and CRs
+    while seen:
+        at = max(seen - _PART, 0)
+        seen = at + len(line[at:seen].rstrip(b" \t\r"))
+        if seen > at:
+            break
+    start = line.rfind(b"\r", 0, seen) + 1
+    end = line.find(b"\r", seen)
     state = line[start : len(line) if end < 0 else end]
-    return state, _VISIBLE.search(line, 0, start) is not None
+    return state, any(
+        _VISIBLE.search(line, at, min(at + _PART, start))
+        for at in range(0, start, _PART)
+    )
 
 
 # Where the lines stand ---------------------------------------------------------------

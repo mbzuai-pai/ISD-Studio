@@ -371,8 +371,24 @@ def test_a_sequence_that_the_end_of_a_part_cuts(
         assert textfiles._plain(data) == b"abcdefghij", size
 
 
+def test_a_run_of_escapes_that_the_end_of_a_part_cuts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = b"a" + b"\x1b" * 10_000 + b"[31mb"
+    # where the search for a sequence over the end stops: in the run, and behind it
+    reach = len(data) - textfiles._LONGEST_SEQUENCE
+    for size in [1, 100, *range(reach - 12, reach + 2)]:
+        monkeypatch.setattr(textfiles, "_PART", size)
+        assert textfiles._plain(data) == b"ab", size
+
+
+def test_a_run_of_escapes_goes_at_once() -> None:
+    # one step for each would take seconds over the largest file
+    assert len(textfiles._SEQUENCE.findall(b"\x1b" * 10_000)) == 2
+
+
 def test_a_long_line_is_cleared_of_sequences_in_parts(lab: Lab) -> None:
-    # every part of a megabyte ends inside a sequence
+    # every part ends inside a sequence
     for before in range(8):
         data = b"." * before + b"\x1b[38;5;1mx" * 200_000 + b"\n"
         found = text(lab, data, whole=1)
@@ -407,6 +423,60 @@ def test_a_long_line_is_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert max(passed) <= textfiles._PART + textfiles._LONGEST_SEQUENCE
 
 
+class Long(bytes):
+    """A line that no call may go through in one step: over a hundred million CRs or
+    blanks, that holds Python's lock for long."""
+
+    def replace(self, *args: Any) -> bytes:
+        raise AssertionError("all of the line at once")
+
+    def rstrip(self, *args: Any) -> bytes:
+        raise AssertionError("all of the line at once")
+
+
+def test_a_long_line_of_crs_is_not_gone_through_for_crlf() -> None:
+    found = textfiles.shown_lines(Long(b"\r" * 100_000 + b"x\r\n"), b"\n")
+    assert found == ([b"x"], False)
+
+
+@pytest.mark.parametrize(
+    ("line", "state"),
+    [
+        (b"a" + b"\r " * 200_000, (b"a", False)),
+        (b" \r" * 200_000 + b"z" + b" " * 200_000, (b"z" + b" " * 200_000, False)),
+        (b"y" + b"\r" * 400_000 + b"z", (b"z", True)),
+    ],
+    ids=["blanks behind", "blanks before", "returns"],
+)
+def test_the_states_of_a_long_line_are_looked_at_in_parts(
+    monkeypatch: pytest.MonkeyPatch, line: bytes, state: tuple[bytes, bool]
+) -> None:
+    real = textfiles._VISIBLE
+    spans: list[int] = []
+
+    def search(data: bytes, at: int, stop: int) -> object:
+        spans.append(stop - at)
+        return real.search(data, at, stop)
+
+    monkeypatch.setattr(textfiles, "_VISIBLE", SimpleNamespace(search=search))
+    assert textfiles._last_state(Long(line)) == state
+    assert max(spans, default=0) <= textfiles._PART
+
+
+def test_the_last_state_is_the_same_in_parts_of_any_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pick = random.Random(2)
+    for _ in range(3000):
+        line = bytes(pick.choice(b"\r \tab") for _ in range(pick.randint(0, 12)))
+        states = line.split(b"\r")
+        full = [at for at, state in enumerate(states) if state.strip(b" \t")]
+        expected = (states[full[-1] if full else 0], len(full) > 1)
+        size = pick.choice((1, 2, 3, 7, 100))
+        monkeypatch.setattr(textfiles, "_PART", size)
+        assert textfiles._last_state(line) == expected, (line, size)
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -415,11 +485,22 @@ def test_a_long_line_is_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
         b"\x1b[" * 2_000_000,
         b"\x1b]" * 2_000_000,
         b"\x1b " * 2_000_000,
+        b"\x1b" * 4_000_000,
         b"\r" * 4_000_000 + b"x",
         b"x" + b"\r\x1b[K" * 1_000_000,
         b"a\r" * 2_000_000,
     ],
-    ids=["params", "title", "csi", "osc", "short", "returns", "cleared", "states"],
+    ids=[
+        "params",
+        "title",
+        "csi",
+        "osc",
+        "short",
+        "escapes",
+        "returns",
+        "cleared",
+        "states",
+    ],
 )
 def test_a_line_made_to_hold_the_service_up(data: bytes) -> None:
     began = time.monotonic()
