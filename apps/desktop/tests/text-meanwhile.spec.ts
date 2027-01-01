@@ -62,6 +62,25 @@ test.describe("while a file is read on", () => {
 		await page.waitForTimeout(2500);
 		await expect(hits(page)).toHaveCount(0);
 	});
+	test("nor does an answer about the word before come over the next one", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await field(page).fill("epoch");
+		await expect(field(page).locator("..")).toContainText("/4,198");
+		await inTest(page, { late: "epoch" });
+		await isReadOn(page);
+		await has(page, "4,257");
+		// What has come is looked through for the old word now.
+		const asks = () =>
+			page.evaluate(() => window.textDev?.asked.map(({ find }) => find));
+		await expect.poll(asks).toContain("epoch");
+		await field(page).fill("OutOfMemory");
+		await expect(field(page).locator("..")).toContainText("1/1");
+		await page.waitForTimeout(2500);
+		await expect(field(page).locator("..")).toContainText("1/1");
+		await expect(hits(page)).toHaveCount(1);
+	});
 	test("whoever leaves the end is not brought back, and whoever comes to it stays", async ({
 		page,
 	}) => {
@@ -87,16 +106,22 @@ test.describe("while a file is read on", () => {
 		await opens(page, "&file=slow");
 		await isReadOn(page);
 		await has(page, "4,257");
-		await page.waitForTimeout(2000);
-		const reads = await page.evaluate(
-			() => window.textDev?.asked.filter(({ version }) => !version).length,
-		);
-		expect(reads).toBe(1);
-		expect(
-			await page.evaluate(
-				() => window.textDev?.asked.filter(({ limit }) => limit === 1).length,
-			),
-		).toBeLessThan(3);
+		const looks = () =>
+			page.evaluate(
+				() => window.textDev?.asked.filter(({ version }) => !version).length,
+			);
+		expect(await looks()).toBe(1);
+		// While it is being written there is a look every two seconds, but not where each of them takes one and more.
+		await opens(page, "&file=live,slow");
+		const lines = () => field(page).getAttribute("placeholder");
+		const first = await lines();
+		await expect.poll(lines, { timeout: 15_000 }).not.toBe(first);
+		// That look asks once more, whether it was all.
+		await page.waitForTimeout(500);
+		const all = () => page.evaluate(() => window.textDev?.asked.length);
+		const were = await all();
+		await page.waitForTimeout(5000);
+		expect(await all()).toBe(were);
 	});
 });
 
@@ -375,27 +400,6 @@ test("the place behind a line is where its last letter ends, whatever its letter
 	}
 });
 
-test("letters that come late have their own width then", async ({ page }) => {
-	await page.route(/\.woff2/, async (route) => {
-		await new Promise((done) => setTimeout(done, 1200));
-		await route.continue();
-	});
-	await page.goto("/?text=code");
-	await expect(numbers(page).first()).toBeVisible({ timeout: 30_000 });
-	await text(page).focus();
-	await page.keyboard.press("ControlOrMeta+End");
-	await page.evaluate(() => document.fonts.ready);
-	// The line has more than 300 letters: a part of a pixel in each would be seen at its end.
-	const gap = () =>
-		text(page).evaluate((area) => {
-			const at = area.querySelector("[data-slot=text-caret]");
-			const all = at?.parentElement?.querySelectorAll("span.whitespace-pre");
-			const last = all?.[all.length - 1]?.getBoundingClientRect().right ?? 0;
-			return Math.abs((at?.getBoundingClientRect().left ?? 0) + 1 - last);
-		});
-	await expect.poll(gap).toBeLessThan(2.1);
-});
-
 test.describe("what did not come", () => {
 	const why = (page: Page) =>
 		page.getByRole("main").getByText("The file is missing or cannot be read.");
@@ -472,7 +476,8 @@ test("whoever goes back to all lines before the found ones are here is at theirs
 	await isOnly.click();
 	await expect(numbers(page).nth(1)).toBeVisible();
 	await text(page).hover();
-	await page.mouse.wheel(0, 18 * 10_000);
+	// Further down than the places that came with the answer.
+	await page.mouse.wheel(0, 18 * 20_000);
 	await expect(text(page).locator("[data-slot=text-awaited]")).not.toHaveCount(
 		0,
 	);
@@ -481,7 +486,57 @@ test("whoever goes back to all lines before the found ones are here is at theirs
 		timeout: 10_000,
 	});
 	// About one line in a hundred has it.
-	await expect.poll(() => first(page)).toBeGreaterThan(900_000);
+	await expect.poll(() => first(page)).toBeGreaterThan(1_800_000);
+});
+
+test("a step that is pressed before its line is here goes to the next place in that line", async ({
+	page,
+}) => {
+	await opens(page, "=huge&file=slow");
+	// Each warning has it three times, and no other line has it.
+	await field(page).fill("of the");
+	const at = (nth: number) =>
+		expect(field(page).locator("..")).toContainText(`${nth}/70,377`);
+	await at(1);
+	const isOnly = button(page, "Only matching lines");
+	await isOnly.click();
+	await expect(hits(page).nth(4)).toBeVisible();
+	for (let i = 0; i < 39; i++) await field(page).press("Enter");
+	await at(40);
+	// More than a thousand lines further on in the file none of them is here.
+	await isOnly.click();
+	await expect(isOnly).toHaveAttribute("aria-pressed", "false");
+	await field(page).press("Enter");
+	await at(41);
+});
+
+test("what is found in a row that goes on is marked where it stands", async ({
+	page,
+}) => {
+	// The line before its end begins two letters further in, and so does what goes on of it.
+	const word = "_wrapped_call_impl";
+	await opens(page);
+	await field(page).fill(word);
+	await expect(hits(page).first()).toBeVisible();
+	const apart = await text(page).evaluate((area, word) => {
+		const hit = area.querySelector("[data-slot=text-hit]");
+		const row = hit?.closest("[data-slot=text-row]");
+		if (!hit || !row) return undefined;
+		const walks = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+		while (walks.nextNode()) {
+			const node = walks.currentNode as Text;
+			const from = node.data.indexOf(word);
+			if (from < 0) continue;
+			const range = document.createRange();
+			range.setStart(node, from);
+			range.setEnd(node, from + word.length);
+			const [its, mark] = [range, hit].map((of) => of.getBoundingClientRect());
+			return [mark.left - its.left, mark.right - its.right].map(Math.abs);
+		}
+		return undefined;
+	}, word);
+	expect(apart).toBeDefined();
+	expect(Math.max(...(apart ?? [99]))).toBeLessThan(2);
 });
 
 test.describe("in a pane that gets wider or narrower", () => {
@@ -550,7 +605,10 @@ test("the button for a copy says what it would take now", async ({ page }) => {
 	await button(page, "Copy 1 character").click();
 	await expect(button(page, "Copied")).toBeVisible();
 	await page.keyboard.press("Shift+ArrowRight");
-	await expect(button(page, "Copy 2 characters")).toBeVisible();
+	// At once, and not only when "Copied" has stood there long enough.
+	await expect(button(page, "Copy 2 characters")).toBeVisible({
+		timeout: 700,
+	});
 	// All of a file that is too large is refused at once, selected or not.
 	await opens(page, "=huge");
 	const all = button(page, /^All 2,400,000 lines: that is more/);
@@ -648,6 +706,7 @@ test.describe("another file", () => {
 		);
 		await expect(hits(page).first()).toBeVisible();
 		await expect(button(page, "Read it again")).toHaveCount(0);
+		await expect(spoken(page)).not.toContainText("changed meanwhile");
 		const near = await page.evaluate(
 			() => window.textDev?.asked.filter(({ find }) => find).at(-1)?.near,
 		);

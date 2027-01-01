@@ -32,10 +32,13 @@ export function useGrowing(
 		let isOver = false;
 		const waits = (ms: number, isAsked = false) => {
 			clearTimeout(timer);
-			const rests = isAsked ? 0 : look.current.rests - performance.now();
+			/** What is there already is read on without a rest. */
+			const rests = () =>
+				isAsked || isMore() ? 0 : look.current.rests - performance.now();
 			timer = setTimeout(
 				async () => {
-					if (look.current.isOn) return waits(AT_ONCE);
+					// A look that was on when this was set can have ended since.
+					if (look.current.isOn || rests() > 0) return waits(AT_ONCE, isAsked);
 					const began = performance.now();
 					look.current.isOn = true;
 					const grew = !document.hidden && (await looks());
@@ -44,7 +47,7 @@ export function useGrowing(
 					if (!isOver)
 						waits(isMore() ? AT_ONCE : isLive || grew ? SOON : LATER);
 				},
-				Math.max(ms, rests),
+				Math.max(ms, rests()),
 			);
 		};
 		// What was written last came after the last look.

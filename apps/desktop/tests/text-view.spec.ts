@@ -1157,6 +1157,7 @@ test.describe("finding in it", () => {
 		const line = button(page, "Go to line 2,000");
 		await line.click();
 		await isInSight(page, 2000);
+		await expect(line).toHaveCount(0);
 		// Whoever goes on to the next one of these did not mean it, and nothing of it lies over the text when somebody is there.
 		await field(page).fill("200");
 		await expect(button(page, "Go to line 200")).toBeVisible();

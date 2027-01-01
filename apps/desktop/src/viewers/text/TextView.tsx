@@ -211,14 +211,8 @@ export function TextView({
 		measures();
 		const watches = new ResizeObserver(measures);
 		watches.observe(at);
-		const fits = () => setLetters(lettersOf(at, !isWords(name)));
-		fits();
-		// Letters of the system stand here until Studio's own have come.
-		document.fonts.addEventListener("loadingdone", fits);
-		return () => {
-			watches.disconnect();
-			document.fonts.removeEventListener("loadingdone", fits);
-		};
+		setLetters(lettersOf(at, !isWords(name)));
+		return () => watches.disconnect();
 	}, [name]);
 	const isLog = isLogged(name);
 	const cell = letters?.cell ?? 0;
