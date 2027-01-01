@@ -9,6 +9,8 @@ import logging
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -823,7 +825,7 @@ def test_an_end_that_cannot_be_recorded_is_said_once_and_tried_ever_later(
     bench.jobs.clock = lambda: now[0]
     with caplog.at_level(logging.WARNING, "isd_studio.job_commands"):
         worker.go.set()
-        until(lambda: bool(tries))
+        until(lambda: bool(bench.jobs._late))  # the first pause has its start
         for second in range(1, 31):
             now[0] = float(second)
             bench.jobs.keep(project)
@@ -1438,10 +1440,226 @@ def test_the_pause_between_tries_stops_growing(
     bench = bench_of_one(service, tmp_path, worker)
     bench.jobs.clock = lambda: now[0]
     worker.go.set()
-    until(lambda: bool(tries))
+    until(lambda: bool(bench.jobs._late))  # the first pause has its start
     for _ in range(14):
         now[0] += job_commands._LONGEST_PAUSE
         before = len(tries)
         bench.jobs.keep(project)
         assert len(tries) == before + 1
     bench.close()
+
+
+# A project that is slow to say what it has ------------------------------------------------
+
+
+def two_jobs(
+    service: tuple[Projects, Project], tmp_path: Path, worker: Worker
+) -> tuple[Bench, list[str]]:
+    """One job at work and one behind it."""
+    _, project = service
+    worker.go.clear()
+    bench = bench_of_one(service, tmp_path, worker)
+    assert bench.send(project, submit()).result.status == "applied"
+    return bench, [f"isd://{project.uuid}/job/{number}" for number in (1, 2)]
+
+
+def slow_to_say(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[threading.Event, threading.Event]:
+    """The first cancel to ask its project is answered only once the test lets it be."""
+    asked, answer = threading.Event(), threading.Event()
+    cancel_noted = Jobs.cancel_noted
+
+    def slow(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            found = note.stored()
+            if not asked.is_set():
+                asked.set()
+                assert answer.wait(20)
+            return found
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", slow)
+    return asked, answer
+
+
+def test_a_cancel_that_waits_for_its_project_holds_up_no_other_job(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    asked, answer = slow_to_say(monkeypatch)
+    with ThreadPoolExecutor(2) as pool:
+        cancel = pool.submit(bench.send, project, command("jobs.cancel", refs[1]))
+        assert asked.wait(10)
+        other = pool.submit(bench.queue.submit, "models.predict", PREDICT, "cpu")
+        done, _ = wait([other], timeout=5)
+        answer.set()
+        assert done, "the queue was held while the project was asked"
+        assert cancel.result(20).result.status == "applied"
+    worker.go.set()
+    bench.close()
+
+
+@pytest.mark.parametrize("second", ["the same command", "a cancel of another job"])
+def test_a_note_that_goes_while_its_project_is_asked_is_looked_for_again(
+    second: str,
+    service: tuple[Projects, Project],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    asked, answer = slow_to_say(monkeypatch)
+    first = command("jobs.cancel", refs[1])
+    same = second == "the same command"
+    other = first if same else {**command("jobs.cancel", refs[0]), "id": first["id"]}
+    with ThreadPoolExecutor(1) as pool:
+        held = pool.submit(bench.send, project, first)
+        assert asked.wait(10)
+        assert bench.send(project, other).result.rev is not None  # stored, forgotten
+        answer.set()
+        result = held.result(20).result
+    if same:
+        assert (result.status, result.replayed) == ("applied", True)
+    else:
+        assert result.error is not None
+        assert result.error.message == say("command_id_reused")
+        assert bench.queue.get(2)["status"] == "queued"  # it was never told
+    assert _revisions(project).count("jobs.cancel") == 1
+    worker.go.set()
+    bench.close()
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["forgotten", "note left behind"])
+def test_a_cancel_whose_id_another_command_takes_meanwhile_still_makes_its_revision(
+    left: bool,
+    service: tuple[Projects, Project],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    sent = command("jobs.cancel", refs[1])
+    cancel_noted = Jobs.cancel_noted
+
+    def meanwhile(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            found = note.stored()  # nothing yet, and then another command is stored
+            project.store.record_command(note.command, "another", "applied", {})
+            return found
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", meanwhile)
+    if left:
+        monkeypatch.setattr(
+            job_commands.ProjectJobs, "_forget_note", lambda *args: None
+        )
+    with caplog.at_level(logging.WARNING, "isd_studio.workspace.commands"):
+        result = bench.send(project, sent).result
+        bench.jobs.keep(project)  # a note that stayed is stored no second time
+    assert bench.queue.get(2)["status"] == "cancelled"
+    assert _revisions(project).count("jobs.cancel") == 1
+    with project.store.read() as db:
+        row = db.execute(
+            "SELECT rev, actor, refs FROM revisions WHERE op = 'jobs.cancel'"
+        ).fetchone()
+    assert (result.status, result.rev) == ("applied", row[0])
+    assert json.loads(row[1]) == {"kind": "person"}
+    assert [ref["uri"] for ref in json.loads(row[2])] == [refs[1]]
+    assert project.store.command(sent["id"]).digest == "another"  # type: ignore[union-attr]
+    assert "another command has" in caplog.text
+    assert bench.queue.notes(project.uuid) == []
+    worker.go.set()
+    bench.close()
+
+
+# What cannot be written at all ------------------------------------------------------------
+
+
+def test_a_job_cancelled_while_it_waits_is_not_started(tmp_path: Path) -> None:
+    worker = Worker()
+    worker.go.clear()
+    queue = a_queue(tmp_path, worker)
+    jobs_ = [
+        int(str(queue.submit("models.predict", PREDICT, "cpu")["id"])) for _ in range(3)
+    ]
+    assert worker.started.wait(10)
+    queue.cancel(jobs_[1])
+    worker.go.set()
+    until(lambda: queue.get(jobs_[2])["status"] == "succeeded")  # one after another
+    assert queue.get(jobs_[1])["status"] == "cancelled"
+    assert len(worker.ran) == 2
+    queue.close()
+
+
+class Says(Worker):
+    """One that fails with a sentence of the test's."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__()
+        self.sentence = sentence
+
+    def __call__(self, parameters: dict[str, Any], context: JobContext) -> Any:
+        super().__call__(parameters, context)
+        raise OSError(self.sentence)
+
+
+def test_an_error_that_is_no_valid_text_is_recorded_all_the_same(
+    tmp_path: Path,
+) -> None:
+    queue = a_queue(tmp_path, Says("No such file: table\udcff.csv"))
+    job = int(str(queue.submit("models.predict", PREDICT, "cpu")["id"]))
+    until(lambda: queue.get(job)["status"] == "failed")
+    assert queue.get(job)["error"] == "No such file: table\\udcff.csv"
+    queue.close()
+
+
+def test_an_end_that_can_never_be_written_is_not_waited_for(tmp_path: Path) -> None:
+    queue = a_queue(tmp_path, Worker())
+    with closing(sqlite3.connect(queue.path)) as db, db:
+        db.execute(
+            "CREATE TRIGGER never BEFORE UPDATE OF result ON jobs "
+            "WHEN NEW.result IS NOT NULL BEGIN SELECT RAISE(ABORT, 'never'); END"
+        )
+    first, second = (
+        int(str(queue.submit("models.predict", PREDICT, "cpu")["id"])) for _ in "ab"
+    )
+    until(lambda: queue.get(second)["status"] == "failed")
+    job = queue.get(first)
+    assert (job["status"], job["result"]) == ("failed", None)
+    assert job["error"] == "Studio could not store what the job gave back"
+    queue.close()
+
+
+def test_a_queue_that_was_never_closed_does_not_keep_python_from_ending(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "ends.py"
+    script.write_text(
+        "import shutil, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.jobs import Jobs\n"
+        "data = Path(sys.argv[1])\n"
+        "def job(parameters, context):\n"
+        "    shutil.rmtree(data)  # its end has nowhere to be written\n"
+        "queue = Jobs(data / 'jobs.sqlite3', {'job': job})\n"
+        "queue.release(queue.hold('job', {}, 'cpu'))  # and reads nothing back\n"
+        "while data.exists():\n"
+        "    time.sleep(0.01)\n"
+    )
+    data = tmp_path / "queue"
+    data.mkdir()
+    ran = subprocess.run(
+        [sys.executable, str(script), str(data)],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert ran.returncode == 0, ran.stderr
