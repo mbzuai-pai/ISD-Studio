@@ -2582,6 +2582,184 @@
       "title": "Substitution",
       "type": "object"
     },
+    "Table": {
+      "description": "One page of a CSV or TSV file.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that the rows are from."
+        },
+        "state": {
+          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/TableColumn"
+          },
+          "type": "array"
+        },
+        "rows_in_file": {
+          "description": "All data rows.",
+          "type": "integer"
+        },
+        "decimal": {
+          "description": "The sign before a number's fraction: ``,`` where the file may write ``1,5`` as a\nnumber, as one that is parted by semicolons does.",
+          "enum": [
+            ".",
+            ","
+          ],
+          "type": "string"
+        },
+        "total": {
+          "description": "Those that ``find`` left.",
+          "type": "integer"
+        },
+        "from": {
+          "description": "The place of the first row here among the ``total``, from 0.",
+          "type": "integer"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The place among the ``total``, from 0, of the row that ``row`` asked for; null\nwhere none was asked for, or it is not among them. ``from`` is then the largest\nmultiple of ``limit`` at or before it; a page that is cut short can end before it."
+        },
+        "places": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where each row that ``places`` asked for stands among the ``total``, from 0, in\nthe order asked; null for one that is not among them. Null where none were asked."
+        },
+        "rows": {
+          "description": "Fewer than were asked for where the page would be too large, and never none\nwhile ``from`` is below ``total``.",
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "notes",
+        "columns",
+        "rows_in_file",
+        "decimal",
+        "total",
+        "from",
+        "at",
+        "places",
+        "rows"
+      ],
+      "title": "Table",
+      "type": "object"
+    },
+    "TableColumn": {
+      "properties": {
+        "name": {
+          "description": "As the file names it: empty where it does not, and two can have the same name.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "number",
+                "text"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "``number`` where every cell of the first 10,000 rows that is not a word for\nnothing reads as one. A value that a reader does not know is treated as ``text``."
+        },
+        "longest": {
+          "description": "The characters of the longest cell of the column in the whole file, the name not\ncounted; 0 where there is none, and no more than a cell of an answer has.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "longest"
+      ],
+      "title": "TableColumn",
+      "type": "object"
+    },
+    "TableRow": {
+      "properties": {
+        "row": {
+          "description": "The data row of the file, from 1, whatever order the rows are shown in.",
+          "type": "integer"
+        },
+        "cells": {
+          "description": "One for each column, as written in the file, without the quotes of its format.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cut": {
+          "description": "The columns, from 0, whose cell is longer than what is given here; absent where\nnone. With ``whole`` a cell is cut only where its row alone is more than a page.",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "row",
+        "cells"
+      ],
+      "title": "TableRow",
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
       "description": "A reference in a command: it is being created, so it is checked in full.\n\nA kind, a nesting or a version form that protocol 1 does not have is ``invalid``\nhere, and so is an unknown field, as in the command. Every other reference in the\nprotocol is read, and is checked for spelling only.",
