@@ -654,12 +654,12 @@ test.describe("other files", () => {
 		]);
 		expect(line?.height).toBeLessThan(at?.height ?? 0);
 		expect(line?.y).toBeGreaterThan(at?.y ?? 0);
-		// Also where the rest of the column are numbers.
+		// Also where the rest of the column are numbers, with more letters that are not as wide.
 		const [kd, seen] = await Promise.all([
 			cells(page, 3).nth(3).boundingBox(),
 			cells(page, 3).nth(3).locator("span").boundingBox(),
 		]);
-		await expect(cells(page, 3).nth(3)).toHaveText("see↵the note");
+		await expect(cells(page, 3).nth(3)).toHaveText("mmol, see↵memo");
 		expect(seen?.height).toBeLessThan(kd?.height ?? 0);
 		await expect(page.getByRole("columnheader", { name: "Note" })).toHaveText(
 			"Note↵by hand",

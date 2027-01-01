@@ -54,13 +54,6 @@ function widthsIn(grid: Element, all: readonly Words[]) {
 	return widths;
 }
 
-/** Of texts in one column, the widest as far as their letters tell: digits and capitals are wider than the others. */
-function longestOf(texts: readonly string[]) {
-	const wide = (text: string) =>
-		text.length + (text.match(/[\dA-Z]/g)?.length ?? 0) / 2;
-	return texts.reduce((most, one) => (wide(one) > wide(most) ? one : most), "");
-}
-
 /** What a text takes in a cell, in pixels, letter by letter: each digit is as wide as the next. */
 export type WidthOf = (text: string, isCode?: boolean) => number;
 const LETTERS = [
@@ -82,6 +75,20 @@ function lettersIn(grid: Element): WidthOf {
 		for (const letter of text) all += of.get(letter) ?? OTHER;
 		return all;
 	};
+}
+
+/** Of the texts in one column the widest, and what it takes: no less than a cell reckons with, or it would have no room for it. */
+function widestOf(
+	texts: readonly string[],
+	widthOf: WidthOf,
+	isCode: boolean,
+): { text: string; width: number } {
+	let widest = { text: "", width: 0 };
+	for (const text of texts) {
+		const width = widthOf(text, isCode);
+		if (width > widest.width) widest = { text, width };
+	}
+	return widest;
 }
 
 export type Fit = {
@@ -116,8 +123,13 @@ export function fitted(
 			kind === "text" && isSequence(cells[column]) ? [column] : [],
 		),
 	);
+	const widthOf = lettersIn(grid);
 	const shown = columns.map(({ kind }, column) =>
-		longestOf(cells[column].map((text) => textOf(text, kind))),
+		widestOf(
+			cells[column].map((text) => textOf(text, kind)),
+			widthOf,
+			codes.has(column),
+		),
 	);
 	const names = widthsIn(
 		grid,
@@ -125,13 +137,13 @@ export function fitted(
 	);
 	const words = widthsIn(
 		grid,
-		shown.map((text, column) => ({ text, isCode: codes.has(column) })),
+		shown.map(({ text }, column) => ({ text, isCode: codes.has(column) })),
 	);
-	const needed = words.map((width, column) => {
+	const needed = shown.map(({ text, width: own }, column) => {
+		const width = Math.max(own, words[column]);
 		const { kind, longest } = columns[column];
 		// Rows that are not here yet can have longer cells. Of a number no more is shown than of these.
-		const more =
-			kind === "text" ? longest / Math.max(shown[column].length, 1) : 1;
+		const more = kind === "text" ? longest / Math.max(text.length, 1) : 1;
 		const wide = Math.max(names[column] + SIGN, width * Math.max(more, 1));
 		return Math.ceil(Math.max(wide + 2 * BESIDE, NARROWEST));
 	});
@@ -153,7 +165,7 @@ export function fitted(
 				needed[column],
 				WIDEST + Math.floor(free / cut.length),
 			);
-	return { widths, codes, widthOf: lettersIn(grid) };
+	return { widths, codes, widthOf };
 }
 
 /** As wide as a column needs, with its name: by the cells that are here, and by how long the longest one in the file is. */
@@ -162,12 +174,18 @@ export function fits(
 	{ name, kind, longest }: Column,
 	cells: readonly string[],
 	isCode: boolean,
+	widthOf: WidthOf,
 ) {
-	const most = longestOf(cells.map((text) => textOf(text, kind)));
+	const { text, width } = widestOf(
+		cells.map((text) => textOf(text, kind)),
+		widthOf,
+		isCode,
+	);
 	const [words, of] = widthsIn(grid, [
-		{ text: most, isCode },
+		{ text, isCode },
 		{ text: oneLine(name) },
 	]);
-	const more = kind === "text" ? longest / Math.max(most.length, 1) : 1;
-	return Math.ceil(Math.max(words * Math.max(more, 1), of + SIGN) + 2 * BESIDE);
+	const more = kind === "text" ? longest / Math.max(text.length, 1) : 1;
+	const wide = Math.max(words, width) * Math.max(more, 1);
+	return Math.ceil(Math.max(wide, of + SIGN) + 2 * BESIDE);
 }

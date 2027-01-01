@@ -110,7 +110,7 @@ export const TABLES = {
 				'"5\' UTR" cut',
 				"plain",
 			][row % 4],
-			["1,5", "0,123456789", "12.25", row === 3 ? "see\nthe note" : "NA"][
+			["1,5", "0,123456789", "12.25", row === 3 ? "mmol, see\nmemo" : "NA"][
 				row % 4
 			],
 		],

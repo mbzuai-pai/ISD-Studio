@@ -503,6 +503,7 @@ export function TableView({
 			columns[column],
 			pages.here().map(({ cells }) => cells[column]),
 			fit.codes.has(column),
+			fit.widthOf,
 		);
 		const most = Math.max(room.width - stays, NARROWEST);
 		setWidth(column, clamp(width, NARROWEST, most));
