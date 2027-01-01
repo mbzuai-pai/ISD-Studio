@@ -182,6 +182,35 @@ export type ExperimentInfo = {
 	made_by: Attribution | null;
 };
 
+/** A PNG, JPEG or SVG file. */
+export type Figure = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that were read for this answer. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	/** What the file is. A reader does not show one that it does not know. */
+	media_type: "image/png" | "image/jpeg" | "image/svg+xml" | (string & Record<never, never>);
+	/**
+	 * Of a PNG or JPEG, in its own pixels, the sides as a window shows them where an Exif
+	 * orientation turns the picture. Null for an SVG, which the window measures.
+	 */
+	width: number | null;
+	/** The same. */
+	height: number | null;
+	/**
+	 * The file's bytes in base64, unchanged. Nothing in them is trusted: a reader shows
+	 * them as an image, and never makes an SVG part of its own page.
+	 */
+	data: string;
+};
+
 export type InspectInput = {
 	sae: string;
 	feature: number;

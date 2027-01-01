@@ -44,6 +44,7 @@ from test_workspace_commands_api import body, make, no_hazard
 from isd_studio import agent_api, caller, runtime, service_secret, workspace
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import Caller, command_router
+from isd_studio.figures_api import figures_router
 from isd_studio.policy import v1
 from isd_studio.policy.model import Grant, SessionRecord, Snapshot
 from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
@@ -119,6 +120,7 @@ class Studio:
         app.include_router(changes_router(self.projects, caller.reader))
         app.include_router(reads_router(self.projects, caller.reader))
         app.include_router(structures_router(self.projects, caller.reader))
+        app.include_router(figures_router(self.projects, caller.reader))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -462,6 +464,7 @@ def version_2_routers() -> list[APIRouter]:
         changes_router(nothing, lambda: nothing),
         reads_router(nothing, lambda: nothing),
         structures_router(nothing, lambda: nothing),
+        figures_router(nothing, lambda: nothing),
         caller.session_router(),
         agent_api.agent_router(nothing, nothing),
     ]
@@ -504,6 +507,7 @@ CLOSED = frozenset(
         ("POST", "/agent/sessions/{session_id}/configure"),
         ("POST", "/agent/sessions/{session_id}/fork"),
         ("POST", "/agent/sessions/{session_id}/close"),
+        ("GET", "/workspace/projects/{project}/figure"),
         ("GET", "/workspace/projects/{project}/structure"),
         ("GET", "/atlas"),
         ("GET", "/atlas/features"),

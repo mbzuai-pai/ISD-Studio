@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+	Figure,
 	Listing,
 	ModelStructure,
 	Resolution,
@@ -9,7 +10,8 @@ import type {
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
 // keeps an answer or asks a second time: who no longer wants one drops it. That does not
-// cancel the request: a structure's holds one of the service's two places until it is answered.
+// cancel the request: that of a structure or a figure holds one of the service's two places
+// for its kind until it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
@@ -44,6 +46,10 @@ async function ask<Answer>(
 /** The structure in the file of an artifact, compared with the record `of` where one is given. */
 export const readStructure = (projectId: number, ref: string, of?: string) =>
 	ask<SecondaryStructure | ModelStructure>("structure", projectId, { ref, of });
+
+/** The PNG, JPEG or SVG file of an artifact, with its bytes. */
+export const readFigure = (projectId: number, ref: string) =>
+	ask<Figure>("figure", projectId, { ref });
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

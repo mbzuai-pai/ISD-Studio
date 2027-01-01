@@ -1,7 +1,7 @@
-//! The reads of a project (`reads_api.py`, `structures_api.py`), which the window names from
-//! the list here: it gives the project's number and the query's values, and the path is made
-//! in the shell. Nothing is written or asked twice. An answer is handed on as the service
-//! wrote it, and a refusal reaches the window as data, as the agent's does.
+//! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`), which the
+//! window names from the list here: it gives the project's number and the query's values, and
+//! the path is made in the shell. Nothing is written or asked twice. An answer is handed on as
+//! the service wrote it, and a refusal reaches the window as data, as the agent's does.
 
 use crate::agent::{failure, percent_encoded};
 use crate::prediction::{refused, request};
@@ -11,7 +11,8 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 4] = [
+const READS: [(&str, &[&str]); 5] = [
+    ("figure", &["ref"]),
     ("resolve", &["q", "complete", "near"]),
     ("resource", &["ref"]),
     (
@@ -200,6 +201,7 @@ mod tests {
                 json!({"experiment": 5, "dataset": 4, "limit": 3, "after": 2, "kind": "record"}),
                 "resources?kind=record&after=2&limit=3&dataset=4&experiment=5",
             ),
+            ("figure", json!({"ref": "x"}), "figure?ref=x"),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (
                 "structure",
@@ -261,6 +263,7 @@ mod tests {
         ] {
             assert!(asked("resource", query.clone()).is_err(), "{query}");
         }
+        assert!(asked("figure", json!({"ref": "x", "of": "y"})).is_err()); // a structure's
     }
 
     #[test]
@@ -329,6 +332,7 @@ mod tests {
         };
         assert_eq!(given("structure"), Some(STRUCTURE_LIMIT));
         assert_eq!(given("resource"), None); // the client's own
+        assert_eq!(given("figure"), None);
     }
 
     #[test]
