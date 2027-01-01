@@ -3505,16 +3505,21 @@ test("a sentence that goes on behind a name is not looked for at every key", asy
 		const its = Array.from({ length: 20 }, (_, n) => record("Clone " + (n + 100)));
 		return { found: "Clone 1".startsWith(typed) ? its : [], more: "Clone 1".startsWith(typed) };`,
 	);
+	// By the clock of the page: a busy machine has pauses of its own between two keys, and in a pause it is looked for.
+	await page.clock.install({ time: 0 });
 	await open(page);
+	const goes = await inSteps(page);
 	await write(page, "Is @Clone so");
-	await page.waitForTimeout(700);
+	await goes(700);
 	const before = (await wasAsked(page)).length;
-	const began = Date.now();
-	await page.keyboard.type("onerthanlater");
-	// On a busy machine there is a pause between two keys, and in a pause it is looked for.
-	const pauses = (Date.now() - began) / 250;
-	await page.waitForTimeout(700);
-	expect((await wasAsked(page)).length - before).toBeLessThan(4 + pauses);
+	for (const letter of "onerthanlater") {
+		await page.keyboard.type(letter);
+		await goes(50);
+	}
+	await goes(700);
+	const looks = (await wasAsked(page)).length - before;
+	expect(looks).toBeGreaterThan(0);
+	expect(looks).toBeLessThan(4);
 });
 
 test("a number behind a name that has none stays in the sentence", async ({

@@ -600,8 +600,21 @@ test.describe("reference chips and peeks", () => {
 		const loads = section(page, DARK, "Peek card").getByRole("button", {
 			name: "A peek that loads",
 		});
-		await loads.hover();
-		await expect(tooltip(page).getByRole("status")).toBeVisible();
+		// It is ready 600 ms after the pointer has come, and a slow machine can have both at once: whoever comes again sees it load again.
+		await page.evaluate(() => {
+			new MutationObserver(() => {
+				if (document.querySelector("[role=tooltip] [role=status]"))
+					document.body.dataset.loaded = "told";
+			}).observe(document.body, { subtree: true, childList: true });
+		});
+		await expect(async () => {
+			await page.mouse.move(2, 2, { steps: 4 });
+			await expect(tooltip(page)).toHaveCount(0);
+			await loads.hover();
+			await expect(page.locator("body[data-loaded]")).toHaveCount(1, {
+				timeout: 2000,
+			});
+		}).toPass({ timeout: 30_000 });
 		await expect(loads).toHaveAccessibleDescription(
 			/Loading the preview\.$|Last changed by Agent 1, 2 min ago\.$/,
 		);

@@ -214,7 +214,8 @@ const NO_FORMULA = [
 	// "- strand", "-ve", "@smith", "+Mg2+"; and not "-A1", which is a cell
 	/^[-+@]+\s*(?!\$?[a-z]{1,3}\$?\d+$)[\p{L}_][\p{L}\p{N}_.]*[-+]?(?:,?\s+[\p{L}\p{N}][^"!|&(=:]*)?$/iu,
 ];
-const noFormula = (words: string) => (isFormula(words) ? `'${words}` : words);
+export const noFormula = (words: string) =>
+	isFormula(words) ? `'${words}` : words;
 /** With a tab between two cells, as a spreadsheet takes it. */
 export const tableAsCells = ({
 	head,
