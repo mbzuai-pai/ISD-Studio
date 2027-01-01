@@ -76,6 +76,7 @@ __all__ = [
     "Question",
     "Refused",
     "Reply",
+    "Reused",
     "Sent",
     "ViewOperation",
     "carried_out",
@@ -177,6 +178,14 @@ class Refused(Exception):
         self.current = current
 
 
+class Reused(Refused):
+    """The command ID is another command's, which its project may not have stored yet:
+    nothing is stored of this one."""
+
+    def __init__(self) -> None:
+        super().__init__("invalid", say("command_id_reused"))
+
+
 @dataclass(frozen=True)
 class Plan:
     """What a command would change, worked out before anyone is asked."""
@@ -243,12 +252,18 @@ class Operation:
     the command and before it is applied, outside any transaction, and may raise
     :class:`Refused`. Nothing of such a file is opened before the gate has decided."""
     at_once: (
-        Callable[[Project, Done, tuple[ParsedRef, ...]], Callable[[], None]] | None
+        Callable[
+            [Project, Done, tuple[ParsedRef, ...]],
+            tuple[Done, Callable[[], None]] | None,
+        ]
+        | None
     ) = None
     """Where set, the command's effect is outside the project and does not wait for the
     project's other writes (ADR 0003, section 3): it is checked and decided from what can
-    be read, carried out by this, and then stored, soon or later. This keeps what it was
-    given until the returned call says that it is stored. ``apply`` is then only for a
+    be read, carried out by this, and then stored, soon or later. It returns what is to be
+    stored, which for a command carried out before is what was to be stored then, and what
+    to call once it is; None where the project has the command already. It keeps what it
+    was to store until then (``Commands``' ``carried``). ``apply`` is then only for a
     command that the person allows."""
 
 
@@ -303,12 +318,6 @@ class _Remembered:
             if len(theirs) > _REMEMBERED_OF_ONE:
                 self._forget(next(iter(theirs)))
 
-    def forget(self, project: str, command_id: str) -> None:
-        """Keep no result of the command, where its project has one now."""
-        with self._lock:
-            if (project, command_id) in self._held:
-                self._forget((project, command_id))
-
     def get(self, project: str, command_id: str) -> "_Kept | None":
         with self._lock:
             self._forget_the_old()
@@ -353,8 +362,13 @@ class Commands:
         views: Mapping[str, ViewOperation] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        carried: Callable[[Project, str], Done | None] = lambda project, command_id: (
+            None
+        ),
     ) -> None:
         self._gate = gate
+        # what was carried out under a command's ID and its project has yet to store
+        self._carried = carried
         self._operations = operations
         self._views = {} if views is None else views
         if set(self._views) & set(operations):
@@ -396,7 +410,8 @@ class Commands:
                 project, command, digest, operation, args, targets, actor, can_wait
             )
         except Refused as refused:
-            if refused.code == "unavailable":  # says nothing about the command
+            # says nothing about the command that the ID would keep
+            if refused.code == "unavailable" or isinstance(refused, Reused):
                 return rejection(command.id, refused)
             return self._reject(project, command, digest, actor, refused)
         except _Ask as ask:
@@ -752,8 +767,14 @@ class Commands:
         scope = None if plan is None else plan.scope
         question = Question(actor, command.op, project.uuid, affected, can_wait, scope)
         self._decide(question, plan, args)
-        done = carried_out(command, actor, changed=plan is not None)
-        stored = operation.at_once(project, done, targets)
+        carried = operation.at_once(
+            project, carried_out(command, actor, changed=plan is not None), targets
+        )
+        if carried is None:
+            raise CommandExists(command.id, "applied", True)
+        done, stored = carried
+        if not _may_read(actor, done.record):  # another's, sent at the same moment
+            raise Reused()
         result = Result.model_validate({**done.record["result"], "rev": None})
         status = done.record["http"]
         try:
@@ -764,11 +785,6 @@ class Commands:
                 command.id,
                 exc_info=True,
             )
-            sender = json.dumps(done.actor, sort_keys=True)
-            kept = StoredCommand(
-                command.id, digest, "applied", None, done.record, timestamp()
-            )
-            self._remembered.put(project.uuid, sender, (kept, None))
             return Reply(result, status)
         stored()
         return Reply(result.model_copy(update={"rev": rev}), status)
@@ -793,7 +809,6 @@ class Commands:
                 )
         except CommandExists:
             pass
-        self._remembered.forget(project.uuid, done.command)
         stored = project.store.command(done.command)
         return None if stored is None else stored.rev
 
@@ -807,6 +822,17 @@ class Commands:
             stored, recall = held
         else:
             stored = project.store.command(command_id)
+            if stored is None:  # carried out, perhaps, and not stored yet
+                done = self._carried(project, command_id)
+                if done is not None:
+                    stored = StoredCommand(
+                        command_id,
+                        done.digest,
+                        "applied",
+                        None,
+                        done.record,
+                        timestamp(),
+                    )
         if stored is None:
             return None
         another = not _may_read(actor, stored.result)

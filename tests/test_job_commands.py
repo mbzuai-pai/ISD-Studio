@@ -592,7 +592,9 @@ class Bench:
             data / "jobs.sqlite3", {"models.predict": worker}, job_inputs.CHECKS
         )
         self.jobs = ProjectJobs(self.queue, projects)
-        self.commands = Commands(_allow, self.jobs.operations)
+        self.commands = Commands(
+            _allow, self.jobs.operations, carried=self.jobs.carried
+        )
         self.jobs.commands = self.commands
 
     def send(self, project: Project, sent: dict[str, Any]) -> Reply:
@@ -709,6 +711,7 @@ def test_the_queue_remembers_what_a_command_id_asked_for(
     refused = second.send(project, other).result.error
     assert refused is not None and refused.message == say("command_id_reused")
     assert len(second.queue.list()) == 1 and worker.ran == []
+    assert project.store.command(sent["id"]) is None  # the ID is still the job's
     first.close()
     second.close()
 

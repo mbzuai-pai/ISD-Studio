@@ -6,6 +6,8 @@ Submit a job to `POST /jobs`. For example, after installing the provider, send `
 
 A job records its operation, parameters, selected device, progress, status, result or error in the Studio data directory. Pass a workspace project ID to associate a run; `GET /jobs?project_id=1` lists that project's runs, newest first. History survives a restart. A runtime that discovers an unfinished job from a dead owner records the interruption as a failure.
 
+Where the queue's database cannot be written, as on a full disk, the worker keeps the job, and what it computed, until it can, and the jobs behind it wait. A progress report that cannot be written is dropped. A runtime that stops first leaves such a job to be recorded as interrupted.
+
 ## Jobs of a project in a folder
 
 Only a [preview](workspace-preview.md) has such projects. There a job is asked for as a command, `jobs.submit`, and cancelled by `jobs.cancel` ([ADR 0023](../adr/0023-a-job-in-the-command-path.md)); `POST /jobs` with such a project, and version 1.0's cancel, are turned into these. `job_commands.py` holds both.
@@ -13,7 +15,7 @@ Only a [preview](workspace-preview.md) has such projects. There a job is asked f
 - The command names what the job reads in `targets`, pinned: the dataset, the probe or the jobs that its parameters use, and nothing else. A command names at most 1,000 jobs.
 - The queue holds the job until the command is stored. The run record is then written in `.isd/runs/`, and the worker gets the job.
 - A job's end is written in its run and makes one revision, `jobs.finish`. A job that succeeds and cannot be recorded stays `succeeded` and is tried again with growing pauses; it becomes `failed` only where its project was forgotten or replaced.
-- A cancel does not wait for the project's other writes. Where the project cannot be had at once, the queue keeps what is to be stored, and the owner stores it later.
+- A cancel names one job. Where the project's other writes hold it up, the queue keeps what is to be stored, the command answers `applied` with a null `rev`, and the owner stores it later ([ADR 0023](../adr/0023-a-job-in-the-command-path.md), point 3, says where a cancel still waits).
 - A probe's file is opened only once the command is allowed, and again by the job (`probe_files.py`). An agent applies a probe from outside the project folder only where a run of the project made it.
 - A queue database that is busy or broken gives a command 503 `unavailable`.
 
