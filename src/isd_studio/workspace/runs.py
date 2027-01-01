@@ -149,6 +149,15 @@ class Runs:
         self._create(record)
         return record
 
+    def put(self, record: Run) -> None:
+        """Write a run that was made up elsewhere, as one is kept with a queued job,
+        where the project does not have it yet."""
+        try:
+            self.read(record.id)
+        except UnknownRun:
+            _pinned(record.inputs), _pinned(record.models), _pinned(record.code)
+            self._create(record)
+
     def _create(self, record: Run) -> None:
         text = _text(record.model_dump())  # refuses a value before any write
         with self._writing() as root:
@@ -157,7 +166,8 @@ class Runs:
                 runs.mkdir(exist_ok=True)
             self._require_folder(runs)
             folder = runs / record.id
-            folder.mkdir()
+            folder.mkdir(exist_ok=True)  # a write that was stopped can leave it empty
+            self._require_folder(folder)
             _write(folder / "run.json", text)
             sync_folder(runs)
             sync_folder(runs.parent)

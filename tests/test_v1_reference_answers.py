@@ -368,7 +368,8 @@ def test_the_reference_examples_are_answered_as_on_main(
         assert written == {
             ("projects.create", "local"),
             ("datasets.import", "local"),
-            ("jobs.finish", "studio"),  # every experiment here is a job's
+            ("jobs.submit", "local"),  # a job is asked for as a command is
+            ("jobs.finish", "studio"),  # its end, with the experiment that it saved
         }
 
 

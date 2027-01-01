@@ -1,6 +1,6 @@
 # ADR 0023: A job in the command path
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 - **Issue:** C03 (#118)
 - **Related:** [ADR 0006](0006-credentials-permissions-and-session-tokens.md), section 4 (`jobs.submit`, `jobs.cancel`); [ADR 0014](0014-a-resumed-session-is-found-by-its-conversation.md); [ADR 0010](0010-another-session-is-not-shown-a-commands-result.md)

@@ -1,7 +1,7 @@
 """HTTP entry points for the local job queue and compute devices."""
 
 import json
-from typing import Annotated, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,9 @@ from isd_studio.policy.v1 import caller
 from isd_studio.providers import riboloop, torch_build
 from isd_studio.providers.riboloop import device_options
 from isd_workspace_protocol import Actor
+
+if TYPE_CHECKING:
+    from isd_studio.job_commands import ProjectJobs
 
 router = APIRouter()
 
@@ -88,7 +91,15 @@ def submit(
     actor: Annotated[Actor | None, Depends(caller)],
 ) -> dict[str, JsonValue]:
     jobs: Jobs = request.app.state.jobs
+    projects: ProjectJobs | None = request.app.state.project_jobs
     try:
+        # In a preview, a job of a project in a folder is asked for as a command is.
+        if projects is not None and actor is not None and body.project_id is not None:
+            record = projects.submit_v1(
+                actor, body.project_id, body.operation, body.parameters, body.device
+            )
+            if record is not None:
+                return record
         return jobs.submit(
             body.operation,
             body.parameters,
@@ -120,9 +131,18 @@ def get(job_id: int, request: Request) -> dict[str, JsonValue]:
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=None)
-def cancel(job_id: int, request: Request) -> dict[str, JsonValue]:
+def cancel(
+    job_id: int,
+    request: Request,
+    actor: Annotated[Actor | None, Depends(caller)],
+) -> dict[str, JsonValue]:
     jobs: Jobs = request.app.state.jobs
+    projects: ProjectJobs | None = request.app.state.project_jobs
     try:
+        if projects is not None and actor is not None:
+            record = projects.cancel_v1(actor, job_id)
+            if record is not None:
+                return record
         return jobs.cancel(job_id)
     except KeyError as exc:
         raise HTTPException(404, detail="Job not found") from exc

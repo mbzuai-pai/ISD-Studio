@@ -567,7 +567,11 @@ export type Result = {
 	 * to have applied, so the client reads the state again.
 	 */
 	status: "applied" | "rejected" | "pending_approval" | (string & Record<never, never>);
-	/** The revision the command made, when it made one. */
+	/**
+	 * The revision the command made, when it made one. Null also where it is not stored
+	 * yet, as a cancel that did not wait for the project's writes can be: send the same ID
+	 * again, or read the job.
+	 */
 	rev: number | null;
 	/** The resources it made or changed, pinned. */
 	refs: ResourceRef[];

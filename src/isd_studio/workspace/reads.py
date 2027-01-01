@@ -1600,13 +1600,19 @@ def located(view: View, storage: str, path: str) -> Path | None:
     The path is what ``.isd/`` says, so a file of the project is looked at only where it
     really lies inside the folder, outside ``.isd/``, and one outside only for the person
     and ``local``."""
+    return file_at(view.folder, storage, path, outside=view.sees_outside)
+
+
+def file_at(folder: Path, storage: str, path: str, *, outside: bool) -> Path | None:
+    """:func:`located` in the project at ``folder``; ``outside`` says whether a file
+    outside it is to be looked at. Nothing is opened."""
     try:
         if storage == "external":
-            if not view.sees_outside:
+            if not outside:
                 return None
             file = Path(path).resolve(strict=True)
         else:
-            folder = view.folder.resolve(strict=True)
+            folder = folder.resolve(strict=True)
             file = (folder / path).resolve(strict=True)
             parts = file.relative_to(folder).parts
             # ``.ISD`` is the same folder where names are matched without their case

@@ -35,6 +35,7 @@ __all__ = [
     "dataset_source",
     "import_dataset",
     "list_projects",
+    "probe_bytes",
     "project",
     "records",
     "save_experiment",
@@ -178,6 +179,14 @@ def artifact(project_id: int, artifact_id: int) -> dict[str, object]:
     served = _projects()
     answers = v1 if served is None else served
     return answers.artifact(project_id, artifact_id)
+
+
+def probe_bytes(project_id: int, artifact_id: int) -> bytes | None:
+    """The file of a probe of a project in a folder, read with that project's guards
+    (``probe_files.py``); None where version 1.0's database answers, whose files are read
+    as they were."""
+    served = _projects()
+    return None if served is None else served.probe_bytes(project_id, artifact_id)
 
 
 def dataset_source(project_id: int, dataset_id: int) -> dict[str, object]:
