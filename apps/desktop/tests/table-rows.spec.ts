@@ -1,4 +1,5 @@
 // What the table viewer makes of the rows that it gets (`src/viewers/table/table.ts` and `pages.ts`), without a page.
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
 	type Block,
@@ -13,6 +14,7 @@ import {
 } from "../src/viewers/table/blocks";
 import { PAGE, Pages } from "../src/viewers/table/pages";
 import {
+	type Column,
 	copyOf,
 	isFound,
 	isSequence,
@@ -21,13 +23,14 @@ import {
 	namedSo,
 	nameOf,
 	nearTo,
+	oneLine,
 	pieces,
 	type ReadTable,
 	shortened,
 	type TablePage,
 	turned,
 } from "../src/viewers/table/table";
-import { keysOf } from "../src/viewers/table/widths";
+import { keysOf, textOf } from "../src/viewers/table/widths";
 
 const cells = (top: number, left: number, foot = top, right = left): Block => ({
 	from: { at: top, column: left },
@@ -307,6 +310,26 @@ test("what was looked for is found in a cell, in capitals or not", () => {
 	expect(pieces("abab", "b").map(({ from }) => from)).toEqual([0, 1, 2, 3]);
 });
 
+test("cells are found as the service finds them, which reads the same examples", () => {
+	const { found, shown } = JSON.parse(
+		readFileSync(
+			new URL("../../../tests/fixtures/tables/found.json", import.meta.url),
+			"utf8",
+		),
+	) as {
+		shown: [string, string][];
+		found: [string, Column["kind"], string, TablePage["decimal"], boolean][];
+	};
+	expect(shown.length).toBeGreaterThan(10);
+	for (const [text, short] of shown) expect(shortened(text)).toBe(short);
+	expect(found.length).toBeGreaterThan(40);
+	for (const [text, kind, find, decimal, is] of found)
+		expect(
+			isFound(text, kind, find, decimal),
+			`${find} in ${text}, ${kind}, with "${decimal}"`,
+		).toBe(is);
+});
+
 test("a motif is found in DNA and in RNA", () => {
 	const found = (text: string, find: string) =>
 		pieces(text, find)
@@ -377,24 +400,44 @@ test("cells are copied as the file has them, and none of them becomes a formula"
 		[
 			["RNA-001", "0.8886016071938435"],
 			["=SUM(A1)", "-4"],
-			["two\nlines\tand", ""],
+			['two\n=1+1\tand "so"', ""],
 		],
 	);
 	expect(text).toBe(
-		"rna_id\tp <adj>\nRNA-001\t0.8886016071938435\n'=SUM(A1)\t-4\ntwo lines and\t",
+		'rna_id\tp <adj>\nRNA-001\t0.8886016071938435\n\'=SUM(A1)\t-4\n"two\n\'=1+1\tand ""so"""\t',
 	);
 	expect(html).toContain("<thead>");
 	expect(html).toContain(">p &lt;adj&gt;</th>");
 	expect(html).toContain(">'=SUM(A1)</td>");
+	// It stays one cell, in a spreadsheet too.
+	expect(html).toContain(
+		`>two<br style="mso-data-placement:same-cell">'=1+1\tand &quot;so&quot;</td>`,
+	);
 	expect(html).not.toContain("<adj>");
 	const plain = copyOf(undefined, [["a", "b"]]);
 	expect(plain.text).toBe("a\tb");
 	expect(plain.html).not.toContain("<thead>");
 });
 
-test("the words are copied with their spaces, and only what would break the table is one", () => {
-	const { text } = copyOf(undefined, [["a  b ", "c\td\r\ne"]]);
-	expect(text).toBe("a  b \tc d e");
+test("the words are copied with their spaces and lines, as a spreadsheet writes them between tabs", () => {
+	const { text, html, quoted } = copyOf(undefined, [
+		["a  b ", "c\td\r\ne", '5" long', '"so"'],
+	]);
+	expect(text).toBe('a  b \t"c\td\r\ne"\t5" long\t"""so"""');
+	expect(html).toContain("white-space:pre-wrap");
+	expect(html).toContain(">a  b </td>");
+	expect(quoted).toBe(0);
+	// One alone is a text and no table.
+	const one = copyOf(undefined, [['"c"\td\r\n=e']]);
+	expect(one.text).toBe('"c"\td\r\n\'=e');
+	expect(one.quoted).toBe(1);
+	expect(copyOf(["n"], [["a\nb"]]).text).toBe('n\n"a\nb"');
+});
+
+test("a text with lines of its own is shown in one, with a sign where each ends", () => {
+	expect(oneLine("one\ntwo\r\nthree\rfour")).toBe("one↵two↵three↵four");
+	expect(oneLine("two  spaces\tand a tab")).toBe("two  spaces\tand a tab");
+	expect(textOf("one\ntwo", "text")).toBe("one↵two");
 });
 
 test("more than a letter can hold is copied as text alone", () => {
@@ -463,7 +506,10 @@ test("the column at a place is the last that begins before it", () => {
 });
 
 /** A file of so many rows, whose answers come when they are told to. */
-function file(total: number, { most = PAGE, cutAt = -1, isLong = false } = {}) {
+function file(
+	total: number,
+	{ most = PAGE, cuts = [] as number[], isLong = false, isWrong = false } = {},
+) {
 	const asked: {
 		from: number;
 		limit: number;
@@ -481,16 +527,17 @@ function file(total: number, { most = PAGE, cutAt = -1, isLong = false } = {}) {
 		state: "current",
 		notes: [],
 		columns: [{ name: "n", kind: "number", longest: 5 }],
+		decimal: ".",
 		rows_in_file: total,
 		total,
-		from,
+		from: isWrong ? from - (from % 500) : from,
 		at: null,
 		rows: Array.from(
 			{ length: Math.max(0, Math.min(limit, most, total - from)) },
 			(_, i) => ({
 				row: from + i + 1,
 				cells: [String(from + i), whole ? "all of it" : "some"],
-				...(from + i === cutAt && (!whole || isLong) && { cut: [1] }),
+				...(cuts.includes(from + i) && (!whole || isLong) && { cut: [1] }),
 			}),
 		),
 	});
@@ -603,36 +650,110 @@ test("a stretch is read as a whole, with the rows that are here already, and wit
 	expect(asked.map(({ from, limit }) => [from, limit])).toEqual([
 		[200, 10_000],
 		[10_200, 10_000],
-		[20_200, 10_000],
+		[20_200, 4_800],
 	]);
 	// For what is only looked at they stay small.
 	pages.wants(600, 630);
 	expect(asked.at(-1)?.limit).toBe(PAGE);
 });
 
-test("a row of which a part is here can be had as a whole, and is asked for once", async () => {
-	const { pages, asked } = file(450, { cutAt: 3 });
-	void pages.whole(3);
-	void pages.whole(3);
-	expect(asked.map(({ from, whole }) => [from, whole])).toEqual([[3, true]]);
+test("for a few rows a few are asked for, also where more would have room", async () => {
+	const { pages, asked } = file(25_000);
+	void pages.one(600);
+	void pages.all(700, 740, [0]);
+	expect(asked.map(({ from, limit }) => [from, limit])).toEqual([
+		[600, 1],
+		[700, 41],
+	]);
+});
+
+test("rows of which a part is here can be had as a whole: those in sight, together, and one question after the other", async () => {
+	const { pages, asked } = file(450, { cuts: [3, 4, 5, 9, 20] });
+	const questions = () =>
+		asked.map(({ from, limit, whole }) => [from, limit, whole]);
+	pages.wantsWhole([3, 4, 5, 9]);
+	pages.wantsWhole([3, 4, 5, 9]);
+	expect(questions()).toEqual([[3, 3, true]]);
+	// Somebody has gone on: what is out of sight by now is not asked for.
+	pages.wantsWhole([20]);
+	expect(asked).toHaveLength(1);
 	const before = pages.version();
 	asked[0].gives();
 	await settle();
 	expect(pages.rowAt(3)).toEqual({ row: 4, cells: ["3", "all of it"] });
+	expect(pages.rowAt(5)).toEqual({ row: 6, cells: ["5", "all of it"] });
 	expect(pages.version()).toBe(before + 1);
-	void pages.whole(3);
-	expect(asked).toHaveLength(1);
-	// Where that fails the part stays, and nothing is said.
-	const other = file(450, { cutAt: 3 });
-	void other.pages.whole(3);
-	other.asked[0].fails();
+	expect(questions()).toEqual([
+		[3, 3, true],
+		[20, 1, true],
+	]);
+	// Where that fails the part stays, nothing is said, and it is not tried again and again.
+	asked[1].fails();
 	await settle();
-	expect(other.pages.rowAt(3)?.cells[1]).toBe("some");
-	expect(other.pages.failure).toBeUndefined();
+	expect(pages.rowAt(20)?.cells[1]).toBe("some");
+	expect(pages.failure).toBeUndefined();
+	pages.wantsWhole([20]);
+	expect(asked).toHaveLength(2);
+});
+
+test("a row that is still cut when all of it was asked for is not asked for again", async () => {
+	const { pages, asked } = file(450, { cuts: [3, 4], isLong: true });
+	pages.wantsWhole([3, 4]);
+	asked[0].gives();
+	await settle();
+	expect(asked.map(({ from }) => from)).toEqual([3, 4]);
+	asked[1].gives();
+	await settle();
+	pages.wantsWhole([3, 4]);
+	expect(asked).toHaveLength(2);
+});
+
+test("a row that went and came again can be had as a whole again", async () => {
+	const { pages, asked } = file(100_000, { cuts: [3] });
+	pages.wantsWhole([3]);
+	asked[0].gives();
+	await settle();
+	expect(pages.rowAt(3)?.cut).toBeUndefined();
+	for (let at = 200; at < 11_000; at += 200) {
+		pages.wants(at, at + 20);
+		asked.at(-1)?.gives();
+		await settle();
+	}
+	expect(pages.rowAt(3)).toBeUndefined();
+	pages.wants(0, 20);
+	asked.at(-1)?.gives();
+	await settle();
+	expect(pages.rowAt(3)?.cut).toEqual([1]);
+	pages.wantsWhole([3]);
+	expect(asked.at(-1)).toMatchObject({ from: 3, whole: true });
+});
+
+test("an answer without rows, or with others than were asked for, is a failure and is not asked for again and again", async () => {
+	const none = file(5000, { most: 0 });
+	none.pages.wants(600, 630);
+	none.asked[0].gives();
+	await settle();
+	expect(none.pages.failure).toBe("These rows could not be read.");
+	expect(none.asked).toHaveLength(1);
+	const other = file(5000, { isWrong: true });
+	const rows = other.pages.all(600, 603, [0]);
+	other.asked[0].gives();
+	await expect(rows).rejects.toThrow("These rows could not be read.");
+});
+
+test("whoever has gone on is not stopped by rows that were only passed by", async () => {
+	const { pages, asked, froms } = file(5000);
+	pages.wants(600, 630);
+	pages.wants(1000, 1030);
+	pages.wants(2000, 2030);
+	asked[0].fails();
+	await settle();
+	expect(pages.failure).toBeUndefined();
+	expect(froms()).toEqual([600, 1000, 2000]);
 });
 
 test("a cell that was given only in part is read as a whole before it is copied, and only where it is wanted", async () => {
-	const { pages, asked } = file(450, { cutAt: 3 });
+	const { pages, asked } = file(450, { cuts: [3] });
 	expect(await pages.all(0, 5, [0])).toHaveLength(6);
 	expect(asked).toHaveLength(0);
 	const all = pages.all(0, 5, [1]);
@@ -648,7 +769,7 @@ test("a cell that was given only in part is read as a whole before it is copied,
 		"all of it",
 	]);
 	// One that is too long for any answer is not copied in part.
-	const other = file(450, { cutAt: 3, isLong: true });
+	const other = file(450, { cuts: [3], isLong: true });
 	const fails = other.pages.all(0, 5, [0, 1]);
 	await settle();
 	other.asked[0].gives();

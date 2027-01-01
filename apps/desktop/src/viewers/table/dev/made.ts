@@ -4,6 +4,7 @@ import { type Column, isFound, type ReadTable, type TableRow } from "../table";
 type Made = {
 	columns: readonly Column[];
 	count: number;
+	decimal?: ",";
 	/** The cells of a data row, from 0 on. */
 	cells: (row: number) => readonly string[];
 };
@@ -96,6 +97,22 @@ export const TABLES = {
 			return [idOf(row), sequence(row, length), String(length)];
 		},
 	},
+	/** Notes that somebody wrote in a spreadsheet: with lines, spaces and quotes of their own; and with commas in the numbers. */
+	notes: {
+		columns: [text("Sample", 6), text("Note\nby hand", 40), number("Kd")],
+		count: 30,
+		decimal: ",",
+		cells: (row: number) => [
+			`WT ${row + 1}`,
+			[
+				"first line\nsecond line\r\n=1+1",
+				"two  spaces,\ttab",
+				'"5\' UTR" cut',
+				"plain",
+			][row % 4],
+			["1,5", "0,123456789", "12.25", "NA"][row % 4],
+		],
+	},
 	empty: {
 		columns: [text("Sample"), number("Reads")],
 		count: 0,
@@ -107,6 +124,7 @@ export type TableName = keyof typeof TABLES;
 /** So much of a cell is given, unless all of it is asked for. */
 const LONGEST = 2000;
 const NOTHING = ["", "NA"];
+const numberOf = (text: string) => Number(text.replace(",", "."));
 /** Numbers by value, words as a person puts them, and what is missing at the end, whichever way. */
 function inOrder(
 	rows: number[],
@@ -123,11 +141,27 @@ function inOrder(
 		if (isX || isY) return Number(isX) - Number(isY) || a - b;
 		const by =
 			columns[sort].kind === "number"
-				? Number(x) - Number(y)
+				? numberOf(x) - numberOf(y)
 				: words.compare(x, y);
 		return by * way || a - b;
 	});
 }
+
+/** The file as it is later: from version 10 on a column more stands before the others, and from 20 on only the first three are left. */
+const later = (made: Made, version: number): Made =>
+	version >= 20
+		? {
+				...made,
+				columns: made.columns.slice(0, 3),
+				cells: (row) => made.cells(row).slice(0, 3),
+			}
+		: version >= 10
+			? {
+					...made,
+					columns: [text("batch", 2), ...made.columns],
+					cells: (row) => [`b${1 + (row % 3)}`, ...made.cells(row)],
+				}
+			: made;
 
 /** With `wait` in ms before each answer. */
 export function readsOf(
@@ -139,10 +173,15 @@ export function readsOf(
 		version = (): number => 1,
 	} = {},
 ): ReadTable {
-	const made: Made = TABLES[name];
+	const first: Made = TABLES[name];
 	const orders = new Map<string, readonly number[]>();
-	const orderOf = (sort: number | undefined, down: boolean, find: string) => {
-		const key = JSON.stringify([sort, down, find]);
+	const orderOf = (
+		made: Made,
+		sort: number | undefined,
+		down: boolean,
+		find: string,
+	) => {
+		const key = JSON.stringify([made.columns.length, sort, down, find]);
 		const known = orders.get(key);
 		if (known) return known;
 		let rows = Array.from({ length: made.count }, (_, i) => i);
@@ -151,7 +190,7 @@ export function readsOf(
 				made
 					.cells(row)
 					.some((cell, column) =>
-						isFound(cell, made.columns[column].kind, find),
+						isFound(cell, made.columns[column].kind, find, made.decimal),
 					),
 			);
 		if (sort !== undefined) rows = inOrder(rows, made, sort, down);
@@ -169,8 +208,11 @@ export function readsOf(
 		whole,
 	}) => {
 		if (wait) await new Promise((done) => setTimeout(done, wait));
+		const made = later(first, version());
 		const isPlain = sort === undefined && !find;
-		const order = isPlain ? undefined : orderOf(sort, down, find.toLowerCase());
+		const order = isPlain
+			? undefined
+			: orderOf(made, sort, down, find.toLowerCase());
 		const total = order?.length ?? made.count;
 		const placeOf = (row: number) => {
 			const at = order ? order.indexOf(row - 1) : row - 1;
@@ -199,6 +241,7 @@ export function readsOf(
 			state,
 			notes,
 			columns: made.columns,
+			decimal: made.decimal ?? ".",
 			rows_in_file: made.count,
 			total,
 			from: begin,

@@ -11,27 +11,33 @@ export type Column = {
 export type TableRow = {
 	/** The data row in the file, from 1 on, whatever the order that is shown: references are made of it. */
 	row: number;
+	/** One for each column. */
 	cells: readonly string[];
 	/** The columns in which the cell is longer than what is given of it. */
 	cut?: readonly number[];
 };
-/** What the service answers (`GET …/table`): some rows of a file, in the order and with the word that were asked for. */
+/** What the service answers (`GET …/table`): some rows of a file, in the order and with the word that were asked for. Places among them, as `from`, `at` and `places`, count from 0. */
 export type TablePage = {
 	ref: { uri: string };
 	/** "gone": the version that was asked for is no longer there, and this is the file as it is now. */
 	state: string;
 	notes: readonly string[];
 	columns: readonly Column[];
+	/** The sign that parts a number's digits. Where it is a comma, some can still have a point. */
+	decimal: "." | ",";
 	rows_in_file: number;
 	/** Those that are left by `find`. */
 	total: number;
+	/** As it was asked for; with `row` the beginning of its page. */
 	from: number;
 	/** Where the row stands that was asked for, or null. */
 	at: number | null;
 	/** Where the `places` stand that were asked for, or null for one that is not among these rows. */
 	places?: readonly (number | null)[] | null;
+	/** From there on, without a gap. They can be fewer than were asked for, and are never none as long as there are rows. */
 	rows: readonly TableRow[];
 };
+/** `find` has up to 200 letters. */
 export type Query = { sort?: number; down?: boolean; find?: string };
 /** Asks Studio for rows. It rejects with an error whose message is a sentence for a person. */
 export type ReadTable = (
@@ -118,10 +124,13 @@ export function meant(words: string) {
 	return NUMBER.test(plainer) ? plainer : text;
 }
 
+/** With a point, whichever sign the file has. */
+const pointed = (text: string, decimal: TablePage["decimal"]) =>
+	decimal === "," ? text.replace(",", ".") : text;
 const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
 /** Whether the number of a cell, rounded to as many digits as somebody typed, is what they typed. */
 function isRounded(text: string, find: string) {
-	if (!text || !NUMBER.test(find)) return false;
+	if (!NUMBER.test(text.trim()) || !NUMBER.test(find)) return false;
 	const digits = find
 		.replace(/e.*$/i, "")
 		.replace(/[-+.]/g, "")
@@ -135,14 +144,23 @@ function isRounded(text: string, find: string) {
  * Whether a cell has the word in it. A number has it where that is seen, and where it begins with it in the file: by other digits that are
  * not shown it would be found by mistake. The service finds rows by the same rules.
  */
-export const isFound = (text: string, kind: Column["kind"], find: string) =>
+export const isFound = (
+	text: string,
+	kind: Column["kind"],
+	find: string,
+	decimal: TablePage["decimal"] = ".",
+) =>
 	kind === "number"
 		? plain(shortened(text), "").includes(find.toLowerCase()) ||
 			[text, text.replace(/^[-+]/, "")].some((one) =>
 				one.toLowerCase().startsWith(find.toLowerCase()),
 			) ||
-			isRounded(text, find)
+			isRounded(pointed(text, decimal), pointed(find, decimal))
 		: plain(text, find).includes(plain(find, find));
+
+/** A text in one line, where a line of its own ends it has a sign for that. */
+export const oneLine = (text: string) =>
+	text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, "↵");
 
 /** So much a letter takes at least, in pixels. */
 const LEAST = 3;
@@ -200,7 +218,12 @@ const escaped = (text: string) =>
 	);
 /** A table with more cells than this is copied without the form of one: it would be a hundred times as large. */
 export const FORMED = 200_000;
-/** For a spreadsheet, and as a table for a letter. What a spreadsheet would work out is text there too. */
+/** What a spreadsheet would work out is text there too, in each line of a cell. */
+const safe = (cell: string) => cell.replace(/[^\r\n]+/g, noFormula);
+/** As a spreadsheet writes a cell between tabs: in quotes where it would be taken for several, or for one in quotes. */
+const between = (cell: string) =>
+	/[\t\r\n]|^"/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+/** For a spreadsheet, and as a table for a letter. */
 export function copyOf(
 	names: readonly string[] | undefined,
 	rows: readonly (readonly string[])[],
@@ -208,20 +231,29 @@ export function copyOf(
 	const all = [...(names ? [names] : []), ...rows];
 	/** So many cells got a sign that they do not have in the file. */
 	const quoted = all.reduce(
-		(sum, cells) =>
-			sum + cells.filter((cell) => noFormula(cell) !== cell).length,
+		(sum, cells) => sum + cells.filter((cell) => safe(cell) !== cell).length,
 		0,
 	);
+	// One cell alone is a text, and no table.
+	const isOne = all.length === 1 && all[0].length === 1;
 	const line = (cells: readonly string[]) =>
-		cells.map((cell) => noFormula(cell.replace(/[\t\r\n]+/g, " "))).join("\t");
+		isOne
+			? safe(cells[0])
+			: cells.map((cell) => between(safe(cell))).join("\t");
+	// A spreadsheet takes a line of its own for another cell, unless it is told.
+	const lines = (cell: string) =>
+		escaped(safe(cell)).replace(
+			/\r\n|[\r\n]/g,
+			'<br style="mso-data-placement:same-cell">',
+		);
 	const row = (tag: "th" | "td", cells: readonly string[]) =>
-		`<tr>${cells.map((cell) => `<${tag} style="padding:2px 12px 2px 0;text-align:left">${escaped(noFormula(cell))}</${tag}>`).join("")}</tr>`;
+		`<tr>${cells.map((cell) => `<${tag} style="padding:2px 12px 2px 0;text-align:left">${lines(cell)}</${tag}>`).join("")}</tr>`;
 	const text = all.map(line).join("\n");
 	if (rows.length * (rows[0]?.length ?? 0) > FORMED) return { text, quoted };
 	return {
 		text,
 		quoted,
-		html: `<table style="border-collapse:collapse">${names ? `<thead>${row("th", names)}</thead>` : ""}<tbody>${rows.map((one) => row("td", one)).join("")}</tbody></table>`,
+		html: `<table style="border-collapse:collapse;white-space:pre-wrap">${names ? `<thead>${row("th", names)}</thead>` : ""}<tbody>${rows.map((one) => row("td", one)).join("")}</tbody></table>`,
 	};
 }
 

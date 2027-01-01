@@ -15,7 +15,14 @@ import {
 } from "react";
 import { isCut, Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type Column, isFound, nearTo, pieces } from "./table";
+import {
+	type Column,
+	isFound,
+	nearTo,
+	oneLine,
+	pieces,
+	type TablePage,
+} from "./table";
 import { BESIDE, NARROWEST, textOf, type WidthOf } from "./widths";
 
 /** From where to where it lies in the pane, as far as that is in sight. */
@@ -45,12 +52,14 @@ export function Marked({
 	text,
 	kind,
 	find,
+	decimal,
 }: {
 	shown: string;
 	/** As in the file. */
 	text: string;
 	kind: Column["kind"];
 	find: string | undefined;
+	decimal?: TablePage["decimal"];
 }): ReactNode {
 	if (!find) return shown;
 	const all = pieces(shown, find);
@@ -58,7 +67,7 @@ export function Marked({
 	if (
 		kind === "number" &&
 		!all.some(({ isFound }) => isFound) &&
-		isFound(text, kind, find)
+		isFound(text, kind, find, decimal)
 	)
 		return <Mark>{shown}</Mark>;
 	return all.map(({ from, text, isFound }) =>
@@ -100,6 +109,7 @@ export function Cell({
 	ends,
 	isHere,
 	find,
+	decimal,
 	text,
 	widthOf,
 }: {
@@ -116,6 +126,7 @@ export function Cell({
 	/** The keyboard is on it. */
 	isHere: boolean;
 	find: string | undefined;
+	decimal: TablePage["decimal"];
 	/** As in the file, and undefined while it is on its way. */
 	text: string | undefined;
 	widthOf: WidthOf;
@@ -139,7 +150,9 @@ export function Cell({
 			aria-selected={isTaken}
 			aria-busy={text === undefined || undefined}
 			// Who listens has no edge of the pane that cuts it.
-			aria-label={hasRoom ? undefined : whole}
+			aria-label={
+				whole && (shown !== whole || width <= SEEN) ? whole : undefined
+			}
 			className={cn(
 				"absolute flex h-full items-center px-2.5",
 				isNumber && "justify-end tabular-nums",
@@ -168,7 +181,13 @@ export function Cell({
 				) : (
 					<span className="truncate whitespace-pre">
 						{shown && (
-							<Marked shown={shown} text={text} kind={kind} find={find} />
+							<Marked
+								shown={shown}
+								text={text}
+								kind={kind}
+								find={find}
+								decimal={decimal}
+							/>
 						)}
 					</span>
 				))}
@@ -247,8 +266,13 @@ export function Name({
 				{ends && <Line {...ends} />}
 				{sides.width > SEEN + SIGN && (
 					<>
-						<span data-name className="truncate">
-							<Marked shown={name} text={name} kind="text" find={find} />
+						<span data-name className="truncate whitespace-pre">
+							<Marked
+								shown={oneLine(name)}
+								text={name}
+								kind="text"
+								find={find}
+							/>
 						</span>
 						{/* Under the pointer it says what a press does. */}
 						<Arrow

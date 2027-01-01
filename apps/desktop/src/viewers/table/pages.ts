@@ -3,7 +3,7 @@ import type { Query, ReadTable, TablePage, TableRow } from "./table";
 
 /** So many rows are asked for at a time. The service can give fewer: then the rest is asked for next. */
 export const PAGE = 200;
-/** And so many to copy them: the answer holds as many of them as it has room for. */
+/** And so many at most to copy them: the answer holds as many of them as it has room for. */
 const COPIED = 10_000;
 /** So many requests at once: what was passed by in between is not asked for. */
 const AT_ONCE = 2;
@@ -13,12 +13,15 @@ const KEPT = 10_000;
 export class Pages {
 	readonly #rows = new Map<number, TableRow>();
 	readonly #asked = new Set<number>();
-	readonly #wholes = new Set<number>();
+	/** Rows in sight of which more is needed than what is here, and those that did not come. */
+	#parts: readonly number[] = [];
+	readonly #tried = new Set<number>();
+	#isReading = false;
 	#isOther = false;
 	#wanted: [number, number] = [0, 0];
 	#version = 0;
 	readonly #heard = new Set<() => void>();
-	/** Why the rows that are wanted now did not come. */
+	/** Why some of the rows that are wanted now did not come. */
 	failure?: string;
 	constructor(
 		readonly read: ReadTable,
@@ -50,41 +53,63 @@ export class Pages {
 		this.#asks();
 		this.#tells();
 	};
-	/** All rows of a stretch with these columns whole, also those that are not kept here. */
-	all = async (from: number, to: number, columns: readonly number[]) => {
+	/** Goes through all rows of a stretch with these columns whole, also those that are not kept here. */
+	each = async (
+		from: number,
+		to: number,
+		columns: readonly number[],
+		takes: (row: TableRow) => void,
+	) => {
 		const isWhole = ({ cut }: TableRow) =>
 			!cut?.some((column) => columns.includes(column));
-		const rows: TableRow[] = [];
-		while (from + rows.length <= to) {
-			const at = from + rows.length;
+		for (let at = from; at <= to; ) {
 			const here = this.#rows.get(at);
 			if (here && isWhole(here)) {
-				rows.push(here);
+				takes(here);
+				at++;
 				continue;
 			}
-			const page = await this.#page(at, COPIED, true);
-			if (page.rows.length === 0)
-				throw new Error("The file has changed meanwhile.");
-			for (const row of page.rows.slice(0, to - at + 1)) {
+			const limit = Math.min(COPIED, to - at + 1);
+			const { rows } = await this.#page(at, limit, true);
+			for (const row of rows) {
 				if (!isWhole(row)) throw new Error("A cell in it is too long.");
-				rows.push(row);
+				takes(row);
 			}
+			at += rows.length;
 		}
+	};
+	all = async (from: number, to: number, columns: readonly number[]) => {
+		const rows: TableRow[] = [];
+		await this.each(from, to, columns, (row) => void rows.push(row));
 		return rows;
 	};
+	/** One row, as far as it is given at once. */
+	one = async (at: number) => (await this.all(at, at, []))[0];
 
-	/** A row of which only a part is here, as a whole. */
-	whole = async (at: number) => {
-		if (this.#wholes.has(at)) return;
-		this.#wholes.add(at);
+	/** Of these rows all is wanted, and not only a part: those that were asked for before and have not come are not needed any more. */
+	wantsWhole = (places: readonly number[]) => {
+		this.#parts = places;
+		void this.#asksWhole();
+	};
+	async #asksWhole() {
+		const at = this.#parts.find((at) => !this.#tried.has(at));
+		if (at === undefined || this.#isReading) return;
+		// Those that stand together come together, as many of them as have room in an answer.
+		let to = at;
+		while (this.#parts.includes(to + 1)) to++;
+		this.#isReading = true;
 		try {
-			const [row] = await this.all(at, at, this.#rows.get(at)?.cut ?? []);
-			this.#rows.set(at, row);
+			this.#takes(await this.#page(at, to - at + 1, true));
 			this.#tells();
 		} catch {
 			// What is here of it stays.
 		}
-	};
+		// Also where it is still not all.
+		this.#tried.add(at);
+		this.#isReading = false;
+		this.#parts = this.#parts.filter((at) => this.#rows.get(at)?.cut);
+		void this.#asksWhole();
+	}
 
 	#page = async (from: number, limit: number, whole?: boolean) => {
 		const page = await this.read({ from, limit, ...this.query, whole });
@@ -94,6 +119,8 @@ export class Pages {
 			this.#isOther = true;
 			throw new Error("The file has changed meanwhile.");
 		}
+		if (page.from !== from || page.rows.length === 0)
+			throw new Error("These rows could not be read.");
 		return page;
 	};
 	#takes({ from, rows }: TablePage) {
@@ -103,7 +130,10 @@ export class Pages {
 		if (this.#rows.size <= KEPT) return;
 		const middle = (this.#wanted[0] + this.#wanted[1]) / 2;
 		for (const at of this.#rows.keys())
-			if (Math.abs(at - middle) > KEPT / 4) this.#rows.delete(at);
+			if (Math.abs(at - middle) > KEPT / 4) {
+				this.#rows.delete(at);
+				this.#tried.delete(at);
+			}
 	}
 	#asks() {
 		const [first, last] = this.#wanted;
@@ -122,7 +152,10 @@ export class Pages {
 		try {
 			this.#takes(await this.#page(from, PAGE));
 		} catch (error) {
-			this.failure = (error as Error).message;
+			// Whoever has gone on is not stopped by rows that they have only passed by.
+			const [first, last] = this.#wanted;
+			if (from <= last && from + PAGE > first)
+				this.failure = (error as Error).message;
 		}
 		this.#asked.delete(from);
 		this.#asks();

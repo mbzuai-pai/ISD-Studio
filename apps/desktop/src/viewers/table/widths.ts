@@ -5,6 +5,7 @@ import {
 	type Column,
 	isSequence,
 	nameOf,
+	oneLine,
 	shortened,
 	type TablePage,
 } from "./table";
@@ -26,7 +27,7 @@ export const clamp = (value: number, least: number, most: number) =>
 
 /** What a cell shows of what stands in the file. */
 export const textOf = (text: string, kind: Column["kind"]) =>
-	kind === "number" ? shortened(text) : text;
+	kind === "number" ? shortened(text) : oneLine(text);
 
 /** Names are heavier than what stands in a cell. */
 type Words = { text: string; isCode?: boolean; isCell?: boolean };
@@ -64,7 +65,7 @@ function longestOf(texts: readonly string[]) {
 export type WidthOf = (text: string, isCode?: boolean) => number;
 const LETTERS = [
 	...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)),
-	..."…−µ∆αβ",
+	..."…↵−µ∆αβ",
 ];
 /** One that was not measured is as wide as it is high. */
 const OTHER = 14;
@@ -120,7 +121,7 @@ export function fitted(
 	);
 	const names = widthsIn(
 		grid,
-		columns.map((_, column) => ({ text: nameOf(columns, column) })),
+		columns.map((_, column) => ({ text: oneLine(nameOf(columns, column)) })),
 	);
 	const words = widthsIn(
 		grid,
@@ -163,7 +164,10 @@ export function fits(
 	isCode: boolean,
 ) {
 	const most = longestOf(cells.map((text) => textOf(text, kind)));
-	const [words, of] = widthsIn(grid, [{ text: most, isCode }, { text: name }]);
+	const [words, of] = widthsIn(grid, [
+		{ text: most, isCode },
+		{ text: oneLine(name) },
+	]);
 	const more = kind === "text" ? longest / Math.max(most.length, 1) : 1;
 	return Math.ceil(Math.max(words * Math.max(more, 1), of + SIGN) + 2 * BESIDE);
 }

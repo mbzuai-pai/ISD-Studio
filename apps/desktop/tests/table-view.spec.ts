@@ -608,6 +608,70 @@ test.describe("other files", () => {
 		await expect(column(page, "Column 3")).toHaveText("");
 	});
 
+	test("a cell with lines of its own stands in one line, and is read and copied with all of them", async ({
+		page,
+	}) => {
+		await opens(page, "=notes");
+		const note = cells(page, 2).first();
+		await expect(note).toHaveText("first line↵second line↵=1+1");
+		const [at, line] = await Promise.all([
+			note.boundingBox(),
+			note.locator("span").boundingBox(),
+		]);
+		expect(line?.height).toBeLessThan(at?.height ?? 0);
+		expect(line?.y).toBeGreaterThan(at?.y ?? 0);
+		await expect(page.getByRole("columnheader", { name: "Note" })).toHaveText(
+			"Note↵by hand",
+		);
+		await page.mouse.dblclick(...(await middle(page, 2, 0)));
+		const open = words(page).locator("[tabindex='0']");
+		await expect(open).toBeVisible();
+		expect(await open.evaluate((one) => one.textContent)).toBe(
+			"first line\nsecond line\r\n=1+1",
+		);
+		await keys(page, "Escape");
+		await expect(table(page)).toBeFocused();
+		await keys(page, "ControlOrMeta+c");
+		// One cell is a text; its last line would be worked out in a spreadsheet.
+		await expect
+			.poll(() => pasted(page))
+			.toMatch(/^first line\nsecond line\r?\n'=1\+1$/);
+		await expect(
+			page.locator("[data-sonner-toast]").getByText("Copied with a ' before"),
+		).toBeVisible();
+		await page.mouse.click(...(await middle(page, 2, 1)));
+		// Over the table too every space is there.
+		expect(
+			await whole(page)
+				.locator("p")
+				.evaluate((one) => [one.textContent, getComputedStyle(one).whiteSpace]),
+		).toEqual(["two  spaces,\ttab", "pre"]);
+		await numbers(page).first().click();
+		await keys(page, "ControlOrMeta+c");
+		await expect
+			.poll(() => pasted(page))
+			.toMatch(
+				/^Sample\t"Note\nby hand"\tKd\nWT 1\t"first line\nsecond line\r?\n'=1\+1"\t1,5$/,
+			);
+		const html = await page.evaluate(async () => {
+			const [item] = await navigator.clipboard.read();
+			return (await item.getType("text/html")).text();
+		});
+		expect(html).toContain("<table");
+		expect(html).toMatch(/first line<br[^>]*>second line<br[^>]*>'=1\+1/);
+	});
+
+	test("with commas in its numbers they are found with a comma or a point", async ({
+		page,
+	}) => {
+		await opens(page, "=notes");
+		for (const typed of ["1,5", "1.5"]) {
+			await field(page).fill(typed);
+			await expect(spoken(page)).toContainText(`8 rows with ${typed}`);
+			await expect(table(page).locator("mark").first()).toHaveText("1,5");
+		}
+	});
+
 	test("a file without rows says so, and has nothing to look for", async ({
 		page,
 	}) => {
@@ -708,6 +772,40 @@ test.describe("other files", () => {
 		);
 	});
 
+	test("an answer that fails after something else was asked for is not told", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await fails(page, true);
+		await column(page, "baseMean").click();
+		await page.waitForTimeout(600);
+		await column(page, "class").click();
+		// The first one fails by now, and the second one comes.
+		await page.waitForTimeout(700);
+		await fails(page, false);
+		await expect(cells(page, 2).first()).toHaveText("lncRNA");
+		await expect(spoken(page)).not.toContainText("cannot be read");
+		await expect(page.getByText("cannot be read")).toHaveCount(0);
+	});
+
+	test("that rows further on did not come is not said over those that are here", async ({
+		page,
+	}) => {
+		await opens(page);
+		await fails(page, true);
+		const why = page.locator("main").getByText("cannot be read");
+		await page.mouse.move(...(await middle(page, 2, 2)));
+		await page.mouse.wheel(0, 155 * ROW);
+		await expect(cells(page, 1).first()).toHaveText("RNA-156");
+		await expect
+			.poll(async () => (await asked(page)).some(({ from }) => from === 200))
+			.toBe(true);
+		await page.waitForTimeout(200);
+		expect(await why.count()).toBe(0);
+		await page.mouse.wheel(0, 40 * ROW);
+		await expect(why).toBeVisible();
+	});
+
 	test("rows that do not come can be asked for again", async ({ page }) => {
 		await opens(page);
 		await table(page).focus();
@@ -800,6 +898,66 @@ test.describe("other files", () => {
 		expect((await column(page, "baseMean").boundingBox())?.width).toBe(wide);
 		await expect(field(page)).toHaveValue("ribo");
 		await expect(table(page)).toBeFocused();
+	});
+
+	test("the order goes with its column where that stands elsewhere now, and is gone with it", async ({
+		page,
+	}) => {
+		await opens(page);
+		const changes = (version: number) =>
+			page.evaluate((version) => {
+				if (window.tableDev) window.tableDev.version = version;
+			}, version);
+		await column(page, "baseMean").click();
+		await expect(column(page, "baseMean")).toHaveAttribute(
+			"aria-sort",
+			"ascending",
+		);
+		await changes(10);
+		// What is asked for now is answered in the file as it is by then, and the word that was typed stays.
+		await column(page, "baseMean").click();
+		await expect(column(page, "batch")).toBeVisible();
+		await expect(column(page, "baseMean")).toHaveAttribute(
+			"aria-sort",
+			"descending",
+		);
+		await expect(cells(page, 4).first()).toHaveText(/^9\d{4}/);
+		await column(page, "stat").click();
+		await expect(column(page, "stat")).toHaveAttribute(
+			"aria-sort",
+			"ascending",
+		);
+		await changes(20);
+		await field(page).fill("lnc");
+		await expect(column(page, "batch")).toHaveCount(0);
+		await expect(column(page, "stat")).toHaveCount(0);
+		await expect(field(page)).toHaveValue("lnc");
+		await expect(spoken(page)).toContainText("rows with lnc");
+		await expect(table(page).locator("[aria-sort$=ending]")).toHaveCount(0);
+		await expect(cells(page, 2).first()).toHaveText("lncRNA");
+	});
+
+	test("a word that is typed while rows bring the news is not lost, and it is told once", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await page.evaluate(() => {
+			if (window.tableDev) window.tableDev.version = 2;
+		});
+		await page.mouse.move(...(await middle(page, 2, 2)));
+		await page.mouse.wheel(0, 300 * ROW);
+		await page.waitForTimeout(700);
+		await field(page).fill("ribo");
+		await expect(
+			page.locator("[data-sonner-toast]").getByText("The file has changed"),
+		).toHaveCount(1);
+		await expect(spoken(page)).toContainText("2,496 rows with ribo");
+		await expect(field(page)).toHaveValue("ribo");
+		expect(
+			await page
+				.getByText("The file has changed: these are its rows now.")
+				.count(),
+		).toBe(1);
 	});
 
 	test("whoever only reads a file that changes stays where they are in it", async ({
@@ -987,6 +1145,30 @@ test.describe("what nobody may take for something else", () => {
 		// What is taken next has not been copied yet.
 		await keys(page, "ArrowDown");
 		await expect(button(page, "Copied")).toHaveCount(0, { timeout: 500 });
+	});
+
+	test("a hole in what is taken is empty in the copy, and a column without a name has none there", async ({
+		page,
+	}) => {
+		await opens(page, "=small");
+		await numbers(page).first().click();
+		await numbers(page)
+			.nth(2)
+			.click({ modifiers: ["Shift"] });
+		await cells(page, 2)
+			.nth(1)
+			.click({ modifiers: ["ControlOrMeta"] });
+		await keys(page, "ControlOrMeta+c");
+		await expect
+			.poll(() => pasted(page))
+			.toBe("Sample\tReads\t\nWT\t1200\tkept\n∆loop\t\t\n'=SUM(B1:B2)\t\tno");
+		// A letter takes it as a table.
+		const html = await page.evaluate(async () => {
+			const [item] = await navigator.clipboard.read();
+			return (await item.getType("text/html")).text();
+		});
+		expect(html.match(/<tr>/g)).toHaveLength(4);
+		expect(html).toContain("Reads</th>");
 	});
 
 	test("where nothing is taken nothing is copied, and it says so", async ({
@@ -1393,6 +1575,130 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(button(page, "Copy 1 cell")).toBeVisible();
 	});
 
+	test("rows that wait are taken with the others through any order, and too many are not dropped in silence", async ({
+		page,
+	}) => {
+		await numbers(page).nth(1).click();
+		await field(page).fill("rna-4711");
+		await expect(numbers(page)).toHaveText(["4711"]);
+		await numbers(page)
+			.first()
+			.click({ modifiers: ["ControlOrMeta"] });
+		await column(page, "stat").click();
+		await expect(spoken(page)).toContainText("By stat, ascending");
+		await field(page).fill("");
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		// One of them is found and the other one waits; and then both do.
+		for (const [find, row] of [
+			["rna-4711", "4711"],
+			["rna-12345", "12345"],
+		]) {
+			await field(page).fill(find);
+			await expect(numbers(page)).toHaveText([row]);
+			await column(page, "stat").click();
+			await expect(spoken(page)).toContainText("By stat, descending");
+			await field(page).fill("");
+			await expect(button(page, "Copy 2 rows")).toBeVisible();
+			await column(page, "stat").click();
+			await column(page, "stat").click();
+			await expect(numbers(page)).not.toHaveText([row]);
+			await expect(column(page, "stat")).toHaveAttribute(
+				"aria-sort",
+				"ascending",
+			);
+			await expect(button(page, "Copy 2 rows")).toBeVisible();
+		}
+		await column(page, "stat").click();
+		await column(page, "stat").click();
+		await expect(spoken(page)).toContainText("In the order of the file");
+		await expect(cells(page, 1).first()).toHaveText("RNA-001");
+		await expect(taken(page).first()).toHaveText("RNA-002");
+		await keys(page, "ControlOrMeta+c");
+		await expect
+			.poll(async () =>
+				(await pasted(page)).split("\n").map((one) => one.slice(0, 8)),
+			)
+			.toEqual(["rna_id\tc", "RNA-002\t", "RNA-4711"]);
+		// As many as are found here are not kept; and it is said.
+		await field(page).fill("riboswitch");
+		await expect(spoken(page)).toContainText("2,496 rows with riboswitch");
+		await page.locator("[data-slot=table-corner]").click();
+		await expect(button(page, "Copy 2,496 rows")).toBeVisible();
+		const few = page
+			.locator("[data-sonner-toast]")
+			.getByText("Only up to 500 rows stay selected");
+		await column(page, "stat").click();
+		await expect(spoken(page)).toContainText("By stat, ascending");
+		await expect(button(page, "Copy 2,496 rows")).toBeVisible();
+		await page.waitForTimeout(200);
+		expect(await few.count()).toBe(0);
+		await field(page).fill("");
+		await expect(few).toBeVisible();
+		await expect(taken(page)).toHaveCount(0);
+	});
+
+	test("with the keys rows are gathered from several searches", async ({
+		page,
+	}) => {
+		await table(page).focus();
+		await keys(page, "ArrowDown", "Shift+Space");
+		await expect(button(page, "Copy 1 row")).toBeVisible();
+		await keys(page, "ControlOrMeta+f");
+		await page.keyboard.type("rna-4711");
+		await expect(numbers(page)).toHaveText(["4711"]);
+		await keys(page, "Shift+F8");
+		await expect(spoken(page)).toContainText("The next block is added");
+		await keys(page, "Enter", "ArrowDown", "Shift+Space");
+		await expect(button(page, "Copy 1 row")).toBeVisible();
+		await keys(page, "ControlOrMeta+f", "Escape");
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		await table(page).focus();
+		// The next key is as always.
+		await keys(page, "ArrowDown");
+		await expect(button(page, "Copy 1 cell")).toBeVisible();
+	});
+
+	test("a button that was let go where nobody was told ends the drag", async ({
+		page,
+	}) => {
+		await drags(page, [1, 1], [2, 2]);
+		await expect(taken(page)).toHaveCount(4);
+		const [x, y] = await middle(page, 3, 5);
+		for (const buttons of [2, 1])
+			await table(page).dispatchEvent("pointermove", {
+				pointerId: 1,
+				buttons,
+				clientX: x,
+				clientY: y,
+			});
+		await page.waitForTimeout(100);
+		await expect(taken(page)).toHaveCount(4);
+		await page.mouse.up();
+	});
+
+	test("names that are taken are let go of with the same drag", async ({
+		page,
+	}) => {
+		await column(page, "class").click({ modifiers: ["Shift"] });
+		await column(page, "log2FoldChange").click({ modifiers: ["Shift"] });
+		await expect(named(page)).toHaveText([
+			"class",
+			"baseMean",
+			"log2FoldChange",
+		]);
+		const from = await column(page, "baseMean").boundingBox();
+		const to = await column(page, "log2FoldChange").boundingBox();
+		if (!from || !to) throw new Error("no such name");
+		await page.keyboard.down("ControlOrMeta");
+		await page.mouse.move(from.x + 30, from.y + 10);
+		await page.mouse.down();
+		await page.mouse.move(to.x + 30, to.y + 10, { steps: 4 });
+		await page.mouse.up();
+		await page.keyboard.up("ControlOrMeta");
+		await expect(named(page)).toHaveText(["class"]);
+		await expect(table(page).locator("[aria-sort$=ending]")).toHaveCount(0);
+	});
+
 	test("a block is there again when somebody has only looked for something", async ({
 		page,
 	}) => {
@@ -1634,6 +1940,109 @@ test.describe("finding", () => {
 		);
 	});
 
+	test("where that row is not here yet, Enter goes to the cell that has it", async ({
+		page,
+	}) => {
+		await opens(page, "=long&file=slow");
+		const motif = TABLES.long.cells(4)[1].slice(3000, 3014);
+		await field(page).fill(motif);
+		await keys(page, "Enter");
+		await expect(numbers(page)).toHaveText(["5"]);
+		await expect(taken(page)).toHaveAttribute("aria-colindex", "3");
+		await expect(taken(page)).toHaveText(/^….*$/);
+	});
+
+	test("for rows that are seen in part only these are read as a whole", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		const motif = TABLES.long.cells(4)[1].slice(3000, 3014);
+		await field(page).fill(motif);
+		await expect(table(page).locator("mark")).toHaveText(motif);
+		const all = (await asked(page)) as { limit?: number; whole?: boolean }[];
+		expect(all.filter(({ whole }) => whole).map(({ limit }) => limit)).toEqual([
+			1,
+		]);
+	});
+
+	test("whoever has gone on is not taken to what they had looked for before", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await field(page).fill("RNA");
+		await expect(spoken(page)).toContainText("12,480 rows with RNA");
+		// The last one is far from here.
+		await keys(page, "Shift+F3");
+		await page.mouse.click(...(await middle(page, 2, 3)));
+		await page.mouse.click(...(await middle(page, 3, 5)));
+		await page.waitForTimeout(1600);
+		await expect(taken(page)).toHaveCount(1);
+		await expect(cells(page, 3).nth(5)).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await expect(cells(page, 1).first()).toHaveText("RNA-001");
+		// And while other rows are on their way the key does nothing.
+		await column(page, "stat").click();
+		await keys(page, "F3");
+		await page.waitForTimeout(150);
+		await expect(cells(page, 3).nth(5)).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+	});
+
+	test("columns that were found by their name are found in another order too", async ({
+		page,
+	}) => {
+		await opens(page, "=wide");
+		await field(page).fill("sample_59");
+		await expect(spoken(page)).toContainText("11 columns named sample_59");
+		await column(page, "sample_59").click();
+		await expect(spoken(page)).toContainText("By sample_59, ascending");
+		await expect(page.getByText("11 columns", { exact: true })).toBeVisible();
+		await expect(table(page).locator("mark").first()).toHaveText("sample_59");
+		// It stays in sight, and the key goes on from there.
+		await expect(column(page, "sample_59")).toBeInViewport();
+		await keys(page, "F3");
+		await expect(taken(page)).toHaveAttribute("aria-colindex", "592");
+		// Whoever sorts by the one that they have gone to stays with it.
+		await column(page, "sample_590").click();
+		await expect(spoken(page)).toContainText("By sample_590, ascending");
+		await page.waitForTimeout(100);
+		await expect(column(page, "sample_590")).toBeInViewport();
+		await keys(page, "Shift+F3");
+		await field(page).fill("");
+		await expect(table(page).locator("mark")).toHaveCount(0);
+		await expect(table(page).locator("[aria-sort=ascending]")).toHaveCount(0);
+		await expect(column(page, "sample_59")).toBeInViewport();
+	});
+
+	test("what could not be found can be given up with Escape, and the rows from before are not copied for it", async ({
+		page,
+	}) => {
+		await page.mouse.click(...(await middle(page, 2, 2)));
+		await fails(page, true);
+		await field(page).fill("ribo");
+		await expect(
+			page.locator("main").getByText("cannot be read"),
+		).toBeVisible();
+		await table(page).focus();
+		await keys(page, "ControlOrMeta+c");
+		await expect(
+			page
+				.locator("[data-sonner-toast]")
+				.getByText("Not copied: these are still the rows from before."),
+		).toBeVisible();
+		await keys(page, "Escape");
+		await expect(field(page)).toHaveValue("");
+		await expect(page.locator("main").getByText("cannot be read")).toHaveCount(
+			0,
+		);
+		await keys(page, "ArrowDown");
+		await expect(taken(page)).toHaveText("miRNA");
+	});
+
 	test("a column is found by its name, and all rows stay", async ({ page }) => {
 		await opens(page, "=wide");
 		await field(page).fill("sample_250");
@@ -1791,6 +2200,38 @@ test.describe("the cell that is read", () => {
 		await keys(page, "ControlOrMeta+c");
 		await expect(spoken(page)).toContainText("1 cell copied");
 		expect(await pasted(page)).toBe(second);
+	});
+
+	test("it goes with the rows that it lies over, and so does a drag", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await keys(page, "Tab");
+		await page.mouse.dblclick(...(await middle(page, 7, 2)));
+		await expect(words(page)).toBeVisible();
+		await column(page, "stat").click();
+		await expect(words(page)).toHaveCount(0);
+		await expect(spoken(page)).toContainText("By stat, ascending");
+		await expect(table(page).locator(".opacity-50")).toHaveCount(0);
+		await field(page).fill("RNA-0");
+		// Quicker than what is looked for.
+		await page.mouse.dblclick(...(await middle(page, 7, 2)));
+		await expect(words(page)).toBeVisible();
+		await expect(words(page)).toHaveCount(0);
+		await expect(spoken(page)).toContainText("rows with RNA-0");
+		await expect(table(page).locator(".opacity-50")).toHaveCount(0);
+		await field(page).fill("RNA");
+		await drags(page, [1, 1], [2, 2]);
+		await expect(table(page).locator(".opacity-50")).toHaveCount(1);
+		await page.mouse.move(...(await middle(page, 3, 4)));
+		await page.waitForTimeout(100);
+		await expect(taken(page)).toHaveCount(4);
+		await expect(spoken(page)).toContainText("12,480 rows with RNA");
+		await expect(table(page).locator(".opacity-50")).toHaveCount(0);
+		await page.mouse.move(...(await middle(page, 3, 5)));
+		await keys(page, "Escape");
+		await page.mouse.up();
+		await expect(taken(page)).toHaveCount(0);
 	});
 
 	test("it goes when the table moves, and when something is looked for", async ({

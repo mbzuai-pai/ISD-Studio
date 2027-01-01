@@ -40,9 +40,9 @@ import {
 	sizeText,
 	spanOf,
 	takenOf,
-	without,
 } from "./blocks";
 import { Cell, Edge, isNameShort, Name, type Sides } from "./Cell";
+import * as chosen from "./chosen";
 import { Finder } from "./Finder";
 import { Opened } from "./Opened";
 import { PAGE, Pages } from "./pages";
@@ -56,6 +56,7 @@ import {
 	meant,
 	namedSo,
 	nameOf,
+	oneLine,
 	type Query,
 	type ReadTable,
 	rowsText,
@@ -105,7 +106,10 @@ const WIDER = 16;
 type Where = { top: number; left: number };
 /** How somebody has the table before them: what is looked for and in which order, where they are in it, and how wide the columns are that they changed. */
 export type Look = Where & {
-	query: Query;
+	/** As they stand in the field. */
+	words: string;
+	/** By the key of its column, which can stand elsewhere in the file as it is now. */
+	order?: { key: string; down?: boolean };
 	widths: ReadonlyMap<string, number>;
 };
 
@@ -180,21 +184,26 @@ export function TableView({
 	};
 
 	// ---- The rows ----
-	const becomesOther = useRef((_: Query) => {});
+	const becomesOther = useRef(() => {});
+	const isOther = useRef(false);
 	useEffect(() => {
-		becomesOther.current = (query) =>
-			onOther({ query, top, left, widths: own.current });
+		becomesOther.current = () => {
+			// Several answers can say so, and the file is read anew once.
+			if (isOther.current) return;
+			isOther.current = true;
+			const { sort, down } = asked ?? query;
+			const order = sort === undefined ? undefined : { key: keys[sort], down };
+			onOther({ words, order, top, left, widths: own.current });
+		};
 	});
 	const open = (query: Query, page: TablePage) =>
-		new Pages(read, query, page, () => becomesOther.current(query));
+		new Pages(read, query, page, () => becomesOther.current());
 	const [pages, setPages] = useState(() => open({}, first));
 	useSyncExternalStore(pages.subscribe, pages.version);
 	const { query } = pages;
 	const { total } = pages.first;
-	const extent = useMemo(
-		() => ({ total, columns: columns.length }),
-		[total, columns.length],
-	);
+	/** What somebody types to find it. */
+	const [words, setWords] = useState(start?.words ?? "");
 	/** What is asked for now, until it is there. */
 	const [asked, setAsked] = useState<Query>();
 	const isLast = useRef<Query>(undefined);
@@ -212,107 +221,117 @@ export function TableView({
 	/** Whoever pressed Enter in the field wants to be at what was found. */
 	const goes = useRef(false);
 	/** Where somebody was before they looked for something, and in which order. */
-	const before = useRef<
-		Where & {
-			query: Query;
-			place: Place;
-			/** What was taken, unless something else has been taken since. */
-			blocks?: readonly Block[];
-		}
-	>(undefined);
-	/** Rows that are taken and are not among those that were found, by their numbers in the file. */
-	const away = useRef<readonly number[]>([]);
-	/** They have gone to one of the rows that were found. */
-	const isAt = useRef(false);
+	const before = useRef<Where & { query: Query; place: Place }>(undefined);
 	/** What came, to be shown in the view as it is by then and not as it was when it was asked for. */
-	const [landing, setLanding] = useState<{
-		query: Query;
-		page: TablePage;
-		names: readonly number[];
-		/** Where one goes back to, where that is known. */
-		back?: Where & { place: Place; blocks?: readonly Block[] };
-		/** The rows that stay taken, and those of them that are not here. */
-		rows: readonly Block[];
-		away: readonly number[];
-	}>();
-	/** The rows that are taken, by their numbers in the file. */
+	const [landing, setLanding] = useState<
+		Omit<Parameters<typeof chosen.lands>[1], "extent" | "at" | "back"> & {
+			query: Query;
+			page: TablePage;
+			names: readonly number[];
+			/** Where one goes back to, where that is known. */
+			back?: Where & { place: Place };
+		}
+	>();
+	/** The rows that are taken, by their numbers in the file; undefined where they are too many to be kept. */
 	const rowsTaken = async () => {
+		const { blocks, away, extent } = now;
 		const own = blocks.filter((block) => isRows(block, extent));
 		const all = takenOf(own, extent);
-		if (!all) return away.current;
-		if (all.rows + away.current.length > KEPT_AT_MOST) return [];
-		const numbers = [...away.current];
+		if (!all) return away;
+		if (all.rows + away.length > KEPT_AT_MOST) return undefined;
+		const numbers = [...away];
 		for (const { top, foot } of all.parts)
 			for (const { row } of await pages.all(top, foot, [])) numbers.push(row);
 		return [...new Set(numbers)];
 	};
-	const asks = async (next: Query, back?: Where & { place: Place }) => {
+	const asks = async (next: Query, start?: Where & { place: Place }) => {
 		isLast.current = next;
 		setAsked(next);
 		setFailed(undefined);
-		if (!query.find && !named && next.find)
-			before.current = { query, top, left, place, blocks };
+		// It lies over rows that go.
+		setOpened(undefined);
+		const isFirst = next.find && !query.find && !named;
+		if (isFirst) before.current = { query, top, left, place };
+		// What is being drawn stays as far as it has come.
+		const { blocks } = latest.current;
+		becomes({
+			...chosen.lets(latest.current),
+			...(isFirst && { before: blocks }),
+		});
 		// Whoever has gone to a row that was found, and looks at all of them again, stays with it.
 		const row =
-			query.find && !next.find && isAt.current
+			query.find && !next.find && now.isAt
 				? pages.rowAt(place.at)?.row
 				: undefined;
 		const isAll = taken?.of === "rows" && taken.rows === total;
-		const gets = async (query: Query, row?: number) => {
+		let places: readonly number[] = [];
+		const gets = async (query: Query) => {
 			const from = row === undefined ? { from: 0 } : { row };
 			const wanted = places.length > 0 ? { places } : {};
 			const page = await read({ ...from, ...wanted, limit: PAGE, ...query });
-			if (page.ref.uri !== first.ref.uri) becomesOther.current(next);
+			if (page.ref.uri !== first.ref.uri) becomesOther.current();
 			return isLast.current === next && page.ref.uri === first.ref.uri
 				? page
 				: undefined;
 		};
-		let places: readonly number[] = [];
 		try {
-			places = await rowsTaken();
+			const kept = await rowsTaken();
 			if (isLast.current !== next) return;
-			let now = next;
-			let page = await gets(next, row);
+			places = kept ?? now.away;
+			// The same columns are still found in another order.
+			const isSameName = next.find !== undefined && next.find === named?.find;
+			let names = isSameName ? named.columns : [];
+			let shown = isSameName ? { ...next, find: undefined } : next;
+			let page = await gets(shown);
 			if (!page) return;
-			const names =
-				next.find && page.total === 0 ? namedSo(columns, next.find) : [];
-			if (names.length > 0) {
-				now = { ...next, find: undefined };
-				page = await gets(now);
-				if (!page) return;
+			if (shown.find && page.total === 0) {
+				names = namedSo(columns, shown.find);
+				if (names.length > 0) {
+					shown = { ...next, find: undefined };
+					page = await gets(shown);
+					if (!page) return;
+				}
 			}
 			const was = before.current;
 			const isBack =
-				!now.find &&
+				!next.find &&
 				row === undefined &&
-				was?.query.sort === now.sort &&
-				was?.query.down === now.down;
+				was?.query.sort === next.sort &&
+				was?.query.down === next.down;
 			if (!next.find) before.current = undefined;
 			setNamed(
 				next.find && names.length > 0
 					? { find: next.find, columns: names }
 					: undefined,
 			);
-			setPages(open(now, page));
+			setPages(open(shown, page));
 			const at = places.map((_, i) => page?.places?.[i] ?? null);
-			const isSame = isAll && now.find === query.find;
+			// All rows are all rows in any order.
+			const isSame = isAll && shown.find === query.find;
 			setLanding({
-				query: now,
+				query: shown,
 				page,
 				names,
-				back: back ?? (isBack ? was : undefined),
+				name: isSameName ? undefined : names[0],
+				back: start ?? (isBack ? was : undefined),
+				isBack,
+				isLooking: next.find !== undefined,
 				rows: isSame
-					? blocks
+					? blocks.filter(({ of }) => of !== "columns")
 					: rowsAt(
 							at.filter((at) => at !== null),
 							place.column,
 						),
-				away: isSame ? [] : places.filter((_, i) => at[i] === null),
+				away: isSame ? now.away : places.filter((_, i) => at[i] === null),
 			});
+			if (!kept && !isSame && !(isBack && latest.current.before))
+				onSay(
+					`Only up to ${KEPT_AT_MOST} rows stay selected through a search or another order.`,
+				);
 			tells(
-				names.length > 0
+				names.length > 0 && !isSameName
 					? `${columnsText(names.length)} named ${next.find}`
-					: next.find !== query.find
+					: next.find !== query.find && !isSameName
 						? next.find
 							? `${rowsText(page.total)} with ${next.find}`
 							: rowsText(page.total)
@@ -329,49 +348,33 @@ export function TableView({
 	};
 	const lands = useEffectEvent(() => {
 		if (!landing) return;
-		const { query, page, names, back } = landing;
-		const { at } = page;
-		isAt.current = at !== null;
+		const { query, page, names, name, back, ...rest } = landing;
+		const { at, total } = page;
 		forgets();
-		// Whole columns are the same columns, whichever rows are shown.
-		const kept = [
-			...blocks.filter(({ of }) => of === "columns"),
-			...(page.total > 0 ? landing.rows : []),
-		];
-		away.current = landing.away;
-		if (at !== null) {
-			const to = { at, column: place.column };
-			setPlace(to);
-			setBlocks(kept.length > 0 ? kept : [{ from: to, to }]);
-			setTop(at * ROW - room.height / 2);
-		} else {
-			const isOnNames =
-				page.total === 0 || (place.at < 0 && names.length === 0);
-			setPlace({
-				at: isOnNames ? -1 : (back?.place.at ?? 0),
-				column: names[0] ?? (back ?? { place }).place.column,
-			});
-			if (back?.blocks) away.current = [];
-			setBlocks(back?.blocks ?? kept);
-			setTop(back?.top ?? 0);
-			if (back) setLeft(back.left);
-		}
-		if (names.length > 0) brings(names[0]);
+		const extent = { total, columns: columns.length };
+		const from = back?.place;
+		becomes(
+			chosen.lands(latest.current, { ...rest, extent, at, name, back: from }),
+		);
+		setTop(at === null ? (back?.top ?? 0) : at * ROW - room.height / 2);
+		if (at === null && back) setLeft(back.left);
+		if (name !== undefined) brings(name);
 		else if (query.find && page.rows[0]) {
 			const hits = hitsIn(page.rows[0], query.find);
 			if (!hits.some((column) => inSight.includes(column)))
 				brings(hits[0] ?? -1);
 		}
-		if (goes.current) goesToFirst(query, page.rows[0], names);
+		if (goes.current) goesToFirst(query, names);
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: once for each answer
 	useLayoutEffect(() => lands(), [landing]);
 	const goesOnAs = useEffectEvent(() => {
 		if (!start) return;
-		const { sort, find } = start.query;
-		const isThere = sort !== undefined && sort < columns.length;
+		const find = meant(start.words) || undefined;
+		const sort = keys.indexOf(start.order?.key ?? "");
+		const order = sort < 0 ? {} : { sort, down: start.order?.down };
 		const back = { ...start, place: { at: 0, column: 0 } };
-		if (isThere || find) void asks(isThere ? start.query : { find }, back);
+		if (sort >= 0 || find) void asks({ ...order, find }, back);
 	});
 	useEffect(() => goesOnAs(), []);
 
@@ -435,7 +438,8 @@ export function TableView({
 				Math.min(rows.to + AHEAD, total - 1),
 			);
 	}, [pages, rows.from, rows.to, total]);
-	const { failure } = pages;
+	/** Over rows that are all here nobody has to know that others are not. */
+	const failure = lines.every(pages.rowAt) ? undefined : pages.failure;
 	const saysFailure = useEffectEvent((why: string) => tells(why));
 	useEffect(() => {
 		if (failure) saysFailure(failure);
@@ -487,26 +491,22 @@ export function TableView({
 	};
 
 	// ---- What is taken ----
-	const [place, setPlace] = useState<Place>({
-		at: total > 0 ? 0 : -1,
-		column: 0,
-	});
-	/** The last one is the one that goes on with Shift. */
-	const [blocks, setBlocks] = useState<readonly Block[]>([]);
+	const [now, setNow] = useState(() =>
+		chosen.begun({ total, columns: columns.length }),
+	);
+	/** As it is by now, also in the middle of what is being done and after something was waited for. */
+	const latest = useRef(now);
+	const becomes = (next: chosen.Chosen) => {
+		latest.current = next;
+		setNow(next);
+	};
+	const { place, blocks, extent } = now;
 	const spans = blocks.map((block) => spanOf(block, extent));
 	const taken = useMemo(() => takenOf(blocks, extent), [blocks, extent]);
-	/** One cell alone is where somebody was last, and does not count where they take rows or columns. */
-	const isLone = taken?.of === "cells" && taken.cells === 1 && !taken.isNamed;
-	/** What is being drawn, and how it was before. */
-	const held = useRef<{
-		pointer: number;
-		blocks: readonly Block[];
-		place: Place;
-		away: readonly number[];
-		before: readonly Block[] | undefined;
-		/** This is let go of, from here on. */
-		hole?: Block;
-	}>(undefined);
+	const isLone = chosen.isLone(now);
+	const isDrawn = now.held !== undefined;
+	/** The pointer that draws. */
+	const drawer = useRef<number>(undefined);
 	/** A name that was pressed: if the pointer leaves it, that is a drag. */
 	const pressed = useRef<{
 		pointer: number;
@@ -517,63 +517,25 @@ export function TableView({
 	}>(undefined);
 	/** A browser can give the name its press all the same. */
 	const wasDrawn = useRef(false);
-	const [isDragged, setDragged] = useState(false);
 	const pointer = useRef({ x: 0, y: 0 });
-	/** With keys: the next block is taken beside the others, and not instead of them. */
-	const adds = useRef(false);
-	/** Something was let go of: with Shift a new block begins there, and the others stay as they are. */
-	const isAnew = useRef(false);
 	const moves = () => {
 		// That an order could not be made is old news by then.
 		if (failed && !isOff) setFailed(undefined);
 	};
-	/** All that is taken from now on. */
-	const takes = (next: readonly Block[], to = next.at(-1)?.to) => {
-		setBlocks(next);
+	/** What somebody does to what is taken. */
+	const takes = (does: (now: chosen.Chosen) => chosen.Chosen) => {
+		const next = does(latest.current);
+		if (next === latest.current) return;
+		becomes(next);
 		forgets();
 		moves();
-		isAnew.current = false;
-		if (before.current) before.current.blocks = undefined;
-		if (to) {
-			setPlace(to);
-			isAt.current = to.at >= 0;
-		}
-		const size = takenOf(next, extent);
+		const size = takenOf(next.blocks, next.extent);
 		// Of one cell it is said what stands in it.
 		if (size && (size.cells > 1 || size.of !== "cells"))
 			tellsLater(
 				`${sizeText(size)} selected${size.of === "cells" && size.isNamed ? ", with the names" : ""}`,
 			);
 		else clearTimeout(rests.current);
-	};
-	/** This alone, or nothing. */
-	const takesOnly = (next?: Block, to?: Place) => {
-		away.current = [];
-		takes(next ? [next] : [], to ?? next?.to);
-	};
-	/** The last block up to there; or, where something was let go of, one from the cell with the keys. */
-	const reaches = (to: Place) => {
-		const last = adds.current || isAnew.current ? undefined : blocks.at(-1);
-		const from = last?.from ?? (place.at < 0 && to.at >= 0 ? to : place);
-		takes([
-			...(last ? blocks.slice(0, -1) : blocks),
-			last?.of === "rows"
-				? { ...last, to: { at: Math.max(to.at, 0), column: to.column } }
-				: blockOf(from, to),
-		]);
-		adds.current = false;
-	};
-	const letsGo = (from: readonly Block[], hole: Block) => {
-		takes(without(from, spanOf(hole, extent), extent), hole.to);
-		isAnew.current = true;
-	};
-	/** Another block beside those there are; or, where all of it is taken already, those without it. Whether it was added. */
-	const toggles = (next: Block) => {
-		const span = spanOf(next, extent);
-		const isTaken = spans.some((one) => isWithin(span, one));
-		if (isTaken) letsGo(blocks, next);
-		else takes(next.of && isLone ? [next] : [...blocks, next]);
-		return !isTaken;
 	};
 	const isTakenAt = ({ at, column }: Place) =>
 		at < 0
@@ -611,19 +573,11 @@ export function TableView({
 		isNamed && at.y < HEAD
 			? { at: -1, column: placeAt(at).column }
 			: placeAt(at);
-	const isFromName = () =>
-		(held.current?.hole ?? blocks.at(-1))?.from.at === -1;
 	const stretches = () => {
-		if (!held.current) return;
-		const { hole } = held.current;
-		const to = reached(pointer.current, isFromName());
-		if (hole) return letsGo(held.current.blocks, { ...hole, to });
-		const last = blocks.at(-1);
-		if (!last) return;
-		takes([
-			...blocks.slice(0, -1),
-			last.of === "rows" ? { ...last, to } : blockOf(last.from, to),
-		]);
+		const { current: now } = latest;
+		if (!now.held) return;
+		const to = reached(pointer.current, chosen.isFromName(now));
+		takes((now) => chosen.draws(now, to));
 	};
 	/** So often it has gone on beyond an edge. */
 	const times = useRef(0);
@@ -636,20 +590,22 @@ export function TableView({
 			const steps = Math.ceil(Math.abs(beyond) / 40) * faster;
 			return Math.sign(beyond) * ROW * steps;
 		};
-		const { of } = held.current?.hole ?? blocks.at(-1) ?? {};
+		const { of } = now.held?.hole ?? blocks.at(-1) ?? {};
 		const right =
 			of === "rows" ? 0 : along(x, numbers + stays, numbers + room.width);
 		const down =
-			isFromName() && y < HEAD ? 0 : along(y, HEAD, HEAD + room.height);
+			chosen.isFromName(now) && y < HEAD
+				? 0
+				: along(y, HEAD, HEAD + room.height);
 		times.current = right || down ? times.current + 1 : 0;
 		// What is taken goes with it at once: the button may be let go before the next time.
 		if (right || down) flushSync(() => pan(right, down));
 	});
 	useEffect(() => {
-		if (!isDragged) return;
+		if (!isDrawn) return;
 		const timer = setInterval(() => goesOn(), HELD);
 		return () => clearInterval(timer);
-	}, [isDragged]);
+	}, [isDrawn]);
 	const follows = useEffectEvent(() => stretches());
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever the rows have moved under the pointer
 	useLayoutEffect(() => follows(), [top, left]);
@@ -667,27 +623,17 @@ export function TableView({
 	/** On a Mac that is the other button. */
 	const isOtherButton = (event: { ctrlKey: boolean }) =>
 		event.ctrlKey && detectPlatform() === "mac";
-	const holds = (pointerId: number, hole?: Block) => {
+	const holds = (pointerId: number) => {
 		grid.current?.setPointerCapture(pointerId);
-		held.current = {
-			pointer: pointerId,
-			blocks,
-			place,
-			away: away.current,
-			before: before.current?.blocks,
-			hole,
-		};
+		drawer.current = pointerId;
 		times.current = 0;
-		setDragged(true);
-	};
-	const letsGoOf = (hole: Block) => {
-		if (held.current) held.current.hole = hole;
 	};
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-		if (event.button !== 0 || held.current || isOtherButton(event)) return;
+		if (event.button !== 0 || isDrawn || isOtherButton(event)) return;
 		const at = pointOf(event);
 		wasDrawn.current = false;
 		if (isOff || total === 0) return;
+		const isMore = isMod(event);
 		if (at.y < HEAD) {
 			const isEdge = (event.target as Element).closest(
 				"[data-slot=table-edge]",
@@ -697,38 +643,26 @@ export function TableView({
 					pointer: event.pointerId,
 					...at,
 					column: placeAt(at).column,
-					isMore: isMod(event),
+					isMore,
 				};
 			return;
 		}
-		if (!isOnRows(at)) return takesOnly();
-		const to = placeAt(at);
-		const of = at.x < numbers ? "rows" : undefined;
-		const next = {
-			from: to,
-			to: of ? { at: to.at, column: place.column } : to,
-			of,
-		} as const;
+		if (!isOnRows(at)) return takes(chosen.nothing);
+		const from = placeAt(at);
+		const isRow = at.x < numbers;
+		const to = isRow ? { at: from.at, column: place.column } : from;
+		const next: Block = { from: to, to, of: isRow ? "rows" : undefined };
 		pointer.current = at;
 		holds(event.pointerId);
-		if (event.shiftKey) {
-			if (of && blocks.at(-1)?.of !== "rows")
-				takes([
-					...blocks.slice(0, -1),
-					{ ...next, from: blocks.at(-1)?.from ?? place },
-				]);
-			else reaches(next.to);
-		} else if (!isMod(event)) takesOnly(next);
-		// What is taken already is let go of, as far as it is drawn.
-		else if (!toggles(next)) letsGoOf(next);
-		adds.current = false;
+		const how = event.shiftKey ? "further" : isMore ? "more" : "only";
+		takes((now) => chosen.presses(now, next, how));
 	};
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const name = pressed.current;
-		if (event.buttons === 0) {
+		if (!(event.buttons & 1)) {
 			pressed.current = undefined;
 			// The button was let go where nobody was told of it.
-			if (event.pointerId === held.current?.pointer) lets();
+			if (event.pointerId === drawer.current) lets();
 			return;
 		}
 		pointer.current = pointOf(event);
@@ -741,41 +675,29 @@ export function TableView({
 			pressed.current = undefined;
 			wasDrawn.current = true;
 			holds(event.pointerId);
-			if (name.isMore) takes([...blocks, blockOf(from, to)]);
-			else takesOnly(blockOf(from, to));
+			const how = name.isMore ? "more" : "only";
+			takes((now) =>
+				chosen.draws(chosen.presses(now, blockOf(from, from), how), to),
+			);
 			return;
 		}
-		if (event.pointerId === held.current?.pointer) stretches();
+		if (event.pointerId === drawer.current) stretches();
 	};
 	const lets = () => {
-		held.current = undefined;
+		drawer.current = undefined;
 		pressed.current = undefined;
-		setDragged(false);
+		if (latest.current.held) becomes(chosen.lets(latest.current));
 	};
 	const takesAll = () => {
-		if (total === 0 || isOff) return;
-		const last = { at: total - 1, column: columns.length - 1 };
-		// The keys go on from where they were.
-		takesOnly(
-			{ from: last, to: { at: 0, column: 0 }, of: "rows" },
-			{ at: Math.max(place.at, 0), column: place.column },
-		);
+		if (total > 0 && !isOff) takes(chosen.all);
 	};
 	const takesColumn = (column: number, isFurther: boolean) => {
-		if (total === 0) return;
-		// The keys are on its name, and go on to the next one from there.
-		const to = { at: -1, column };
-		const last = blocks.at(-1);
-		if (isFurther && last && !isAnew.current)
-			takes([
-				...blocks.slice(0, -1),
-				blockOf({ at: -1, column: last.from.column }, to),
-			]);
-		else toggles(blockOf(to, to));
+		if (total > 0) takes((now) => chosen.takesColumn(now, column, isFurther));
 	};
 	const sorts = (column: number) => {
-		setPlace({ at: -1, column });
-		void asks(turned(asked ?? query, column));
+		becomes(chosen.goes(latest.current, { at: -1, column }));
+		const shown = { ...query, find: query.find ?? named?.find };
+		void asks(turned(asked ?? shown, column));
 	};
 	const onName = (event: MouseEvent, column: number) => {
 		if (isOtherButton(event) || wasDrawn.current) return;
@@ -787,9 +709,9 @@ export function TableView({
 	const [opened, setOpened] = useState<Place & { whole?: string }>();
 	const isOpenable = ({ at, column }: Place) => {
 		const text = pages.rowAt(at)?.cells[column] ?? "";
-		const words = document.getElementById(
-			cellId({ at, column }),
-		)?.firstElementChild;
+		const words = document
+			.getElementById(cellId({ at, column }))
+			?.querySelector("span");
 		return (
 			pages.rowAt(at)?.cut?.includes(column) ||
 			(words && words.textContent !== text) ||
@@ -820,7 +742,7 @@ export function TableView({
 		if (!opened) return;
 		const to = { at: opened.at + by, column: opened.column };
 		if (to.at < 0 || to.at >= total) return;
-		takesOnly({ from: to, to });
+		takes((now) => chosen.at(now, to));
 		shows(to);
 		opens(to);
 	};
@@ -828,7 +750,12 @@ export function TableView({
 	// ---- Copying ----
 	const { copies, forgets, isCopied, isCopying } = useCopying();
 	const copy = () => {
-		if (isOff) return onSay("Not copied: other rows are on their way.");
+		if (isOff)
+			return onSay(
+				failed
+					? "Not copied: these are still the rows from before."
+					: "Not copied: other rows are on their way.",
+			);
 		const all = taken;
 		if (!all) return onSay("Not copied: nothing is selected.");
 		if (all.rows * all.columns.length > COPIED_AT_MOST)
@@ -839,12 +766,13 @@ export function TableView({
 		const makes = async () => {
 			const rows: string[][] = [];
 			for (const { top, foot, columns } of all.parts)
-				for (const { cells } of await pages.all(top, foot, columns))
+				await pages.each(top, foot, columns, ({ cells }) => {
 					rows.push(
 						all.columns.map((column) =>
 							columns.includes(column) ? cells[column] : "",
 						),
 					);
+				});
 			const {
 				text,
 				html = "",
@@ -877,11 +805,10 @@ export function TableView({
 	};
 
 	// ---- Finding ----
-	const [words, setWords] = useState(start?.query.find ?? "");
 	const field = useRef<HTMLInputElement>(null);
 	const hitsIn = ({ cells }: TableRow, find: string) =>
 		cells.flatMap((text, column) =>
-			isFound(text, columns[column].kind, find) ? [column] : [],
+			isFound(text, columns[column].kind, find, first.decimal) ? [column] : [],
 		);
 	/** Whether something is asked for now that was not before. */
 	const looks = () => {
@@ -895,6 +822,7 @@ export function TableView({
 			// All rows are here already.
 			setNamed(undefined);
 			before.current = undefined;
+			becomes({ ...latest.current, before: undefined });
 			tells(rowsText(total));
 			return false;
 		}
@@ -909,7 +837,7 @@ export function TableView({
 	}, [words]);
 	const goesTo = (to: Place, row = pages.rowAt(to.at)) => {
 		const isRead = isOpened;
-		takesOnly({ from: to, to });
+		takes((now) => (now.isAdding ? chosen.goes(now, to) : chosen.at(now, to)));
 		shows(to);
 		if (isRead) opens(to);
 		// Whoever listens is still in the field.
@@ -925,18 +853,32 @@ export function TableView({
 				].join(", "),
 			);
 	};
-	const goesToFirst = (
-		{ find }: Query,
-		row: TableRow | undefined,
-		names: readonly number[],
-	) => {
+	/** To what was found in this row, which may not be here yet: the first of it, or the last. */
+	const goesToHit = async (at: number, find: string, way: 1 | -1) => {
+		const { current: was } = latest;
+		try {
+			let row = await pages.one(at);
+			// It can stand in a part of a cell that is not given at once.
+			if (row.cut && hitsIn(row, find).length === 0)
+				[row] = await pages.all(at, at, row.cut);
+			const column = hitsIn(row, find).at(way > 0 ? 0 : -1);
+			// Whoever has done something else meanwhile is not taken away from it.
+			if (column !== undefined && latest.current === was)
+				goesTo({ at, column }, row);
+		} catch (error) {
+			if (latest.current === was) onSay((error as Error).message);
+		}
+	};
+	const goesToFirst = ({ find }: Query, names: readonly number[]) => {
 		goes.current = false;
-		const hit = names[0] ?? (row && find ? hitsIn(row, find)[0] : undefined);
-		if (row && hit !== undefined) goesTo({ at: 0, column: hit });
+		if (total === 0) return;
+		if (names.length > 0) goesTo({ at: 0, column: names[0] });
+		else if (find) void goesToHit(0, find, 1);
 	};
 	/** The next one of what was found, or the one before; after the last one comes the first. */
-	const goesFurther = async (way: 1 | -1) => {
+	const goesFurther = (way: 1 | -1) => {
 		const { at, column } = place;
+		if (isOff || total === 0) return;
 		if (named) {
 			const all = named.columns;
 			const i = all.indexOf(column);
@@ -944,7 +886,7 @@ export function TableView({
 			return goesTo({ at: Math.max(at, 0), column: all.at(next) ?? 0 });
 		}
 		const { find } = query;
-		if (!find || total === 0 || isOff) return;
+		if (!find) return;
 		const here = pages.rowAt(at);
 		const beside =
 			here &&
@@ -953,20 +895,13 @@ export function TableView({
 			);
 		const next = beside?.at(way > 0 ? 0 : -1);
 		if (next !== undefined) return goesTo({ at, column: next });
-		const to = (at + way + total) % total;
-		try {
-			const [row] = await pages.all(to, to, []);
-			const column = hitsIn(row, find).at(way > 0 ? 0 : -1) ?? 0;
-			goesTo({ at: to, column }, row);
-		} catch (error) {
-			onSay((error as Error).message);
-		}
+		void goesToHit((at + way + total) % total, find, way);
 	};
 	/** Whether the keys are on something that was found. */
 	const isOnOne = () => {
 		const row = pages.rowAt(place.at);
 		return (
-			isAt.current &&
+			now.isAt &&
 			(named
 				? named.columns.includes(place.column)
 				: row && query.find && hitsIn(row, query.find).includes(place.column))
@@ -977,12 +912,12 @@ export function TableView({
 		goes.current = true;
 		if (looks() || asked) return;
 		goes.current = false;
-		if (!isOnOne()) goesToFirst(query, pages.rowAt(0), named?.columns ?? []);
-		else if (way) void goesFurther(way);
+		if (!isOnOne()) goesToFirst(query, named?.columns ?? []);
+		else if (way) goesFurther(way);
 	};
 	const onDown = () => {
-		if (words.trim()) onEnter();
 		grid.current?.focus({ preventScroll: true });
+		if (words.trim()) onEnter();
 	};
 	const marked = named?.find ?? query.find;
 	/** A row was found by something that is not here of it: then it is read as a whole. */
@@ -992,7 +927,7 @@ export function TableView({
 	});
 	const unseen = isUnseen.join(" ");
 	useEffect(() => {
-		for (const at of unseen.split(" ")) if (at) void pages.whole(Number(at));
+		pages.wantsWhole(unseen ? unseen.split(" ").map(Number) : []);
 	}, [pages, unseen]);
 
 	// ---- The keys ----
@@ -1013,15 +948,11 @@ export function TableView({
 		const isHere =
 			event.target === grid.current || event.target === event.currentTarget;
 		const { at, column } = place;
-		if (held.current && key === "Escape") {
-			// It is as it was before the press.
-			const was = held.current;
+		if (isDrawn && key === "Escape") {
 			event.stopPropagation();
 			return does(() => {
-				lets();
-				takes(was.blocks, was.place);
-				away.current = was.away;
-				if (before.current) before.current.blocks = was.before;
+				drawer.current = undefined;
+				takes(chosen.gaveUp);
 			});
 		}
 		if (altKey) {
@@ -1037,7 +968,7 @@ export function TableView({
 		}
 		const isFar = isMod(event);
 		if (key === "F3" || (isFar && key.toLowerCase() === "g"))
-			return does(() => void goesFurther(shiftKey ? -1 : 1));
+			return does(() => goesFurther(shiftKey ? -1 : 1));
 		if (isFar && !shiftKey) {
 			if (key.toLowerCase() === "f")
 				return does(() => {
@@ -1055,7 +986,22 @@ export function TableView({
 			if (!isHere) return;
 			if (key.toLowerCase() === "a") return does(takesAll);
 		}
+		// Also from the field: then what is taken stays when somebody goes to what they have found.
+		if (key === "F8" && shiftKey && (isHere || isField))
+			return does(() => {
+				becomes({ ...latest.current, isAdding: true });
+				tells("The next block is added");
+			});
 		if (!isHere) return;
+		if (key === "Escape" && (blocks.length > 0 || words)) {
+			event.stopPropagation();
+			// One cell alone is only where somebody is. And what could not be found is not looked for any more.
+			return does(() =>
+				words && (isOff || isLone || !taken)
+					? setWords("")
+					: !isOff && takes(chosen.nothing),
+			);
+		}
 		const page = Math.max(1, Math.floor(room.height / ROW) - 1);
 		const last = { at: total - 1, column: columns.length - 1 };
 		// On a Mac both keys are used for this one.
@@ -1065,7 +1011,7 @@ export function TableView({
 			ArrowDown: { at: isFar ? last.at : at + 1, column },
 			ArrowLeft: { at, column: isFar ? 0 : column - 1 },
 			ArrowRight: { at, column: isFar ? last.column : column + 1 },
-			PageUp: { at: Math.max(at - page, 0), column },
+			PageUp: { at: Math.max(at - page, Math.min(at, 0)), column },
 			PageDown: { at: at + page, column },
 			Home: { at: isEnd ? 0 : at, column: 0 },
 			End: { at: isEnd ? last.at : at, column: last.column },
@@ -1082,26 +1028,31 @@ export function TableView({
 				shows(to);
 				// The first column may be in sight all the time: whoever goes there wants to see what is beside it.
 				if (to.column === 0 && /Home|ArrowLeft/.test(key)) setLeft(0);
-				if (isOff) return setPlace(to);
-				if (shiftKey && total > 0) return reaches(to);
+				if (shiftKey && total > 0 && !isOff)
+					return takes((now) => chosen.reaches(now, to));
+				if (isOff || now.isAdding)
+					return becomes(chosen.goes(latest.current, to));
+				if (to.at >= 0) return takes((now) => chosen.at(now, to));
 				// From one name to the next the columns stay taken.
-				if (to.at < 0 && at >= 0 && !adds.current) takesOnly();
-				if (to.at < 0 || adds.current) return setPlace(to);
-				takesOnly({ from: to, to });
-			});
-		if (key === "F8" && shiftKey)
-			return does(() => {
-				adds.current = true;
-				tells("The next block is added");
+				if (at >= 0) takes(chosen.nothing);
+				becomes(chosen.goes(latest.current, to));
 			});
 		if (isOff) return;
-		if (key === " " && shiftKey && at >= 0)
-			return does(() => takesOnly({ from: place, to: place, of: "rows" }));
+		if (key === " " && shiftKey && at >= 0) {
+			const row: Block = { from: place, to: place, of: "rows" };
+			return does(() =>
+				takes((now) =>
+					now.isAdding ? chosen.toggles(now, row) : chosen.only(now, row),
+				),
+			);
+		}
 		// A Mac may have that key for itself, so there is a second one.
 		if ((key === " " && event.ctrlKey) || (key === "Enter" && isFar && at < 0))
 			return does(() => takesColumn(column, shiftKey));
 		if (key === "Enter" && isFar)
-			return does(() => void toggles({ from: place, to: place }));
+			return does(() =>
+				takes((now) => chosen.toggles(now, { from: place, to: place })),
+			);
 		if (isFar) return;
 		if ((key === "Enter" || key === " ") && !shiftKey)
 			return does(() => {
@@ -1109,12 +1060,6 @@ export function TableView({
 				else if (!isPlaceShown) shows(place);
 				else if (isOpenable(place)) opens(place);
 			});
-		if (key === "Escape" && (blocks.length > 0 || words)) {
-			event.stopPropagation();
-			adds.current = false;
-			// One cell alone is only where somebody is.
-			does(() => (words && (isLone || !taken) ? setWords("") : takesOnly()));
-		}
 	};
 
 	const sight = [numbers, numbers + room.width] as const;
@@ -1192,9 +1137,9 @@ export function TableView({
 						isOne={isLone}
 					>
 						{isPlaceTaken
-							? pages.rowAt(place.at)?.cells[place.column]
+							? oneLine(pages.rowAt(place.at)?.cells[place.column] ?? "")
 							: isNameCut
-								? columns[place.column].name
+								? oneLine(columns[place.column].name)
 								: undefined}
 					</Whole>
 					<CopyTool
@@ -1247,8 +1192,7 @@ export function TableView({
 							// Who comes with the keys is on a cell, as in a spreadsheet.
 							const isByKeys =
 								!document.documentElement.matches("[data-pointer]");
-							if (isByKeys && !isOff && blocks.length === 0 && place.at >= 0)
-								setBlocks([{ from: place, to: place }]);
+							if (isByKeys && !isOff) becomes(chosen.comes(latest.current));
 						}}
 						onPointerDown={onPointerDown}
 						onPointerMove={onPointerMove}
@@ -1380,6 +1324,7 @@ export function TableView({
 												ends={endsOf({ at, column }, sides(column))}
 												isHere={place.at === at && place.column === column}
 												find={query.find}
+												decimal={first.decimal}
 												text={row?.cells[column]}
 												widthOf={fit.widthOf}
 											/>

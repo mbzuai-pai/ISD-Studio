@@ -45,7 +45,7 @@ export function Whole({
 				className={cn(
 					"h-5",
 					kind === "text"
-						? "truncate"
+						? "truncate whitespace-pre"
 						: isLong
 							? "invisible overflow-clip"
 							: "overflow-clip",
