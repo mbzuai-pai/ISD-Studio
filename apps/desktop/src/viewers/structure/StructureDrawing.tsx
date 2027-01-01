@@ -1,17 +1,7 @@
 // The drawing of a secondary structure, planar or as arcs over a line (docs/design/workspace-interaction.md, section 13; design system, section 5.3). A
 // click takes the nearest base and a double click the stem or loop that is outlined under the pointer; dragging moves the
 // drawing, and `Mod` with the wheel, a pinch and the buttons make it larger and smaller. The keys are those of every view of a record.
-import {
-	ArrowDown,
-	ArrowLeft,
-	ArrowRight,
-	ArrowUp,
-	ChevronDown,
-	Maximize,
-	Minus,
-	Plus,
-	Tag,
-} from "lucide-react";
+import { ChevronDown, Maximize, Minus, Plus, Tag } from "lucide-react";
 import {
 	type CSSProperties,
 	type KeyboardEvent,
@@ -30,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/design-system/components";
 import { detectPlatform } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
+import { useWheel } from "../wheel";
 import { arcsOf, bendFor } from "./arcs";
 import {
 	awayFrom,
@@ -42,6 +33,7 @@ import {
 import type { Pair, StructureElement } from "./elements";
 import { layoutOf, type Point } from "./layout";
 import { isOnSign, Marked, type Marks, NO_MARKS } from "./Marks";
+import { Moves, PAN, STEP } from "./Moves";
 import { fittedWith, type Name, wordsAt, wordsIn } from "./names";
 import { Cursor, Pointed, Selected, Taken } from "./Outlines";
 import { type Painted, type Track, usePaint } from "./paint";
@@ -297,19 +289,6 @@ const Bases = memo(function Bases({
 		</>
 	);
 });
-
-const PAN = {
-	ArrowLeft: [1, 0],
-	ArrowRight: [-1, 0],
-	ArrowUp: [0, 1],
-	ArrowDown: [0, -1],
-} as const;
-const MOVES = [
-	["ArrowLeft", "Move the view left", ArrowLeft],
-	["ArrowRight", "Move the view right", ArrowRight],
-	["ArrowUp", "Move the view up", ArrowUp],
-	["ArrowDown", "Move the view down", ArrowDown],
-] as const;
 
 /** Where the buttons for these moves are: no word is half under them. */
 const cornerOf = ({ width, height }: Size, isLine = false) => ({
@@ -949,59 +928,17 @@ export function StructureDrawing({
 		else click(pickedAlone([position, position]));
 	};
 
-	// ---- The wheel, and a pinch ----
-	const onWheel = useEffectEvent((event: WheelEvent) => {
-		// A pinch on a trackpad comes as the wheel with Ctrl, in every system.
-		const lines = event.deltaMode === 1 ? 16 : 1;
-		if (!event.ctrlKey && !event.metaKey) {
-			if (!isPartly)
-				return onSay(
+	useWheel(graphic, {
+		pans: (right, down, at) => {
+			if (isPartly) swipes(right, down, at);
+			else
+				onSay(
 					`All of it is in sight. A pinch, or ${MOD_SIGN} and the wheel, zooms`,
 				);
-			event.preventDefault();
-			return swipes(
-				-event.deltaX * lines,
-				-event.deltaY * lines,
-				event.timeStamp,
-			);
-		}
-		event.preventDefault();
-		zoom(
-			Math.exp(
-				-Math.max(-60, Math.min(60, event.deltaY * lines)) *
-					(Math.abs(event.deltaY) < 10 ? 0.01 : 0.004),
-			),
-			pointOf(event),
-		);
+			return Boolean(isPartly);
+		},
+		zooms: (factor, at) => zoom(factor, pointOf(at)),
 	});
-	/** WebKit has events of its own for a pinch. */
-	const pinched = useRef(1);
-	const onPinch = useEffectEvent((event: Event) => {
-		event.preventDefault();
-		const { scale, clientX, clientY } = event as Event & {
-			scale: number;
-			clientX: number;
-			clientY: number;
-		};
-		if (event.type === "gesturestart") pinched.current = 1;
-		zoom(scale / pinched.current, pointOf({ clientX, clientY }));
-		pinched.current = scale;
-	});
-	useEffect(() => {
-		const at = graphic.current;
-		if (!at) return;
-		// React listens to the wheel passively, and then the page would zoom too.
-		const wheel = (event: WheelEvent) => onWheel(event);
-		const pinch = (event: Event) => onPinch(event);
-		at.addEventListener("wheel", wheel, { passive: false });
-		at.addEventListener("gesturestart", pinch);
-		at.addEventListener("gesturechange", pinch);
-		return () => {
-			at.removeEventListener("wheel", wheel);
-			at.removeEventListener("gesturestart", pinch);
-			at.removeEventListener("gesturechange", pinch);
-		};
-	}, []);
 
 	// ---- The keys ----
 	const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
@@ -1024,7 +961,7 @@ export function StructureDrawing({
 			const by = PAN[key as keyof typeof PAN];
 			if (!by || ctrlKey || metaKey) return;
 			event.preventDefault();
-			return pan(by[0] * 40, by[1] * 40);
+			return pan(by[0] * STEP, by[1] * STEP);
 		}
 		if (isMod(event) && !shiftKey && key.toLowerCase() === "a") {
 			event.preventDefault();
@@ -1293,24 +1230,14 @@ export function StructureDrawing({
 					{description}
 				</p>
 				{isPartly && (
-					<div
+					<Moves
 						// Under the line there are names all along, and over it there is more room.
 						className={cn(
 							pointing.className,
 							layout.isLine ? "top-2" : "bottom-2",
 						)}
-					>
-						{MOVES.map(([key, label, Icon]) => (
-							<Tool
-								key={key}
-								label={label}
-								onClick={() => pan(PAN[key][0] * 40, PAN[key][1] * 40)}
-								className="bg-ink-2 shadow-card"
-							>
-								<Icon aria-hidden />
-							</Tool>
-						))}
-					</div>
+						onMove={pan}
+					/>
 				)}
 			</div>
 		</section>
