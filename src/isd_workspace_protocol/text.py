@@ -46,7 +46,7 @@ class TextFile(ProtocolModel):
     and without the ends of the lines."""
     read_as: str
     """How the bytes of the file were taken for lines: the encoding, and what ends a line.
-    Where a longer version has another one, its first lines are other ones too."""
+    Where a longer version has another one, its first lines can be other ones too."""
     from_: int = Field(alias="from")
     """The number, from 0, of the first line here; with ``only``, its place among the
     lines that have what ``find`` asked for."""

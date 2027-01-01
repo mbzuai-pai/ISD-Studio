@@ -1728,8 +1728,27 @@ def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
             ["5 \xc2\xb5M", "caf\xe9"],
         ),
         (b"1\n", b"2\r\n", ("utf-8 lf", "utf-8 lf"), ["1", "2"]),
+        # nothing was parted yet
+        (b"", b"1\n", ("utf-8 lf", "utf-8 lf"), ["1"]),
+        (b"Start", b"ing\n2\n", ("utf-8 lf", "utf-8 lf"), ["Starting", "2"]),
+        (b"10%\r", b"20%\r", ("utf-8 lf", "utf-8 cr"), ["10%", "20%"]),
+        # cut inside a letter, of which there was one before
+        (
+            "\N{MICRO SIGN}\n1 ".encode() + b"\xc2",
+            b"\xb5M\n",
+            ("utf-8 lf", "utf-8 lf"),
+            ["\N{MICRO SIGN}", "1 \N{MICRO SIGN}M"],
+        ),
     ],
-    ids=["the first end of a line", "another encoding", "as before"],
+    ids=[
+        "the first end of a line",
+        "another encoding",
+        "as before",
+        "empty",
+        "one line without an end",
+        "the first two that a CR has parted",
+        "cut inside a letter",
+    ],
 )
 def test_it_says_where_a_longer_version_is_read_in_another_way(
     lab: Lab, first: bytes, added: bytes, read_as: tuple[str, str], shown: list[str]
@@ -1738,6 +1757,8 @@ def test_it_says_where_a_longer_version_is_read_in_another_way(
     client = client_of(lab)
     found = ask(lab, ref, client=client).json()
     assert found["read_as"] == read_as[0]
+    searched = ask(lab, ref, client=client, find="1").json()
+    assert searched["read_as"] == read_as[0]
     added_to(file, added)
     # the older version is answered as it was
     again = ask(lab, found["ref"]["uri"], client=client).json()

@@ -347,8 +347,9 @@ def _checked(index: Index, read: Read, piece: int) -> _Data:
 
 def read_as(index: Index) -> str:
     """How the bytes of the file were taken for lines: their letters, and what ends one.
-    A file that has grown can have to be taken in another way, all of it."""
-    end = "cr" if index.end == b"\r" else "lf"
+    A file that has grown can have to be taken in another way, all of it. One without an
+    end of a line has nothing yet that a CR has parted."""
+    end = "cr" if index.end == b"\r" and index.lines > 1 else "lf"
     return f"{index.encoding} {end}"
 
 

@@ -836,7 +836,7 @@ export type TextFile = {
 	size: number;
 	/**
 	 * How the bytes of the file were taken for lines: the encoding, and what ends a line.
-	 * Where a longer version has another one, its first lines are other ones too.
+	 * Where a longer version has another one, its first lines can be other ones too.
 	 */
 	read_as: string;
 	/**

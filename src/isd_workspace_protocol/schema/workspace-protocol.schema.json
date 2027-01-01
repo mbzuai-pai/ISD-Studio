@@ -2836,7 +2836,7 @@
           "type": "integer"
         },
         "read_as": {
-          "description": "How the bytes of the file were taken for lines: the encoding, and what ends a line.\nWhere a longer version has another one, its first lines are other ones too.",
+          "description": "How the bytes of the file were taken for lines: the encoding, and what ends a line.\nWhere a longer version has another one, its first lines can be other ones too.",
           "type": "string"
         },
         "from": {
