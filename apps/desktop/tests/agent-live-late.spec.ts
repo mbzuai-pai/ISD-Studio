@@ -271,12 +271,30 @@ test.describe("an answer that fails", () => {
 });
 
 test.describe("an Enter that is pressed twice, or held,", () => {
+	/** Two of them so far apart, by the clock of the page; how far it was in the end. */
 	const twice = async (page: Page, pause: number) => {
+		const times = await page.evaluateHandle(() => {
+			const all: number[] = [];
+			document.addEventListener(
+				"keydown",
+				({ timeStamp }) => void all.push(timeStamp),
+				true,
+			);
+			return all;
+		});
 		await page.keyboard.press("Enter");
-		await page.waitForTimeout(pause);
+		await page.waitForFunction(
+			([times, pause]) => performance.now() - times[0] >= pause,
+			[times, pause] as const,
+			{ polling: 10 },
+		);
 		await page.keyboard.press("Enter");
 		await page.waitForTimeout(200);
+		const [first, second] = await times.jsonValue();
+		return second - first;
 	};
+	/** From here on it is another press (`AgentPanel`). */
+	const LATE = 600;
 	const DRAFT = "Half a thou";
 	test("after a choice in a menu sends no draft, with whichever key that was chosen", async ({
 		page,
@@ -313,14 +331,20 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 		test(`${pause} ms after one on Try again sends no draft`, async ({
 			page,
 		}) => {
-			await open(page);
-			await say(page, "First");
-			await expect(turns(page)).toHaveCount(1);
-			await does(page, (service) => service.disconnect());
-			await field(page).fill(DRAFT);
 			const again = composer(page).getByRole("button", { name: "Try again" });
-			await again.focus();
-			await twice(page, pause);
+			// On a busy machine the second one can come so late that it is meant for the draft: then it is done anew, and where that does not
+			// help nothing can be told here.
+			let gap = LATE;
+			for (let tries = 0; tries < 3 && gap >= LATE; tries++) {
+				await open(page);
+				await say(page, "First");
+				await expect(turns(page)).toHaveCount(1);
+				await does(page, (service) => service.disconnect());
+				await field(page).fill(DRAFT);
+				await again.focus();
+				gap = await twice(page, pause);
+			}
+			test.skip(gap >= LATE, "this machine is too slow for it");
 			await expect(again).toHaveCount(0);
 			await expect(field(page)).toBeFocused();
 			await expect(field(page)).toHaveText(DRAFT);
