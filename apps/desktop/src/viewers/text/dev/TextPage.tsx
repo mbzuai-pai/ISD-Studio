@@ -1,0 +1,87 @@
+// Development-only page of the text viewer: `npm run dev`, then open /?text, or /?text=script for another of `TEXTS`, where a stand-in
+// answers as Studio does. `&file=` takes one or several of "slow", "refused" (the first time), "changed", "gone" and "live", with
+// commas. `&theme=dark` or `light` and `&width=…&height=…` set how it is shown. Not in the production bundle.
+import { useState } from "react";
+import { Toaster, toast } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { useAnnouncer } from "@/design-system/components";
+import { setThemePreference } from "@/design-system/theme";
+import { TextFile } from "../TextFile";
+import type { ReadText } from "../text";
+import { readsOf, TEXTS, type TextName } from "./made";
+
+declare global {
+	interface Window {
+		/** What the tests do to the file: it has another version, more lines, or its reads fail. */
+		textDev?: {
+			version: number;
+			added: number;
+			fails: boolean;
+			asked: Parameters<ReadText>[0][];
+		};
+	}
+}
+
+const query = new URLSearchParams(location.search);
+const theme = query.get("theme");
+if (theme === "dark" || theme === "light") setThemePreference(theme);
+const named = query.get("text") || "log";
+const name = (named in TEXTS ? named : "log") as TextName;
+const cases = (query.get("file") ?? "").split(",");
+const isLive = cases.includes("live");
+const dev: NonNullable<Window["textDev"]> = {
+	version: 1,
+	added: 0,
+	fails: cases.includes("refused"),
+	asked: [],
+};
+window.textDev = dev;
+if (isLive)
+	setInterval(() => {
+		dev.added += 3;
+	}, 1000);
+const lines = readsOf(name, {
+	wait: cases.includes("slow") ? 1200 : 30,
+	state: cases.includes("gone") ? "gone" : "current",
+	notes: cases.includes("changed")
+		? ["The file has changed since it was added to the project."]
+		: [],
+	version: () => dev.version,
+	added: () => dev.added,
+});
+const read: ReadText = async (asked) => {
+	dev.asked.push(asked);
+	const page = await lines(asked);
+	if (dev.fails) {
+		dev.fails = !cases.includes("refused");
+		throw new Error("The file is missing or cannot be read.");
+	}
+	return page;
+};
+const FILE = { ref: "isd://studio/text", name: TEXTS[name].name };
+
+export function TextPage() {
+	const [announcer, say] = useAnnouncer();
+	const [size] = useState(() => {
+		const sizeOf = (side: string) => Number(query.get(side)) || undefined;
+		return { width: sizeOf("width"), height: sizeOf("height") };
+	});
+	return (
+		<TooltipProvider>
+			<main
+				className="bg-ink-2 p-4 text-base text-chalk"
+				style={{ width: size.width ?? "100vw", height: size.height ?? "100vh" }}
+			>
+				<TextFile
+					file={FILE}
+					read={read}
+					isLive={isLive}
+					onTell={say}
+					onSay={toast}
+				/>
+			</main>
+			{announcer}
+			<Toaster />
+		</TooltipProvider>
+	);
+}

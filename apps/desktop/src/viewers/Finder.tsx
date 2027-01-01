@@ -1,6 +1,6 @@
-// The field over the table that finds rows by what is in them, and columns by their names.
-import { Search, X } from "lucide-react";
-import type { RefObject } from "react";
+// The field over a viewer that finds rows or lines by what is in them.
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import type { ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -10,6 +10,9 @@ export function Finder({
 	words,
 	onWords,
 	count,
+	most,
+	clears,
+	onStep,
 	onEscape,
 	onEnter,
 	onDown,
@@ -21,15 +24,26 @@ export function Finder({
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
 	count: string | undefined;
+	/** So many letters can be looked for. */
+	most?: number;
+	/** What the button does that empties it. */
+	clears: string;
+	/** To what was found next, or before: where all stays in sight, and what was found stands somewhere in it. */
+	onStep?: (way: 1 | -1) => void;
 	/** Whether it did something. */
 	onEscape: () => boolean;
 	/** To what was found, or to the one before. */
 	onEnter: (way: 1 | -1) => void;
-	/** Into the table. */
+	/** Into what is under it. */
 	onDown: () => void;
 }) {
 	return (
-		<div className="relative flex w-40 shrink-0 items-center @md:w-60">
+		<div
+			className={cn(
+				"relative flex w-40 shrink-0 items-center",
+				onStep ? "@md:w-76" : "@md:w-60",
+			)}
+		>
 			<Search
 				aria-hidden
 				className="pointer-events-none absolute left-2 size-3.5 text-quiet"
@@ -40,6 +54,7 @@ export function Finder({
 				aria-label={`Find in ${where}`}
 				placeholder={`Find in ${where}`}
 				spellCheck={false}
+				maxLength={most}
 				value={words}
 				onChange={({ target }) => onWords(target.value)}
 				onKeyDown={(event) => {
@@ -57,16 +72,26 @@ export function Finder({
 				}}
 				className={cn(
 					"h-7 w-full min-w-0 rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
-					words && "pr-17",
+					words && (onStep ? "pr-17 @md:pr-36" : "pr-17"),
 				)}
 			/>
 			{words && (
 				<span className="absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums">
 					{count}
+					{onStep && (
+						<span className="hidden @md:flex">
+							<Step label="Previous" onPress={() => onStep(-1)}>
+								<ChevronUp aria-hidden className="size-3.5" />
+							</Step>
+							<Step label="Next" onPress={() => onStep(1)}>
+								<ChevronDown aria-hidden className="size-3.5" />
+							</Step>
+						</span>
+					)}
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						aria-label="Show all rows"
+						aria-label={clears}
 						className="size-6"
 						onClick={() => {
 							onWords("");
@@ -80,3 +105,25 @@ export function Finder({
 		</div>
 	);
 }
+
+const Step = ({
+	label,
+	onPress,
+	children,
+}: {
+	label: string;
+	onPress: () => void;
+	children: ReactNode;
+}) => (
+	<Button
+		variant="ghost"
+		size="icon-sm"
+		aria-label={label}
+		className="size-6"
+		// Who types goes on typing.
+		onMouseDown={(event) => event.preventDefault()}
+		onClick={onPress}
+	>
+		{children}
+	</Button>
+);

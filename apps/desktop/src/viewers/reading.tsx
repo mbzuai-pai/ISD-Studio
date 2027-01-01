@@ -132,6 +132,24 @@ export function Fails({
 	);
 }
 
+/** Over the viewer, where a part of the file did not come. */
+export const PartFails = ({
+	why,
+	onAgain,
+}: {
+	why: string;
+	onAgain: () => void;
+}) => (
+	<div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-2">
+		<p className="pointer-events-auto flex items-center gap-2 rounded-lg bg-ink-2 py-1 pr-1 pl-3 shadow-pop">
+			{why}
+			<Button size="sm" variant="ghost" onClick={onAgain}>
+				Read it again
+			</Button>
+		</p>
+	</div>
+);
+
 /** What a person has to know of the file that they see. */
 export const knownOf = ({
 	state,

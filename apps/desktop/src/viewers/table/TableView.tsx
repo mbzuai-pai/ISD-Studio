@@ -19,14 +19,14 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor } from "@/components/ui/popover";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { detectPlatform, isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import { Bars } from "../Bars";
 import { CopyTool, useCopying } from "../copying";
-import { SOON } from "../reading";
+import { Finder } from "../Finder";
+import { PartFails, SOON } from "../reading";
 import type { Size } from "../structure/view";
 import { barOf } from "../thumb";
 import { useWheel } from "../wheel";
@@ -43,7 +43,6 @@ import {
 } from "./blocks";
 import { Cell, Edge, isNameShort, Name, type Sides } from "./Cell";
 import * as chosen from "./chosen";
-import { Finder } from "./Finder";
 import { Opened } from "./Opened";
 import { PAGE, Pages } from "./pages";
 import {
@@ -1198,6 +1197,7 @@ export function TableView({
 							where={rowsText(first.rows_in_file)}
 							words={words}
 							onWords={setWords}
+							clears="Show all rows"
 							onEscape={() => {
 								if (endsAdding()) return true;
 								setWords("");
@@ -1398,22 +1398,14 @@ export function TableView({
 						)}
 					</div>
 					{why && (
-						<div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-2">
-							<p className="pointer-events-auto flex items-center gap-2 rounded-lg bg-ink-2 py-1 pr-1 pl-3 shadow-pop">
-								{why}
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => {
-										grid.current?.focus({ preventScroll: true });
-										if (failed) void asks(failed.query);
-										else pages.again();
-									}}
-								>
-									Read it again
-								</Button>
-							</p>
-						</div>
+						<PartFails
+							why={why}
+							onAgain={() => {
+								grid.current?.focus({ preventScroll: true });
+								if (failed) void asks(failed.query);
+								else pages.again();
+							}}
+						/>
 					)}
 					{isOpened && (
 						<PopoverAnchor asChild>

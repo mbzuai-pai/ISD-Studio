@@ -1,0 +1,443 @@
+// What the text viewer makes of the lines that it gets (`src/viewers/text/`), without a page.
+import { expect, test } from "@playwright/test";
+import { PAGE } from "../src/viewers/pages";
+import { LETTERS_MADE, readsOf, TEXTS } from "../src/viewers/text/dev/made";
+import {
+	beside,
+	Layout,
+	type Letters,
+	letterAt,
+	lineOf,
+	nearest,
+	rowAt,
+	rowsOf,
+	runsOf,
+	SHOWN,
+	xOf,
+} from "../src/viewers/text/lay";
+import { Lines } from "../src/viewers/text/lines";
+import {
+	belowTop,
+	compared,
+	endOf,
+	linesIn,
+	moved,
+	START,
+} from "../src/viewers/text/place";
+import {
+	END,
+	hitsIn,
+	isWords,
+	joined,
+	lineNamed,
+	linesOf,
+	nextOf,
+	partOf,
+	type ReadText,
+	sorted,
+	type TextPage,
+	wordAt,
+	wordFrom,
+} from "../src/viewers/text/text";
+
+/** Ten pixels a letter, and sixteen for those that the font does not have. */
+const words: Letters = { cell: 10, widthOf: () => 16, isCode: false };
+const code: Letters = { ...words, isCode: true };
+const shown = (text: string, letters = words, from = 0, to = text.length) =>
+	runsOf(lineOf(text, letters), from, to).map(
+		({ from, to, x, sign }) => `${x} ${sign ?? text.slice(from, to)}`,
+	);
+
+test.describe("one line", () => {
+	test("each letter has its place, and each place its letter", () => {
+		for (const text of [
+			"plain text",
+			"5 µM 样本",
+			"\ta\tb",
+			"x\u202ey",
+			"✅⚠️👩🏽‍🔬 by hand",
+			...LETTERS_MADE,
+		]) {
+			const line = lineOf(text, words);
+			expect(xOf(line, 0)).toBe(0);
+			expect(xOf(line, text.length)).toBe(line.width);
+			expect(xOf(line, END)).toBe(line.width);
+			let at = 0;
+			let x = -1;
+			while (at < text.length) {
+				expect(xOf(line, at), `${text} at ${at}`).toBeGreaterThan(x);
+				x = xOf(line, at);
+				expect(letterAt(line, x)).toBe(at);
+				expect(letterAt(line, x + 0.5)).toBe(at);
+				const next = beside(line, at, 1);
+				expect(next).toBeGreaterThan(at);
+				expect(beside(line, next, -1)).toBe(at);
+				at = next;
+			}
+			expect(at).toBe(text.length);
+			expect(letterAt(line, line.width)).toBe(text.length);
+			expect(beside(line, text.length, 1)).toBe(text.length);
+			expect(beside(line, 0, -1)).toBe(0);
+		}
+	});
+
+	test("a press is on the side of a letter that is nearer", () => {
+		const line = lineOf("abc", words);
+		expect([-5, 4, 6, 14, 16, 99].map((x) => nearest(line, x))).toEqual([
+			0, 0, 1, 1, 2, 3,
+		]);
+	});
+
+	test("a tab goes to the next stop: after four letters in code, and after eight elsewhere", () => {
+		expect(shown("a\tb\t\tc")).toEqual(["0 a", "80 b", "240 c"]);
+		expect(shown("a\tb\t\tc", code)).toEqual(["0 a", "40 b", "120 c"]);
+		// One at a stop goes on to the next.
+		expect(shown("abcd\te", code)).toEqual(["0 abcd", "80 e"]);
+	});
+
+	test("what is not seen has a sign, and nothing that is written has one", () => {
+		expect(shown("x\u202ey")).toEqual(["0 x", "10 U+202E", "80 y"]);
+		// Behind a letter that needs no such thing.
+		expect(shown("admin\u200d=1")).toEqual(["0 admin", "50 U+200D", "120 =1"]);
+		expect(shown("\u0007")).toEqual(["0 U+0007"]);
+		for (const text of ["👩🏽‍🔬", "⚠️", "क्षि", "e\u0301", "한국어"])
+			expect(shown(text).map((one) => one.slice(2))).toEqual([text]);
+		// A space that is none breaks a script, and nothing else.
+		expect(shown("a\u00a0b")).toEqual(["0 a\u00a0b"]);
+		expect(shown("a\u00a0b", code)).toEqual(["0 a", "10 U+00A0", "80 b"]);
+	});
+
+	test("it is drawn in parts where something else begins, and only as far as it is wanted", () => {
+		const line = lineOf("0123456789", words);
+		const runs = runsOf(line, 2, 8, [1, 4, 4, 6, 9]);
+		expect(runs.map(({ from, to, x }) => [from, to, x])).toEqual([
+			[2, 4, 20],
+			[4, 6, 40],
+			[6, 8, 60],
+		]);
+		expect(runsOf(line, 3, 3)).toEqual([]);
+		expect(shown("a\tb\u200bc", words, 1, 3)).toEqual(["80 b"]);
+	});
+});
+
+test.describe("in rows", () => {
+	const rows = (text: string, room?: number, letters = words) =>
+		rowsOf(lineOf(text, letters), room).map(({ from, to, indent }) => [
+			text.slice(from, to),
+			indent,
+		]);
+	test("a line is parted after a word, and a word that is longer than a row where it must be", () => {
+		expect(rows("one two three", 80)).toEqual([
+			["one two ", 0],
+			["three", 0],
+		]);
+		expect(rows("ACGUACGUACGU", 50)).toEqual([
+			["ACGUA", 0],
+			["CGUAC", 0],
+			["GU", 0],
+		]);
+		// After "a" it would leave most of the row empty.
+		expect(rows("a ACGUACGUACGU", 80)).toEqual([
+			["a ACGUAC", 0],
+			["GUACGU", 0],
+		]);
+		expect(rows("one two", 70)).toEqual([["one two", 0]]);
+		expect(rows("one two", undefined)).toEqual([["one two", 0]]);
+		expect(rows("", 50)).toEqual([["", 0]]);
+	});
+	test("what goes on stands under where the line begins, and has at least half of the room", () => {
+		expect(rows("  ab cd ef gh", 80)).toEqual([
+			["  ab cd ", 0],
+			["ef gh", 20],
+		]);
+		expect(rows(`${" ".repeat(30)}abcdefgh`, 100)[1][1]).toBe(50);
+	});
+	test("every letter is in one row, no row is wider than the room but for spaces at its end, and a place is in the row it begins", () => {
+		for (const text of [...LETTERS_MADE, "样本 ".repeat(40)])
+			for (const room of [30, 95, 240, 1000]) {
+				const line = lineOf(text, words);
+				const rows = rowsOf(line, room);
+				let at = 0;
+				for (const [i, { from, to, indent }] of rows.entries()) {
+					expect(from).toBe(at);
+					expect(to > from || text === "").toBe(true);
+					at = to;
+					const end = text.slice(from, to).trimEnd().length + from;
+					const isOne = beside(line, from, 1) >= end;
+					const width = xOf(line, end) - xOf(line, from) + indent;
+					expect(isOne || width <= room + 0.02, `${text} in ${room}`).toBe(
+						true,
+					);
+					expect(rowAt(rows, from)).toBe(i);
+				}
+				expect(at).toBe(text.length);
+				expect(rowAt(rows, text.length)).toBe(rows.length - 1);
+			}
+	});
+	test("a line is laid out once, and no more of it than is shown", () => {
+		const layout = new Layout(words, 100);
+		const item = { text: "x".repeat(SHOWN + 5) };
+		const laid = layout.of(item);
+		expect(layout.of(item)).toBe(laid);
+		expect(laid.isShort).toBe(true);
+		expect(laid.line.text.length).toBe(SHOWN);
+		expect(layout.widest).toBe(SHOWN * 10);
+		expect(layout.of({ text: "ab", cut: true }).isShort).toBe(true);
+		expect(layout.of({ text: "ab" }).isShort).toBe(false);
+		expect(layout.widest).toBe(SHOWN * 10);
+	});
+});
+
+test.describe("where the view stands", () => {
+	/** Of ten lines each third has three rows. */
+	const heightOf = (line: number) => (line % 3 === 2 ? 54 : 18);
+	const all = Array.from({ length: 10 }, (_, line) => heightOf(line));
+	const long = all.reduce((sum, height) => sum + height, 0);
+	const depth = ({ line, into }: { line: number; into: number }) =>
+		all.slice(0, line).reduce((sum, height) => sum + height, into);
+
+	test("it moves by pixels, whatever the lines take, and not over the beginning", () => {
+		for (let from = 0; from < long; from += 7)
+			for (const by of [-400, -60, -1, 0, 1, 17, 18, 60]) {
+				const start = moved(START, from, 10, heightOf);
+				expect(depth(start)).toBe(from);
+				const next = moved(start, by, 10, heightOf);
+				expect(depth(next)).toBe(Math.max(from + by, 0));
+				expect(compared(next, start)).toBeGreaterThanOrEqual(
+					by < 0 ? -Infinity : 0,
+				);
+				if (next.line < 9) expect(next.into).toBeLessThan(all[next.line]);
+			}
+	});
+	test("at the end the last line is at the foot, and what has room is shown from the beginning", () => {
+		for (const room of [10, 18, 50, 100, 200])
+			expect(depth(endOf(10, room, heightOf))).toBe(long - room);
+		expect(endOf(10, long, heightOf)).toEqual(START);
+		expect(endOf(10, 999, heightOf)).toEqual(START);
+		expect(endOf(0, 100, heightOf)).toEqual(START);
+	});
+	test("so many lines are in sight, parts of them too", () => {
+		expect(linesIn(START, 36, 10, heightOf)).toBe(2);
+		expect(linesIn(START, 36 + 27, 10, heightOf)).toBe(2.5);
+		expect(linesIn({ line: 2, into: 27 }, 27, 10, heightOf)).toBe(0.5);
+		expect(linesIn({ line: 9, into: 0 }, 500, 10, heightOf)).toBe(1);
+		expect(linesIn(START, 50, 0, heightOf)).toBe(0);
+	});
+	test("a place is so far below the head of the view, or not in it", () => {
+		const top = { line: 2, into: 18 };
+		const below = (line: number, into = 0) =>
+			belowTop(top, { line, into }, 60, heightOf);
+		expect(below(2, 18)).toBe(0);
+		expect(below(2, 36)).toBe(18);
+		expect(below(3)).toBe(36);
+		expect(below(4)).toBe(54);
+		expect(below(5)).toBeUndefined();
+		expect(below(2)).toBeUndefined();
+		expect(below(1)).toBeUndefined();
+		// Far away it is not counted line by line.
+		let asked = 0;
+		const counted = (line: number) => {
+			asked++;
+			return heightOf(line);
+		};
+		expect(
+			belowTop(START, { line: 5_000_000, into: 0 }, 60, counted),
+		).toBeUndefined();
+		expect(asked).toBeLessThan(10);
+	});
+});
+
+test.describe("words in it", () => {
+	test("they are found as the service finds them", () => {
+		expect(hitsIn("Loss loss LOSS", "loss")).toEqual([
+			[0, 4],
+			[5, 9],
+			[10, 14],
+		]);
+		// The two signs for a millionth look the same, and a T is no U in a text.
+		expect(hitsIn("5 \u00b5M", "\u03bcm")).toEqual([[2, 4]]);
+		expect(hitsIn("ACGUACGU", "ACGT")).toEqual([]);
+		expect(hitsIn("aaaa", "aa")).toEqual([
+			[0, 2],
+			[2, 4],
+		]);
+		expect(hitsIn("abc", "")).toEqual([]);
+		// Small letters that are more of them: no place could be told.
+		expect(hitsIn("\u0130 loss", "loss")).toEqual([]);
+	});
+	test("a line is named by its number, and only where there is one", () => {
+		const named = (words: string) => lineNamed(words, 1200);
+		expect(["line 120", "Line 120", ":120", "120", "L120"].map(named)).toEqual([
+			119, 119, 119, 119, 119,
+		]);
+		expect(named("1,200")).toBe(1199);
+		for (const words of ["0", "1201", "line", "12a", "", "1.5", "lines 12"])
+			expect(named(words)).toBeUndefined();
+	});
+	test("from one to the next, and round", () => {
+		const lines = [3, 8, 20];
+		const next = (line: number, way: 1 | -1) => lines[nextOf(lines, line, way)];
+		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, 1))).toEqual([
+			3, 8, 8, 20, 3, 3,
+		]);
+		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, -1))).toEqual([
+			20, 20, 3, 3, 8, 20,
+		]);
+		expect(nextOf([5], 5, 1)).toBe(0);
+		expect(nextOf([5], 5, -1)).toBe(0);
+	});
+	test("files of words are wrapped, and code and data are not", () => {
+		for (const name of ["train.log", "README", "a/b/report.MD", "slurm-12.out"])
+			expect(isWords(name), name).toBe(true);
+		for (const name of ["a.py", "results.json", "x.fasta", "notes.v2/run.sh"])
+			expect(isWords(name), name).toBe(false);
+	});
+	test("a double press takes a word, and the keys go by words", () => {
+		const text = "loss = f(RNA_012), 5 µM";
+		const word = (at: number) => text.slice(...wordAt(text, at));
+		expect([0, 2, 4, 9, 11, 16].map(word)).toEqual([
+			"loss",
+			"loss",
+			"loss",
+			"RNA_012",
+			"RNA_012",
+			"RNA_012",
+		]);
+		expect(word(17)).toBe("),");
+		expect(word(6)).toBe(" ");
+		expect(word(99)).toBe("µM");
+		expect(wordAt("", 3)).toEqual([0, 0]);
+		const goes = (from: number, way: 1 | -1) => {
+			const places = [];
+			for (let at = from; ; ) {
+				const next = wordFrom(text, at, way);
+				if (next === at) return places;
+				places.push(next);
+				at = next;
+			}
+		};
+		expect(goes(0, 1)).toEqual([4, 8, 16, 20, 23]);
+		expect(goes(99, -1)).toEqual([21, 19, 9, 7, 0]);
+	});
+});
+
+test.describe("what is selected", () => {
+	const from = { line: 2, at: 4 };
+	const to = { line: 5, at: 3 };
+	test("is the same from whichever end it was drawn", () => {
+		expect(sorted({ from: to, to: from })).toEqual({ from, to });
+		for (const stretch of [
+			{ from, to },
+			{ from: to, to: from },
+		]) {
+			expect(linesOf(stretch)).toBe(4);
+			expect([1, 2, 3, 5, 6].map((line) => partOf(stretch, line))).toEqual([
+				undefined,
+				{ from: 4, to: END, isOn: true },
+				{ from: 0, to: END, isOn: true },
+				{ from: 0, to: 3, isOn: false },
+				undefined,
+			]);
+		}
+	});
+	test("a line with its end is one line, and nothing of the next", () => {
+		const line = { from: { line: 2, at: 0 }, to: { line: 3, at: 0 } };
+		expect(linesOf(line)).toBe(1);
+		expect(partOf(line, 3)).toBeUndefined();
+		expect(linesOf({ from, to: from })).toBe(1);
+		expect(partOf({ from, to: from }, 2)).toBeUndefined();
+	});
+	test("two of them together go from the first place to the last", () => {
+		const other = { from: { line: 0, at: 9 }, to: { line: 2, at: 5 } };
+		expect(joined({ from, to }, other)).toEqual({ from: other.from, to });
+		expect(joined(other, { from, to })).toEqual({ from: other.from, to });
+	});
+});
+
+test.describe("the lines that are here", () => {
+	const dev = { version: 1, added: 0 };
+	const made = readsOf("long", {
+		wait: 0,
+		state: "current",
+		notes: [],
+		version: () => dev.version,
+		added: () => dev.added,
+	});
+	let asked: Parameters<ReadText>[0][] = [];
+	const read: ReadText = (query) => {
+		asked.push(query);
+		return made(query);
+	};
+	const opens = async (onOther = () => {}) => {
+		Object.assign(dev, { version: 1, added: 0 });
+		const first = await made({ from: 0, limit: PAGE });
+		asked = [];
+		return new Lines(read, first, onOther);
+	};
+
+	test("a copy has every line as long as it is, and asks only for those that were cut", async () => {
+		const lines = await opens();
+		expect(lines.itemAt(1)?.cut).toBe(true);
+		const texts = await lines.textOf(0, 3);
+		expect(texts).toEqual([0, 1, 2, 3].map(TEXTS.long.line));
+		expect(asked.every(({ whole, version }) => whole && version)).toBe(true);
+		asked = [];
+		expect(await lines.textOf(3, 3)).toEqual(['  "model": "probe-7",']);
+		expect(asked).toEqual([]);
+	});
+
+	test("it is read on in the version that is shown, and says when the file goes on", async () => {
+		const lines = await opens();
+		let heard = 0;
+		lines.subscribe(() => heard++);
+		expect(lines.hasMore).toBe(false);
+		expect(await lines.readsOn()).toBe(false);
+		dev.added = 300;
+		const { total } = await lines.finds("epoch");
+		// Of what has come since nothing is told before it is here.
+		expect(total).toBe(0);
+		expect([lines.total, lines.hasMore, heard]).toEqual([6, true, 1]);
+		expect(await lines.readsOn()).toBe(true);
+		expect([lines.total, lines.hasMore]).toEqual([306, false]);
+		// The last one can have been written only in part before.
+		expect(asked.at(-1)).toMatchObject({ from: 5 });
+		expect(lines.itemAt(100)?.text).toContain("epoch");
+		expect((await lines.finds("epoch")).total).toBe(300);
+	});
+
+	test("another file is never read on, and says so once", async () => {
+		let others = 0;
+		const lines = await opens(() => others++);
+		dev.version = 2;
+		await expect(lines.finds("a")).rejects.toThrow("changed meanwhile");
+		await expect(lines.readsOn()).rejects.toThrow("changed meanwhile");
+		expect([others, lines.total]).toEqual([1, 6]);
+	});
+
+	test("an answer that was on its way while the file was read on is asked for again", async () => {
+		const first = await made({ from: 0, limit: PAGE });
+		const late: ((page: TextPage) => void)[] = [];
+		let isHeld = false;
+		const lines = new Lines(
+			(query) =>
+				isHeld && query.find
+					? new Promise((done) => late.push(done))
+					: made(query),
+			first,
+			() => {},
+		);
+		isHeld = true;
+		const found = lines.finds("epoch");
+		const old = await made({
+			version: first.ref.uri,
+			from: 0,
+			limit: 1,
+			find: "epoch",
+		});
+		dev.added = 50;
+		await lines.readsOn();
+		isHeld = false;
+		late[0](old);
+		expect((await found).total).toBe(50);
+	});
+});

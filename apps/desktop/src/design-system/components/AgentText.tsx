@@ -18,25 +18,10 @@ import {
 	useState,
 } from "react";
 import { cn } from "@/lib/utils";
-
-/**
- * Control characters, and everything Unicode says has no look of its own: the marks that set the direction, spaces of no width,
- * the soft hyphen, tags, fillers, selectors. Line and paragraph separators end a line in some places and not in others. The blank
- * of braille and the place of an object that is not there have a look, and it is nothing.
- */
-const HIDDEN =
-	/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\ufffc]/u;
-/** Looks like the space between two words, and is none: of no break, of another width. */
-const LIKE_A_SPACE = /(?! )\p{Zs}/u;
-const PICTURE = /\p{Extended_Pictographic}$/u;
-/** What a tab and the end of a line do is seen. */
-const SEEN = new Set(["\n", "\t"]);
+import { HIDDEN, LIKE_A_SPACE, nameOf, PICTURE, SEEN } from "../hidden";
 
 /** The sign that the bridge leaves in the place of a part that it hid (`REMOVED` in `isd_agent_bridge/redact.py`). */
 const SIGN = "<secret>";
-
-const nameOf = (character: string) =>
-	`U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 
 type Piece = { at: number; text: string; hidden: boolean };
 
