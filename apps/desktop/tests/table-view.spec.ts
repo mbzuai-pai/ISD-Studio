@@ -1784,6 +1784,42 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(table(page).locator("mark")).toHaveCount(0);
 	});
 
+	test("one cell alone goes along to a column that is found, so that what is copied is what somebody is on", async ({
+		page,
+	}) => {
+		const isCopied = async () => {
+			const at = (await here(page)) ?? "";
+			expect(at).toMatch(/\S/);
+			await expect(taken(page)).toHaveText([at]);
+			await page.evaluate(() => navigator.clipboard.writeText("before"));
+			await keys(page, "ControlOrMeta+c");
+			await expect.poll(() => pasted(page)).toBe(at);
+			return at;
+		};
+		await opens(page, "=wide");
+		await page.mouse.click(...(await middle(page, 2, 2)));
+		const began = await isCopied();
+		await finds(page, "sample_590", "1 column named sample_590");
+		const found = await isCopied();
+		expect(found).not.toBe(began);
+		await keys(page, "Enter");
+		await expect(spoken(page)).toContainText("3 of 2,000 rows");
+		expect(await isCopied()).toBe(found);
+		// And back with them.
+		await finds(page, "rna-20", "11 rows with rna-20");
+		await field(page).fill("");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "2001");
+		expect(await isCopied()).toBe(began);
+		// Unless the next block is to be added to it.
+		await table(page).focus();
+		await keys(page, "Shift+F8");
+		await finds(page, "sample_590", "1 column named sample_590");
+		await expect(taken(page)).toHaveCount(0);
+		await expect(button(page, "Copy 1 cell")).toBeVisible();
+		await keys(page, "ControlOrMeta+c");
+		await expect.poll(() => pasted(page)).toBe(began);
+	});
+
 	test("a column that is found by its name leaves also more rows than can wait, and the way back", async ({
 		page,
 	}) => {

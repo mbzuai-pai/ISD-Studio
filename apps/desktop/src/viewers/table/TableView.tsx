@@ -265,7 +265,8 @@ export function TableView({
 			};
 		}
 		// What is being drawn stays as far as it has come.
-		const { blocks } = latest.current;
+		const { blocks, held } = latest.current;
+		if (held) tellsFewer(held.was, latest.current);
 		becomes({
 			...chosen.lets(latest.current),
 			...(isFirst && { before: blocks }),

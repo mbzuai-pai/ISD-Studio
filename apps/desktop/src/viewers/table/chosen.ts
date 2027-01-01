@@ -271,21 +271,19 @@ export function lands(
 	const blocks = isAsBefore
 		? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
 		: kept;
-	if (at !== null) {
-		const to = { at, column: name ?? place.column };
-		return {
-			...next,
-			place: to,
-			blocks: blocks.length > 0 ? blocks : [{ from: to, to }],
-		};
-	}
 	const isOnNames = extent.total === 0 || (place.at < 0 && name === undefined);
+	const to = {
+		at: at ?? (isOnNames ? -1 : (back?.at ?? 0)),
+		column: name ?? (at === null && back ? back : place).column,
+	};
+	// One cell alone is where somebody is, and goes with them.
+	const isAlone =
+		blocks.length > 0
+			? !now.isAdding && isLone({ ...next, place: to, blocks })
+			: at !== null;
 	return {
 		...next,
-		place: {
-			at: isOnNames ? -1 : (back?.at ?? 0),
-			column: name ?? (back ?? place).column,
-		},
-		blocks,
+		place: to,
+		blocks: isAlone && to.at >= 0 ? [{ from: to, to }] : blocks,
 	};
 }

@@ -170,6 +170,49 @@ const anew = {
 	isBack: false,
 	isLooking: false,
 };
+test("one cell alone goes where the keys go", () => {
+	const alone = after(...press(cell(4, 2)));
+	const named = { ...anew, name: 6, back: { at: 4, column: 2 }, isBack: true };
+	const found = chosen.lands({ ...alone, before: alone.blocks }, named);
+	expect(found.place).toEqual({ at: 4, column: 6 });
+	expect(found.blocks).toEqual([cell(4, 6)]);
+	// Also to a row that was found and where somebody is.
+	const there = chosen.lands(
+		{ ...alone, before: alone.blocks },
+		{ ...anew, at: 9, isBack: true },
+	);
+	expect(there.blocks).toEqual([cell(9, 2)]);
+	// In their column, and not in the one they had before.
+	const beside = chosen.lands(chosen.at(start, { at: 9, column: 3 }), {
+		...anew,
+		at: 30,
+		back: { at: 4, column: 2 },
+		isBack: true,
+	});
+	expect(beside.place).toEqual({ at: 30, column: 3 });
+	expect(beside.blocks).toEqual([cell(30, 3)]);
+	// Not where another is to be added to it, nor two of them, nor a row.
+	for (const [now, blocks] of [
+		[adds(alone), [cell(4, 2)]],
+		[after(...press(cell(4, 2)), ...press(cell(7, 3), "more")), 2],
+		[after(...press(row(4))), 1],
+	] as const) {
+		const next = chosen.lands({ ...now, before: now.blocks }, named);
+		if (typeof blocks === "number") {
+			expect(next.blocks).toEqual(now.blocks);
+			expect(next.blocks).toHaveLength(blocks);
+		} else expect(next.blocks).toEqual(blocks);
+		expect(next.place).toEqual({ at: 4, column: 6 });
+	}
+	// Nor onto the names.
+	const onNames = chosen.lands(
+		{ ...alone, before: alone.blocks, place: { at: -1, column: 2 } },
+		{ ...anew, isBack: true },
+	);
+	expect(onNames.blocks).toEqual([cell(4, 2)]);
+	expect(onNames.place.at).toBe(-1);
+});
+
 test("where other rows are shown, the rows that were taken are, and the rest of them waits", () => {
 	const found = chosen.lands(
 		{
