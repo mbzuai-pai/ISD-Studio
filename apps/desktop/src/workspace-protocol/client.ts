@@ -6,6 +6,7 @@ import type {
 	Resolution,
 	Resource,
 	SecondaryStructure,
+	Table,
 } from "./types";
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
@@ -49,6 +50,33 @@ export const readStructure = (projectId: number, ref: string, of?: string) =>
 /** The PNG, JPEG or SVG file of an artifact, with its bytes. */
 export const readFigure = (projectId: number, ref: string) =>
 	ask<Figure>("figure", projectId, { ref });
+
+/** Which rows of a table: from which place, in the order of which column, holding what. */
+export type TableQuery = {
+	ref: string;
+	from?: number;
+	limit?: number;
+	sort?: number;
+	down?: boolean;
+	find?: string;
+};
+
+/**
+ * A page of the CSV or TSV file of an artifact. A `signal` that has aborted by the answer
+ * turns it into the signal's rejection, as in `completeMention`; the request itself is not
+ * cancelled, and a new `find` or `sort` reads the whole file.
+ */
+export const readTable = async (
+	projectId: number,
+	{ down, ...query }: TableQuery,
+	signal?: AbortSignal,
+) => {
+	signal?.throwIfAborted();
+	const sent = { ...query, down: down ? 1 : undefined }; // the shell takes no boolean
+	return ask<Table>("table", projectId, sent).finally(() =>
+		signal?.throwIfAborted(),
+	);
+};
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

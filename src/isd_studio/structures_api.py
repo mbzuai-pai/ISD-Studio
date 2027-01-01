@@ -12,10 +12,11 @@ held, and no more than :data:`AT_ONCE` of them at a time: the others wait their 
 """
 
 import asyncio
+import contextlib
 import hashlib
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path, PurePath
 from typing import Annotated, Final
@@ -48,10 +49,12 @@ __all__ = [
     "AT_ONCE",
     "MISSING",
     "answered",
+    "as_content",
     "as_read",
     "file_bytes",
     "found_in",
     "in_turn",
+    "opened_file",
     "structures_router",
 ]
 
@@ -148,10 +151,10 @@ def _answer(
     return answered(answer)
 
 
-def answered(answer: ProtocolModel) -> Response:
+def answered(answer: ProtocolModel, *, exclude_unset: bool = False) -> Response:
     # written here, in the caller's thread: a large answer takes a while
     return Response(
-        answer.model_dump_json(by_alias=True),
+        answer.model_dump_json(by_alias=True, exclude_unset=exclude_unset),
         media_type="application/json",
         headers={"Cache-Control": "no-store"},
     )
@@ -170,6 +173,13 @@ def as_read(
     """What every answer about the file of ``artifact`` begins with, now that ``data``
     is read from it, and the notes so far. ``registered`` is the hash that it had."""
     content = "sha256:" + hashlib.sha256(data).hexdigest()
+    return as_content(asked, artifact, registered, content)
+
+
+def as_content(
+    asked: ResourceRef, artifact: Resource, registered: str | None, content: str
+) -> tuple[dict[str, object], list[str]]:
+    """:func:`as_read`, for a file of which the hash of the bytes is known."""
     # A content pin is of what was read, and not of what was registered.
     pin = asked.parsed().version
     state = artifact.state
@@ -198,24 +208,44 @@ def file_bytes(
     data_dir: Path,
     too_large: Callable[[int], str],
 ) -> bytes:
-    """The file, or its first ``longest`` bytes and one more where it grew while it was
-    read, which its reader refuses; ``too_large`` words the refusal of a longer file, from
-    its size. The file can be exchanged for a link at any moment, so it is opened once,
-    what was opened is checked, and that is what is read.
+    """The file that :func:`opened_file` opens, or its first ``longest`` bytes and one
+    more where it grew while it was read, which its reader refuses."""
+    with opened_file(view, storage, path, longest, data_dir, too_large) as (fd, _):
+        try:
+            with open(fd, "rb", closefd=False) as stream:
+                return stream.read(longest + 1)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(404, MISSING) from exc
+
+
+@contextlib.contextmanager
+def opened_file(
+    view: View,
+    storage: str,
+    path: str,
+    longest: int,
+    data_dir: Path,
+    too_large: Callable[[int], str],
+) -> Iterator[tuple[int, os.stat_result]]:
+    """A descriptor of the file of an artifact, to read it with, and what was opened.
+    ``too_large`` words the refusal of a file of more than ``longest`` bytes, from its
+    size. The file can be exchanged for a link at any moment, so it is opened once, what
+    was opened is checked, and that is what is read.
 
     Closing any descriptor of a file drops the locks that this process holds on it,
     SQLite's and the owner's included, so what may be such a file is refused unopened."""
+    descriptor = None
     try:
-        file = located(view, storage, path)
-        if (
-            file is None
-            or ISD_FOLDER in (part.casefold() for part in file.parts)
-            or is_studio_database(file, data_dir)
-        ):
-            raise HTTPException(404, MISSING)
-        _refuse_hard_link(os.lstat(file))  # it could be a database by another name
-        descriptor = _opened(view, storage, file)
         try:
+            file = located(view, storage, path)
+            if (
+                file is None
+                or ISD_FOLDER in (part.casefold() for part in file.parts)
+                or is_studio_database(file, data_dir)
+            ):
+                raise HTTPException(404, MISSING)
+            _refuse_hard_link(os.lstat(file))  # it could be a database by another name
+            descriptor = _opened(view, storage, file)
             opened = os.fstat(descriptor)
             if not stat.S_ISREG(opened.st_mode):
                 raise HTTPException(404, MISSING)
@@ -226,12 +256,12 @@ def file_bytes(
                     raise HTTPException(404, MISSING)
             if opened.st_size > longest:
                 raise HTTPException(422, too_large(opened.st_size))
-            with open(descriptor, "rb", closefd=False) as stream:
-                return stream.read(longest + 1)
-        finally:
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(404, MISSING) from exc
+        yield descriptor, opened
+    finally:
+        if descriptor is not None:
             os.close(descriptor)
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise HTTPException(404, MISSING) from exc
 
 
 def _refuse_hard_link(status: os.stat_result) -> None:

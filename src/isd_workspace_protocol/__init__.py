@@ -108,6 +108,7 @@ from isd_workspace_protocol.structures import (
     ModelStructure,
     SecondaryStructure,
 )
+from isd_workspace_protocol.tables import Table, TableColumn, TableRow
 from isd_workspace_protocol.v1 import (
     Artifact,
     Dataset,
@@ -196,6 +197,9 @@ __all__ = [
     "SplitOptions",
     "Strategy",
     "Substitution",
+    "Table",
+    "TableColumn",
+    "TableRow",
     "Target",
     "Task",
     "TrainRequest",

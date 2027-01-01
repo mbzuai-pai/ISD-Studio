@@ -71,6 +71,18 @@ While a mention is still being typed, `workspace.resolve` with `complete` matche
 - **SVG.** XML whose root element is `svg` in the SVG namespace; the parser stops there. An SVG that is gzipped, or whose DOCTYPE has declarations of its own (entities among them), is refused. Nothing in the file is trusted: a reader shows it as an image and never makes it part of its page.
 - **Limits.** 32 MiB a file, and 100 million pixels for a PNG or JPEG.
 
+## Tables (section 6; D04)
+
+`GET /workspace/projects/{project}/table?ref=<reference>&from=<n>&limit=<n>&sort=<column>&down=1&find=<text>` is one page of the CSV or TSV file of an artifact, and needs the rights of `workspace.get`. It is a read like the figure one: `ref` is an artifact, its file is opened the same way, and `lineage`, `rev`, the pinned `ref`, `state` and `notes` say the same. Beside those it answers `columns`, `rows_in_file`, `total` (the rows that `find` left), `from` and `rows`, each with `row`, `cells` and, where cells were cut, `cut`. `from` is a place from 0 among the `total`, `limit` 1 to 500 (200 by default), `sort` a column from 0, and `find` up to 200 characters. It is closed to session tokens. Parquet and Excel files are not read yet.
+
+- **Text.** A `.tsv` is parted by tabs; a `.csv` by commas, or by semicolons or tabs where its first line has more of them. Quoting is that of RFC 4180, line breaks in quotes included. The file is UTF-8, or else it is read as Windows-1252 and a note says so; UTF-16 and files with NUL bytes are refused. A cell is its text as written, without the quotes.
+- **Columns.** The first line names them, unless every cell in it is a number. Lines at the beginning that start with `#` are comments, but the last of them is the line of names where it has more than one cell and as many as the next line. Each column has `name`, `kind` (`number` or `text`) and `longest`, the characters of its longest cell in the whole file, the name aside.
+- **Rows.** `row` is what a `row` reference counts: the data rows from 1 in the order of the file, whatever `sort` and `find` say. Comment lines at the beginning, the line of names and empty lines are not counted, and a row with line breaks in quotes is one row. A short row is filled up with empty cells; longer ones add columns with no name, and a note names the first.
+- **Order.** A column is a `number` where, in the first 10,000 rows, every cell that is not empty or `NA`, `NaN`, `nan`, `null`, `None`, `-` or `.` reads as a number (`inf` too, and `1,5` in a file parted by semicolons). Sorting puts numbers by value, then text as a person sorts it (RNA-2 before RNA-10, capitals beside small letters; by its first 2,000 characters), then the cells with nothing, in both directions. Equal rows keep the order of the file.
+- **Find.** The rows in which one cell contains the text, capitals or not.
+- **Limits.** 128 MiB, 5 million rows and 5,000 columns a file. A page has at most 200,000 cells and about 8 MiB of text: then it has fewer rows than asked for, but never none. A cell, or a name, of more than 2,000 characters is cut there.
+- **Cost.** The file is read whole the first time, and again for each new order or search, in a thread of the service, which is not yet the subprocess of section 6. A page then reads only its own rows. The service remembers where the rows of the last four files stand and the last four orders of each, knowing a file again by its device, inode, size and times; a changed file is read anew, and its new hash is in `ref`.
+
 ## Run record (section 6)
 
 `.isd/runs/<run id>/run.json`:

@@ -1,0 +1,1032 @@
+"""``GET /workspace/projects/{project}/table``: one page of a CSV or TSV file. Every
+table here is invented."""
+
+import os
+import threading
+import time
+import tracemalloc
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+import test_structures_api
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from test_session_access import DESKTOP, SERVICE, Studio, bearer
+from test_structures_api import (
+    AGENT,
+    CHANGED,
+    LOCAL,
+    MISSING,
+    PERSON,
+    Lab,
+    no_hazard,
+    sha256,
+)
+from test_workspace_changes_api import until
+
+from isd_studio import reads_api, structures_api, tables_api
+from isd_studio.changes_api import Reader
+from isd_studio.tables_api import tables_router
+from isd_studio.workspace import reads, tablefiles
+from isd_studio.workspace.content import Content
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.words import say
+from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.tables import Table
+
+lab = test_structures_api.lab  # the fixture: a project with records
+
+SCORES = b"id,score\nRNA-1,0.5\nRNA-2,12\n"
+CHANGING = "The file changes while it is read. Try again once it is written."
+
+
+def client_of(lab: Lab, actor: Actor = PERSON) -> TestClient:
+    """One service: what it remembers of a file lasts as long as this."""
+    app = FastAPI()
+    app.include_router(tables_router(lab.projects, lambda: Reader(actor)))
+    return TestClient(app)
+
+
+def ask(
+    lab: Lab,
+    ref: str,
+    actor: Actor = PERSON,
+    client: TestClient | None = None,
+    start: int | None = None,
+    **query: Any,
+) -> Any:
+    if start is not None:
+        query["from"] = start
+    path = f"/workspace/projects/{lab.number}/table"
+    reply = (client or client_of(lab, actor)).get(path, params={"ref": ref, **query})
+    assert str(lab.tmp.parent) not in reply.text, "a path of this computer"
+    return reply
+
+
+def answer(lab: Lab, ref: str, **query: Any) -> Table:
+    reply = ask(lab, ref, **query)
+    assert reply.status_code == 200, reply.text
+    return Table.model_validate(reply.json())
+
+
+def table(lab: Lab, data: bytes, name: str = "t.csv", **query: Any) -> Table:
+    ref, _ = lab.add(name, data)
+    return answer(lab, ref, **query)
+
+
+def refused(lab: Lab, data: bytes, name: str = "t.csv", **query: Any) -> str:
+    ref, _ = lab.add(name, data)
+    reply = ask(lab, ref, **query)
+    assert reply.status_code == 422, reply.text
+    return str(reply.json()["detail"])
+
+
+def names(found: Table) -> list[str]:
+    return [column.name for column in found.columns]
+
+
+def kinds(found: Table) -> list[str]:
+    return [column.kind for column in found.columns]
+
+
+def longest(found: Table) -> list[int]:
+    return [column.longest for column in found.columns]
+
+
+def cells(found: Table) -> list[list[str]]:
+    return [row.cells for row in found.rows]
+
+
+def numbers(found: Table) -> list[int]:
+    return [row.row for row in found.rows]
+
+
+def csv(*lines: str) -> bytes:
+    return "".join(f"{line}\n" for line in lines).encode()
+
+
+# The answer ------------------------------------------------------------------------
+
+
+def test_the_whole_answer(lab: Lab) -> None:
+    ref, _ = lab.add("scores.csv", SCORES)
+    reply = ask(lab, ref)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    assert reply.json() == {
+        "lineage": lab.project.store.lineage,
+        "rev": lab.project.store.rev,
+        "ref": {"uri": f"{ref}?v={sha256(SCORES)}", "label": "scores.csv"},
+        "state": "current",
+        "notes": [],
+        "columns": [
+            {"name": "id", "kind": "text", "longest": 5},
+            {"name": "score", "kind": "number", "longest": 3},
+        ],
+        "rows_in_file": 2,
+        "total": 2,
+        "from": 0,
+        "rows": [
+            {"row": 1, "cells": ["RNA-1", "0.5"]},
+            {"row": 2, "cells": ["RNA-2", "12"]},
+        ],
+    }
+
+
+def test_pins_and_a_file_that_changes(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", SCORES)
+    revision = f"r{lab.project.store.rev}.{lab.project.store.lineage}"
+
+    def state(pin: str) -> str:
+        return str(ask(lab, f"{ref}?v={pin}").json()["state"])
+
+    assert [state(sha256(SCORES)), state(revision)] == ["current", "current"]
+    assert state("sha256:" + "0" * 64) == "gone"
+    new = SCORES + b"RNA-3,1\n"
+    file.write_bytes(new)
+    found = answer(lab, ref)
+    assert (found.notes, found.rows_in_file, found.state) == ([CHANGED], 3, "current")
+    assert found.ref.uri == f"{ref}?v={sha256(new)}"
+    assert [state(sha256(SCORES)), state(sha256(new))] == ["gone", "current"]
+
+
+def test_pages(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", csv("n", *map(str, range(1, 1001))))
+    assert numbers(answer(lab, ref)) == list(range(1, 201))
+    found = answer(lab, ref, start=200, limit=3)
+    assert (found.from_, numbers(found), found.total) == (200, [201, 202, 203], 1000)
+    assert numbers(answer(lab, ref, start=998, limit=500)) == [999, 1000]
+    assert numbers(answer(lab, ref, limit=500))[-1] == 500
+    for start in (1000, 10**30):
+        found = answer(lab, ref, start=start)
+        assert (found.rows, found.total, found.from_) == ([], 1000, start)
+    for wrong in (
+        {"limit": 0},
+        {"limit": 501},
+        {"from": -1},
+        {"sort": -1},
+        {"find": "x" * 201},
+    ):
+        assert ask(lab, ref, **wrong).status_code == 422, wrong
+    assert answer(lab, ref, find="x" * 200).total == 0
+
+
+# How a file is parted --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("t.csv", b"a,b\n1,x y\n"),
+        ("T.CSV", b"a,b\r\n1,x y\r\n"),
+        ("t.tsv", b"a\tb\n1\tx y\n"),
+        ("t.csv", b"a;b\n1;x y\n"),
+        ("t.csv", b"a\tb\n1\tx y\n"),
+        ("t.csv", b"a,b\n1,x y"),
+        ("t.csv", b"a,b\r1,x y\r"),
+        ("t.csv", b"\n\na,b\n\n1,x y\n\r\n\n"),
+        ("t.csv", b"\xef\xbb\xbfa,b\n1,x y\n"),
+        ("t.csv", b'"a","b"\n"1","x y"\n'),
+    ],
+)
+def test_the_ways_a_table_is_written(lab: Lab, name: str, data: bytes) -> None:
+    found = table(lab, data, name)
+    assert (names(found), cells(found), found.notes) == (["a", "b"], [["1", "x y"]], [])
+
+
+@pytest.mark.parametrize(
+    ("name", "line", "parted"),
+    [
+        # the most frequent on the first line, and commas where there is a tie
+        ("t.csv", "a;b;c,d", ["a", "b", "c,d"]),
+        ("t.csv", "a,b;c", ["a", "b;c"]),
+        ("t.csv", "a,b\tc", ["a", "b\tc"]),
+        ("t.csv", "a\tb\tc;d", ["a", "b", "c;d"]),
+        ("t.csv", '"a;b;c;d",e', ["a;b;c;d", "e"]),
+        # a .tsv is parted by tabs, whatever its first line has
+        ("t.tsv", "a;b;c,d", ["a;b;c,d"]),
+    ],
+)
+def test_what_parts_the_cells(
+    lab: Lab, name: str, line: str, parted: list[str]
+) -> None:
+    assert names(table(lab, csv(line), name)) == parted
+
+
+def test_quotes(lab: Lab) -> None:
+    data = (
+        b"a,b\r\n"
+        b'"x,y","say ""no"""\r\n'
+        b'"two\r\nlines\n\nand more",5\' end\r\n'
+        b'a 5" side,"ab"c"d\r\n'
+        b'"",""""\r\n'
+        b'""\r\n'
+        b",\r\n"
+        b'z,"last"'
+    )
+    assert cells(table(lab, data)) == [
+        ["x,y", 'say "no"'],
+        ["two\r\nlines\n\nand more", "5' end"],
+        ['a 5" side', 'abc"d'],
+        ["", '"'],
+        ["", ""],
+        ["", ""],
+        ["z", "last"],
+    ]
+    # the same in a TSV
+    found = table(lab, b'a\tb\n"x\ty"\t"1\n2"\n', "t.tsv")
+    assert cells(found) == [["x\ty", "1\n2"]]
+
+
+@pytest.mark.parametrize(
+    ("data", "where", "kept"),
+    [
+        (b'a,b\n1,2\n3,"open\n4,5\n', "row 2", [["1", "2"], ["3", "open\n4,5\n"]]),
+        (b'a,b\n"open,1\n', "row 1", [["open,1\n", ""]]),
+        (b'a,"b\n1,2\n', "the line of names", []),
+    ],
+)
+def test_a_quote_that_is_never_closed(
+    lab: Lab, data: bytes, where: str, kept: list[list[str]]
+) -> None:
+    found = table(lab, data)
+    assert cells(found) == kept
+    note = f"A quote that opens in {where} is never closed, "
+    assert found.notes == [note + "so the rest of the file is in that cell."]
+
+
+def test_text_that_is_not_utf_8(lab: Lab) -> None:
+    text = "name,unit\ncafé,µM\n"
+    found = table(lab, text.encode("cp1252"))
+    assert cells(found) == [["café", "µM"]] and longest(found) == [4, 2]
+    note = "The file is not UTF-8, so it is read as Windows-1252: "
+    assert found.notes == [
+        note + "check that accented letters and signs such as µ are right."
+    ]
+    for data in (text.encode(), text.encode("utf-8-sig")):
+        found = table(lab, data)
+        assert (cells(found), found.notes) == ([["café", "µM"]], [])
+    # a byte that Windows-1252 has no letter for is still shown
+    assert cells(table(lab, b"a\n\x81\xe9\n")) == [["�é"]]
+    # the file is looked over in pieces, and a letter can lie across two of them
+    data = b"a\n" + b"x" * ((1 << 20) - 3) + "é\n".encode()
+    assert table(lab, data).notes == []
+
+
+@pytest.mark.parametrize("coding", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf_16(lab: Lab, coding: str) -> None:
+    data = "a,b\n1,2\n".encode(coding)
+    said = refused(lab, data)
+    assert "UTF-8" in said
+    assert ("UTF-16" in said) == (coding == "utf-16")  # known by its first two bytes
+    if coding == "utf-16":
+        assert said == (
+            "The file is UTF-16 text, which is not read. Save it as UTF-8 (in Excel, "
+            "“CSV UTF-8”) and open it again."
+        )
+        big = b"\xfe\xff" + "a\n".encode("utf-16-be")
+        assert refused(lab, big) == said
+    else:
+        assert said == (
+            "The file holds NUL bytes, so it is not a text table. Save the table as "
+            "UTF-8 CSV or TSV and open that."
+        )
+
+
+# The line of names -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("data", "named", "rows"),
+    [
+        (b"1,2.5,-3e4\n4,5,6\n", ["", "", ""], 2),
+        (b"x,2\n4,5\n", ["x", "2"], 1),
+        (b"1,NA\n4,5\n", ["1", "NA"], 1),
+        (b"1,\n4,5\n", ["1", ""], 1),
+        (b"1;2,5;3\n4;5;6\n", ["", "", ""], 2),
+        (b"a,a,\n1,2,3\n", ["a", "a", ""], 1),
+        (b"a,b\n", ["a", "b"], 0),
+        (b"", [], 0),
+        (b"\xef\xbb\xbf\n\r\n", [], 0),
+    ],
+)
+def test_whether_the_first_line_names_the_columns(
+    lab: Lab, data: bytes, named: list[str], rows: int
+) -> None:
+    found = table(lab, data)
+    assert (names(found), found.rows_in_file, found.notes) == (named, rows, [])
+
+
+@pytest.mark.parametrize(
+    ("data", "named", "first"),
+    [
+        # the last comment line names the columns where it has as many cells
+        (b"##v\n#chrom\tstart\nchr1\t5\n", ["chrom", "start"], ["chr1", "5"]),
+        (b"# one\n\n# chrom\tstart\n\n1\t5\n", ["chrom", "start"], ["1", "5"]),
+        (b'#"a"\t"b c"\n1\t2\n', ["a", "b c"], ["1", "2"]),
+        (b"#id\tn\nid\tn\n", ["id", "n"], ["id", "n"]),
+        # and is left out where it has not, or has one alone
+        (b"#a\tb\tc\nx\ty\n1\t2\n", ["x", "y"], ["1", "2"]),
+        (b"#chrom\tstart\n# note\nx\ty\n1\t2\n", ["x", "y"], ["1", "2"]),
+        (b"#id\nx\n1\n", ["x"], ["1"]),
+        # only at the beginning
+        (b"x\ty\n#a\t2\n", ["x", "y"], ["#a", "2"]),
+    ],
+)
+def test_comment_lines(
+    lab: Lab, data: bytes, named: list[str], first: list[str]
+) -> None:
+    found = table(lab, data, "t.tsv")
+    assert (names(found), cells(found)[0]) == (named, first)
+
+
+def test_only_comments(lab: Lab) -> None:
+    found = table(lab, b"#a,b\n# c,d")
+    assert (names(found), found.rows_in_file) == ([], 0)
+
+
+def test_rows_of_other_lengths(lab: Lab) -> None:
+    found = table(lab, csv("a,b,c", "1", "1,2,3,4", "1,2,3,4,5", ",", "1,2"))
+    assert names(found) == ["a", "b", "c", "", ""]
+    assert cells(found) == [
+        ["1", "", "", "", ""],
+        ["1", "2", "3", "4", ""],
+        ["1", "2", "3", "4", "5"],
+        ["", "", "", "", ""],
+        ["1", "2", "", "", ""],
+    ]
+    rest = ", so the table has columns with no name."
+    assert found.notes == [
+        "Row 2 is the first with more cells than there are names" + rest
+    ]
+    assert longest(found) == [1, 1, 1, 1, 1]
+    note = "Row 2 is the first with more cells than the first row has"
+    assert table(lab, csv("1,2", "3,4,5")).notes == [note + rest]
+    assert table(lab, csv("a,b", "1", "2,3")).notes == []
+
+
+# Numbers and lengths ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("column", "kind"),
+    [
+        (["1", "-2", "+3.5", ".5", "5.", "1e-3", "2E+8", " 7 "], "number"),
+        (["inf", "-Inf", "+INF", "infinity"], "number"),
+        (["1", "", "NA", "NaN", "nan", "null", "None", "-", ".", "  "], "number"),
+        (["", "NA"], "number"),
+        (["1", "x"], "text"),
+        (["1_000"], "text"),
+        (["0x1F"], "text"),
+        (["1,5"], "text"),
+        (["N/A"], "text"),
+        (["NAN"], "text"),
+        (["١٢"], "text"),
+        (["1e"], "text"),
+    ],
+)
+def test_what_a_column_holds(lab: Lab, column: list[str], kind: str) -> None:
+    data = csv("a\tb", *(f"x\t{cell}" for cell in column))
+    assert kinds(table(lab, data, "t.tsv")) == ["text", kind]
+
+
+def test_a_comma_for_a_point_where_semicolons_part(lab: Lab) -> None:
+    found = table(lab, csv("a;b", "1,5;1,234.5", "-0,25;1"), sort=0)
+    assert kinds(found) == ["number", "text"]
+    assert cells(found)[0] == ["-0,25", "1"]  # as written, and in the order of numbers
+
+
+def test_the_first_ten_thousand_rows_say_what_a_column_holds(lab: Lab) -> None:
+    rows = ["1,1"] * 9_999
+    assert kinds(table(lab, csv("a,b", *rows, "x,1"))) == ["text", "number"]
+    data = csv("a,b", *rows, "x,1", "2,1")
+    assert kinds(table(lab, csv("a,b", *rows, "1,1", "x,1"))) == ["number", "number"]
+    assert kinds(table(lab, data)) == ["text", "number"]
+
+
+def test_the_longest_cell_of_each_column(lab: Lab) -> None:
+    rows = ["x,é,,"] * 10_000
+    # past the rows that say what a column holds, with quotes and without
+    rows += ["abc,µµµ,,", '"a""b,c",y,,', "x,äöüß€,,"]
+    found = table(lab, csv("a long name,b,c,d", *rows), limit=1)
+    assert longest(found) == [5, 5, 0, 0]
+    assert longest(table(lab, csv("a,b", '"é é",', "é,1234"))) == [3, 4]
+    assert longest(table(lab, b"a,b\n")) == [0, 0]
+    long = "y" * 2001
+    assert longest(table(lab, csv("a,b", f"{long},{long[:2000]}"))) == [2000, 2000]
+
+
+def test_what_is_too_long_is_cut(lab: Lab) -> None:
+    long, enough = "é" * 2001, "é" * 2000
+    found = table(lab, csv(f"{long},b,c", f"{enough},{long},{long}", "1,2,3"))
+    assert names(found) == [enough, "b", "c"]
+    assert [(row.cut, row.cells) for row in found.rows] == [
+        ([1, 2], [enough] * 3),
+        ([], ["1", "2", "3"]),
+    ]
+    # more than the 131,072 characters that Python's csv module takes
+    huge = "A" * 300_000
+    found = table(lab, csv("a,b", f'{huge},"{huge}"'))
+    assert found.rows[0].cut == [0, 1] and found.rows[0].cells == [huge[:2000]] * 2
+
+
+# The order -------------------------------------------------------------------------
+
+
+def test_numbers_in_order(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the first row says that the column holds numbers, and text comes later
+    monkeypatch.setattr(tablefiles, "TYPED_ROWS", 1)
+    column = ["10", "x10", "9", "NA", "-1.5", "x2", "inf", "9.0", "", "-inf", "1e1"]
+    ref, _ = lab.add("t.csv", csv("n,m", *(f"{cell},." for cell in column)))
+    assert kinds(answer(lab, ref)) == ["number", "number"]
+    up = answer(lab, ref, sort=0)
+    assert [row[0] for row in cells(up)] == [
+        *("-inf", "-1.5", "9", "9.0", "10", "1e1", "inf"),
+        *("x2", "x10"),
+        *("NA", ""),
+    ]
+    assert numbers(up) == [10, 5, 3, 8, 1, 11, 7, 6, 2, 4, 9]
+    # rows that are equal keep the order of the file, and what is nothing stays last
+    down = answer(lab, ref, sort=0, down=1)
+    assert numbers(down) == [7, 1, 11, 3, 8, 5, 10, 2, 6, 4, 9]
+    # a column with nothing in it keeps the order of the file, and so does no column
+    for query in ({"sort": 1}, {"sort": 1, "down": 1}, {"down": 1}, {}):
+        assert numbers(answer(lab, ref, **query)) == list(range(1, 12)), query
+
+
+def test_text_in_order(lab: Lab) -> None:
+    words = [
+        "RNA-10",
+        "rna-2",
+        "-",
+        "Beta",
+        "alpha",
+        "RNA-2",
+        "RNA-02",
+        "RNA-1b",
+        "RNA-1a",
+        "",
+        "RNA-1",
+        "RNA",
+        "RNA-100000000000000000000",
+        "RNA-a",
+        "RNA 3",
+    ]
+    data = csv("w,n", *(f"{word},1" for word in words))
+    ref, _ = lab.add("t.csv", data)
+    ordered = [
+        "alpha",
+        "Beta",
+        "RNA",
+        "RNA 3",
+        "RNA-1",
+        "RNA-1a",
+        "RNA-1b",
+        "rna-2",
+        "RNA-2",
+        "RNA-02",
+        "RNA-10",
+        "RNA-100000000000000000000",
+        "RNA-a",
+        "-",
+        "",
+    ]
+    up = answer(lab, ref, sort=0)
+    assert [row[0] for row in cells(up)] == ordered
+    assert numbers(up)[7:10] == [2, 6, 7]  # equal, so as in the file
+    down = [row[0] for row in cells(answer(lab, ref, sort=0, down=1))]
+    assert down[:3] == ["RNA-a", "RNA-100000000000000000000", "RNA-10"]
+    assert down[3:6] == ["rna-2", "RNA-2", "RNA-02"]  # and not turned around
+    assert down[-2:] == ["-", ""]
+
+
+def test_text_is_ordered_by_as_much_of_it_as_is_shown(lab: Lab) -> None:
+    long = "a" * 2000
+    found = table(lab, csv("w", long + "z", long + "a", "a" * 1999 + "0"), sort=0)
+    assert numbers(found) == [3, 1, 2]
+
+
+def test_an_order_of_rows_that_are_short(lab: Lab) -> None:
+    found = table(lab, csv("a,b", "1", "2,5", '3,"1"', "4"), sort=1)
+    assert numbers(found) == [3, 2, 1, 4]
+
+
+def test_no_such_column(lab: Lab) -> None:
+    assert refused(lab, SCORES, sort=2) == (
+        "There is no column 2: the table has 2, counted from 0."
+    )
+
+
+# The rows that hold a text ---------------------------------------------------------
+
+
+def test_find(lab: Lab) -> None:
+    data = csv(
+        "name,RNA-200,n",
+        "RNA-200,x,1",
+        "a,rna-2000,2",
+        'b,"say ""RNA-200""",3',
+        "rna-,200,4",
+        'c,"1,5",5',
+        "1,5,6",
+        "STRASSE,straße,7",
+        'd,"Rna-200",8',
+    )
+    ref, _ = lab.add("t.csv", data)
+
+    def found(find: str, **query: Any) -> list[int]:
+        page = answer(lab, ref, find=find, **query)
+        assert page.rows_in_file == 8 and page.total == len(page.rows)
+        return numbers(page)
+
+    assert found("rNa-200") == [1, 2, 3, 8]
+    assert found('"RNA') == [3]
+    assert found('""') == []
+    assert found("1,5") == [5]  # of one cell, and not of two
+    assert found("rna-,200") == []
+    assert found("Straße") == [7]
+    assert found("strasse") == [7]
+    assert found(" ") == [3]
+    assert found("") == list(range(1, 9))
+    assert found("nothing of the kind") == []
+    assert found("rna-200", sort=2, down=1) == [8, 3, 2, 1]
+    assert found("rna-200", sort=0) == [2, 3, 8, 1]
+    page = answer(lab, ref, find="rna-200", sort=2, down=1, start=1, limit=2)
+    assert (numbers(page), page.total) == ([3, 2], 4)
+
+
+# A page that would be too large ----------------------------------------------------
+
+
+def test_a_page_of_many_columns(lab: Lab) -> None:
+    line = ",".join(["1"] * 5000)
+    found = table(lab, csv(*[line] * 60), limit=500)
+    assert len(found.rows) == 40 and found.total == 60
+
+
+def test_a_page_of_much_text(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref, _ = lab.add("t.csv", csv("a,b", *["é,123456"] * 10))
+    monkeypatch.setattr(tables_api, "MOST_TEXT", 24)  # three rows of 8 bytes
+    assert numbers(answer(lab, ref)) == [1, 2, 3]
+    assert numbers(answer(lab, ref, start=3)) == [4, 5, 6]
+    monkeypatch.setattr(tables_api, "MOST_TEXT", 1)
+    assert numbers(answer(lab, ref, start=9)) == [10]  # never none
+    monkeypatch.setattr(tables_api, "MOST_CELLS", 1)
+    assert numbers(answer(lab, ref)) == [1]
+
+
+# What is not read ------------------------------------------------------------------
+
+
+def test_the_limit_of_bytes(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", SCORES)
+    os.truncate(file, tablefiles.MAX_BYTES + 1)
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (
+        422,
+        {
+            "detail": "The file has 134,217,729 bytes, more than the 134,217,728 "
+            "(128 MiB) that are read as a table."
+        },
+    )
+
+
+def test_the_limits_of_rows_and_columns(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (tablefiles.MAX_ROWS, tablefiles.MAX_COLUMNS) == (5_000_000, 5_000)
+    assert len(table(lab, csv(",".join(["a"] * 5000))).columns) == 5000
+    assert refused(lab, csv(",".join(["a"] * 5001))) == (
+        "The file has more than 5,000 columns, the most that is read as a table."
+    )
+    monkeypatch.setattr(tablefiles, "MAX_COLUMNS", 3)
+    assert refused(lab, csv("a,b", "1,2,3,4")).startswith("The file has more than 3 ")
+    monkeypatch.setattr(tablefiles, "MAX_ROWS", 3)
+    assert table(lab, csv("a", "1", "2", "3")).rows_in_file == 3
+    assert refused(lab, csv("a", "1", "2", "3", "4")) == (
+        "The file has more than 3 rows, the most that is read as a table."
+    )
+
+
+def test_columns_are_counted_as_the_cells_are_parted(lab: Lab) -> None:
+    quoted = ",".join(['"a,b"'] * 5000)
+    assert len(table(lab, csv(quoted, quoted), limit=1).columns) == 5000
+    assert "5,000 columns" in refused(lab, csv(quoted + ',"x"'))
+    assert "5,000 columns" in refused(lab, csv("a", quoted + ","))
+    # commas in quotes part nothing, however many there are
+    commas = "," * 6000
+    assert cells(table(lab, csv("a", f'"{commas}"'))) == [[commas[:2000]]]
+    # a comment of more cells than a table has is no more than a comment
+    assert names(table(lab, csv("#" + commas, "a,b", "1,2"))) == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b",".join([b'""'] * 400_000),
+        b"a,b\n" + b"," * 1_000_000,
+        b"#" + b"," * 1_000_000 + b"\na\n1\n",
+        b'"a"b' * 250_000 + b"\n1\n",
+        b"a\nx\n" + b"1a" * 500_000,
+    ],
+    ids=["quoted", "a later row", "a comment", "a first line", "a sort key"],
+)
+def test_a_line_made_to_take_the_memory(data: bytes) -> None:
+    # A list of every cell or digit of such a line takes a hundred times its size.
+    tracemalloc.start()
+    try:
+        try:
+            found = tablefiles.index(data, ".csv")
+            tablefiles.order(found, data, 0, False, "")
+        except tablefiles.TableError:
+            pass
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 12 * len(data)
+
+
+@pytest.mark.parametrize("name", ["t.xlsx", "t.parquet", "t.txt", "t.csv.gz", "t"])
+def test_a_name_that_is_not_read(lab: Lab, name: str) -> None:
+    assert refused(lab, SCORES, name) == (
+        "A table is read from a CSV or TSV file (.csv or .tsv); Excel and Parquet "
+        "files cannot be read yet."
+    )
+
+
+def test_what_is_not_there_or_not_the_right_thing(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", SCORES)
+    for asked, status in (
+        (f"isd://{lab.uuid}/artifact/99", 404),
+        (f"{ref}/row/1", 404),
+        ("isd://00000000-0000-4000-8000-000000000000/artifact/1", 404),
+        ("nonsense", 422),
+        (f"isd://{lab.uuid}/dataset/1", 422),
+        (lab.record("hp"), 422),
+    ):
+        reply = ask(lab, asked)
+        assert reply.status_code == status, (asked, reply.text)
+    assert ask(lab, lab.record("hp")).json() == {
+        "detail": "Send the reference of a table file."
+    }
+    assert ask(lab, f"isd://{lab.uuid}/artifact/99").json() == {
+        "detail": say("target_not_there")
+    }
+    file.unlink()
+    assert ask(lab, ref).json() == MISSING
+
+
+def test_a_file_outside_the_folder_is_read_for_the_person_and_local_only(
+    lab: Lab,
+) -> None:
+    ref, _ = lab.add("t.csv", SCORES, outside=True)
+    for actor in (PERSON, LOCAL):
+        assert ask(lab, ref, actor).status_code == 200
+    reply = ask(lab, ref, AGENT)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
+
+
+def test_what_is_remembered_is_not_given_to_another_reader(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", SCORES, outside=True)
+    actors = [PERSON, AGENT]
+    app = FastAPI()
+    app.include_router(tables_router(lab.projects, lambda: Reader(actors.pop(0))))
+    client = TestClient(app)
+    assert ask(lab, ref, client=client).status_code == 200
+    assert ask(lab, ref, client=client).json() == MISSING
+
+
+@pytest.mark.parametrize("when", ["before", "after the check"])
+def test_a_link_out_of_the_project_is_not_followed(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    ref, file = lab.add("t.csv", SCORES)
+    target = lab.tmp / "secret.csv"
+    target.write_bytes(b"secret\n1\n")
+    checked = reads.located
+
+    def exchange() -> None:
+        file.unlink()
+        file.symlink_to(target)
+
+    def then_exchange(*args: Any) -> Path | None:
+        found = checked(*args)
+        exchange()
+        return found
+
+    if when == "before":
+        exchange()
+    else:
+        monkeypatch.setattr(structures_api, "located", then_exchange)
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
+
+
+def test_a_hard_link_is_not_read(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", SCORES)
+    os.link(file, lab.tmp / "another.csv")
+    reply = ask(lab, ref)
+    assert reply.status_code == 422 and "hard link" in reply.json()["detail"]
+
+
+def test_who_may_ask(private_data_directory: Path) -> None:
+    projects = Projects(private_data_directory, port=4100, detector=no_hazard)
+    try:
+        studio = Studio(projects)
+        file = projects.get(studio.number).folder / "t.csv"
+        file.write_bytes(SCORES)
+        _, (artifact,) = Content(projects).save_experiment(
+            studio.number, 1, "e", [("t", "report", file)], actor=LOCAL
+        )
+        client = TestClient(studio.app)
+        path = f"/workspace/projects/{studio.number}/table"
+        query = {"ref": f"isd://{studio.uuid}/artifact/{artifact}"}
+
+        def asked(credential: str) -> int:
+            reply = client.get(path, params=query, headers=bearer(credential))
+            return reply.status_code
+
+        assert [asked(SERVICE), asked(DESKTOP)] == [200, 200]
+        assert [asked(studio.token("s1")), asked(studio.token("s2"))] == [401, 401]
+    finally:
+        projects.close()
+
+
+# What is remembered ----------------------------------------------------------------
+
+
+@pytest.fixture
+def passes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each pass over a whole file, and each index and order made of one."""
+    made: list[str] = []
+
+    def noted(owner: Any, name: str) -> None:
+        real = getattr(owner, name)
+
+        def call(*args: Any) -> Any:
+            made.append(name.lstrip("_"))
+            return real(*args)
+
+        monkeypatch.setattr(owner, name, call)
+
+    noted(tables_api, "_whole")
+    noted(tablefiles, "index")
+    noted(tablefiles, "order")
+    return made
+
+
+def test_a_file_is_read_whole_once_and_again_for_a_new_order_alone(
+    lab: Lab, passes: list[str]
+) -> None:
+    ref, _ = lab.add("t.csv", csv("n", *map(str, range(1000))))
+    client = client_of(lab)
+
+    def page(**query: Any) -> list[str]:
+        passes.clear()
+        assert ask(lab, ref, client=client, **query).status_code == 200
+        return list(passes)
+
+    assert page() == ["whole", "index"]
+    assert page(start=600) == []
+    assert page(sort=0) == ["whole", "order"]
+    assert page(sort=0, start=600) == []
+    assert page(sort=0, down=1) == ["whole", "order"]
+    assert page(find="RNA") == ["whole", "order"]
+    assert page(find="rna", down=1) == []  # the same rows; ``down`` is of a sort
+    assert page(sort=0) == []
+    # only the last few orders
+    for find in "123":
+        page(find=find)
+    assert page(sort=0) == []
+    assert page(sort=0, down=1) == ["whole", "order"]
+    # a column that is not there is not worth forgetting the file for
+    assert ask(lab, ref, client=client, sort=9).status_code == 422
+    assert page() == []
+
+
+def test_no_more_than_the_files_size_is_asked_for(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Asked for the limit, each pass over a large file stayed in the process on macOS.
+    ref, _ = lab.add("t.csv", SCORES)
+    asked: list[int] = []
+    rewriting(monkeypatch, lab.tmp / "unused", [], asked)
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    assert ask(lab, ref, client=client, sort=0).status_code == 200
+    assert max(asked) == len(SCORES) + 1
+
+
+def test_only_the_last_few_files(lab: Lab, passes: list[str]) -> None:
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(tables_api.FILES + 1)]
+    client = client_of(lab)
+
+    def page(ref: str) -> int:
+        passes.clear()
+        assert ask(lab, ref, client=client).status_code == 200
+        return passes.count("index")
+
+    assert [page(ref) for ref in refs[:-1]] == [1] * tables_api.FILES
+    assert page(refs[0]) == 0
+    assert page(refs[-1]) == 1
+    assert page(refs[0]) == 0  # used of late
+    assert page(refs[1]) == 1
+
+
+def test_one_file_by_two_names_is_read_as_each_says(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", b"a,b\n1,2\n")
+    tabbed, link = lab.add("t.tsv", b"x\n")
+    link.unlink()
+    link.symlink_to(file)  # the same file, opened for both
+    client = client_of(lab)
+
+    def named(asked: str) -> list[str]:
+        return names(Table.model_validate(ask(lab, asked, client=client).json()))
+
+    assert (named(ref), named(tabbed), named(ref)) == (["a", "b"], ["a,b"], ["a", "b"])
+
+
+def test_a_file_that_changes_between_two_pages(lab: Lab) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1", "2", "3"))
+    client = client_of(lab)
+    assert ask(lab, ref, client=client, sort=0).status_code == 200
+    new = csv("m", "30", "20")
+    file.write_bytes(new)
+    for order in (None, 0):
+        query = {} if order is None else {"sort": order}
+        found = ask(lab, ref, PERSON, client, **query).json()
+        assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+        assert found["rows_in_file"] == 2 and found["columns"][0]["name"] == "m"
+
+
+@pytest.mark.parametrize("query", [{}, {"sort": 0}])
+def test_a_change_that_the_files_times_do_not_tell(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, query: dict[str, Any]
+) -> None:
+    # Some disks keep times to a second or two: the bytes themselves are looked at.
+    monkeypatch.setattr(tables_api, "_identity", lambda status: (status.st_ino,))
+    ref, file = lab.add("t.csv", b"n\n1\n2\n")
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    new = b"n\n5\n4\n"
+    file.write_bytes(new)
+    found = ask(lab, ref, client=client, **query).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert sorted(row["cells"][0] for row in found["rows"]) == ["4", "5"]
+
+
+def rewriting(
+    monkeypatch: pytest.MonkeyPatch,
+    file: Path,
+    contents: list[bytes],
+    asked: list[int] | None = None,
+) -> None:
+    """The file is written anew while the service reads it, as often as there are
+    ``contents``. ``asked`` takes the size of each read."""
+
+    @contextmanager
+    def opened(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        with open(*args, **kwargs) as stream:
+            read = stream.read
+
+            class Reading:
+                seek = stream.seek
+
+                def read(self, size: int = -1) -> bytes:
+                    if asked is not None:
+                        asked.append(size)
+                    data: bytes = read(size)
+                    if contents:
+                        file.write_bytes(contents.pop(0))
+                    return data
+
+            yield Reading()
+
+    monkeypatch.setattr(tables_api, "open", opened, raising=False)
+
+
+def test_a_file_that_changes_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str]
+) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1"))
+    new = csv("n", "2", "3")
+    rewriting(monkeypatch, file, [new])
+    found = answer(lab, ref)
+    assert cells(found) == [["2"], ["3"]] and found.ref.uri.endswith(sha256(new))
+    # what was read as it changed was never taken for a content
+    assert passes == ["whole", "whole", "index"]
+
+
+def test_a_file_that_changes_while_its_rows_are_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1", "2"))
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    # the first row still stands where it did, and only the times tell
+    new = csv("n", "1", "9")
+    rewriting(monkeypatch, file, [new])
+    found = ask(lab, ref, client=client, limit=1).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+
+
+def test_a_file_that_is_changed_all_the_time(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1"))
+    rewriting(monkeypatch, file, [csv("n", "1" * n) for n in range(2, 12)])
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (503, {"detail": CHANGING})
+
+
+def test_a_file_that_grows_past_the_limit_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("t.csv", csv("n", "1"))
+    monkeypatch.setattr(tablefiles, "MAX_BYTES", 100)
+    rewriting(monkeypatch, file, [csv("n", "1" * 500)])
+    reply = ask(lab, ref)
+    assert reply.status_code == 422
+    assert reply.json()["detail"].startswith("The file has 503 bytes, more than")
+
+
+def test_two_who_ask_for_a_new_file_at_once_have_it_read_once(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, _ = lab.add("t.csv", SCORES)
+    go = threading.Event()
+    begun: list[None] = []
+    real = tablefiles.index
+
+    def slow(*args: Any) -> Any:
+        begun.append(None)
+        assert go.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(tablefiles, "index", slow)
+    replies: list[int] = []
+    with client_of(lab) as client:
+
+        def one() -> None:
+            replies.append(ask(lab, ref, client=client).status_code)
+
+        threads = [threading.Thread(target=one) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        try:
+            until(lambda: begun != [])
+            time.sleep(0.3)  # for the other to begin, if it could
+            assert len(begun) == 1
+        finally:
+            go.set()
+            for thread in threads:
+                thread.join(20)
+    assert replies == [200, 200] and len(begun) == 1
+
+
+def test_two_are_read_at_a_time_with_no_view_of_the_project_held(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(4)]
+    go = threading.Event()
+    begun: list[None] = []
+    mine = threading.local()  # a request is one thread, from its view to its reading
+    during: list[bool] = []
+    index, view_of = tablefiles.index, reads_api.view_of
+
+    @contextmanager
+    def noted(*args: Any) -> Iterator[Any]:
+        with view_of(*args) as view:
+            mine.held = True
+            yield view
+            mine.held = False
+
+    def slow(*args: Any) -> Any:
+        during.append(mine.held)
+        begun.append(None)
+        assert go.wait(20)
+        return index(*args)
+
+    monkeypatch.setattr(tables_api, "view_of", noted)
+    monkeypatch.setattr(tablefiles, "index", slow)
+    replies: list[int] = []
+    with client_of(lab) as client:
+
+        def one(ref: str) -> None:
+            replies.append(ask(lab, ref, client=client).status_code)
+
+        threads = [threading.Thread(target=one, args=(ref,)) for ref in refs]
+        for thread in threads:
+            thread.start()
+        try:
+            until(lambda: len(begun) == 2)
+            time.sleep(0.3)  # for a third to begin, if it could
+            assert len(begun) == 2
+        finally:
+            go.set()
+            for thread in threads:
+                thread.join(20)
+    assert replies == [200] * 4 and during == [False] * 4
