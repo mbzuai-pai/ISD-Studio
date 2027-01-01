@@ -67,9 +67,10 @@ While a mention is still being typed, `workspace.resolve` with `complete` matche
 `GET /workspace/projects/{project}/figure?ref=<reference>` is what the figure viewer needs of a figure file, and needs the rights of `workspace.get`. It is a read like the structure one ("Resolving, getting and listing"): `ref` is an artifact, its file is read the same way, and `lineage`, `rev`, the pinned `ref`, `state` and `notes` say the same. The answer has no `kind`; beside those it has `media_type` (`image/png`, `image/jpeg` or `image/svg+xml`), `width`, `height` and `data`, the file's bytes in base64, unchanged. It is closed to session tokens.
 
 - **Formats.** `.png`, `.jpg`, `.jpeg` and `.svg`, and the content has to be what the suffix says. PDF, GIF, WebP and TIFF are refused for now.
-- **Size.** `width` and `height` are the pixels of a PNG or JPEG, from its header, turned where an Exif orientation makes a window show the width as the height; for an SVG they are null. No picture is decoded in the service.
-- **SVG.** XML whose root element is `svg` in the SVG namespace; the parser stops there. An SVG that is gzipped, or whose DOCTYPE has declarations of its own (entities among them), is refused. Nothing in the file is trusted: a reader shows it as an image and never makes it part of its page.
-- **Limits.** 32 MiB a file, and 100 million pixels for a PNG or JPEG.
+- **Size.** `width` and `height` are the pixels of a PNG or JPEG, from its header, turned where an Exif orientation makes a window show the width as the height; for an SVG they are null. A JPEG with two frame headers before its picture is refused, since a window may draw the size of the second. No picture is decoded in the service.
+- **SVG.** XML whose root element is `svg` in the SVG namespace, which has to end within the first 1 MiB. An SVG that is gzipped, is written in a text encoding that is not read here, or has a DOCTYPE with declarations of its own (entities among them) is refused. Nothing in the file is trusted: a reader shows it as an image and never makes it part of its page.
+- **`<use>`.** An SVG that has one is read to its end, and is refused if the uses would draw more than four times the elements that stand in it and 200,000 more, or if one leads back to itself. An SVG can still be slow to draw, through filters, patterns or the pictures inside it: that is accepted.
+- **Limits.** 32 MiB a file, 100 million pixels for a PNG or JPEG, 10,000 segments before a JPEG's picture, and, in an SVG with a `<use>`, 10,000 attributes for a start tag that is longer than 128 KiB.
 
 ## Run record (section 6)
 
@@ -248,7 +249,7 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 | `.py`, `.R`, `.js` | code editor | `code` | edits go through `artifacts.update` |
 | `.csv`, `.tsv`, `.parquet` | data table | `table` | paged through the service; read in a subprocess with limits |
 | `.md` | research document | `document` | no raw HTML and no remote images; `isd://` links become chips |
-| `.png`, `.svg`, `.pdf` | figure viewer | `figure` | SVG as an image, never inline in the page; PDF with scripting off |
+| `.png`, `.jpg`, `.jpeg`, `.svg`, `.pdf` | figure viewer | `figure` | SVG as an image, never inline in the page; PDF with scripting off |
 | `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | `plot` | Studio's renderer, data from the file only; no `url` data |
 | `.fa`, `.fasta`, `.fna` | sequence viewer | `sequence` | |
 | `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | `structure-3d` | selected by `residue`; view state kept with exported figures |

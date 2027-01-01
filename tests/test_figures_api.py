@@ -7,6 +7,7 @@ import os
 import struct
 import threading
 import time
+import tracemalloc
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -94,12 +95,15 @@ def tiff(
     kind: int = 3,
     magic: int = 42,
     tag: int = 0x0112,
+    others: int = 1,
+    counted: int | None = None,
 ) -> bytes:
     head = {">": b"MM", "<": b"II"}[order] + struct.pack(order + "HI", magic, 8)
-    # two entries, the orientation after another one
+    # the orientation after other entries, and the count that the directory claims
     first = struct.pack(order + "HHIHH", 0x0100, 3, 1, 4, 0)
     second = struct.pack(order + "HHIHH", tag, kind, 1, orientation, 0)
-    return head + struct.pack(order + "H", 2) + first + second + b"\0\0\0\0"
+    count = struct.pack(order + "H", others + 1 if counted is None else counted)
+    return head + count + first * others + second + b"\0\0\0\0"
 
 
 def exif(*args: Any, **changes: Any) -> bytes:
@@ -215,6 +219,11 @@ def test_a_jpeg_with_many_segments_and_fill(lab: Lab) -> None:
         ([exif(1), exif(6)], b"", False),
         ([exif(6), exif(1)], b"", True),
         ([segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x/>"), exif(6)], b"", True),
+        # the directory's own count says how many entries are looked at
+        ([exif(6, others=5)], b"", True),
+        ([exif(6, counted=1)], b"", False),
+        # "Exif" and two zero bytes
+        ([segment(0xE1, b"ExifXX" + tiff(6))], b"", False),
         # Exif is looked for in APP1 alone
         ([segment(0xE2, b"Exif\0\0" + tiff(6))], b"", False),
         # what cannot be read turns nothing
@@ -232,6 +241,20 @@ def test_the_sides_of_a_jpeg_that_is_turned(
 ) -> None:
     data = jpeg(*before, after=after)
     assert sides(shown(lab, "t.jpg", data)) == ((3, 4) if turned else (4, 3))
+
+
+@pytest.mark.parametrize("code", [0xC1, 0xC3, 0xC5, 0xC7, 0xC9, 0xCB, 0xCD, 0xCF])
+def test_every_frame_header_gives_the_size(lab: Lab, code: int) -> None:
+    assert sides(shown(lab, "f.jpg", jpeg(code=code))) == (4, 3)
+
+
+def test_the_limit_of_segments_before_the_picture(lab: Lab) -> None:
+    empty = segment(0xE2, b"")  # and the frame header is a segment too
+    assert sides(shown(lab, "a.jpg", jpeg(empty * 9_999))) == (4, 3)
+    assert refused(lab, "b.jpg", jpeg(empty * 10_000)) == (
+        "The JPEG has more than 10,000 segments before its picture, "
+        "the most that are read."
+    )
 
 
 def test_a_png_is_turned_by_an_exif_chunk_before_its_pixels(lab: Lab) -> None:
@@ -257,6 +280,13 @@ JPEG = jpeg(segment(0xE0, b"JFIF\0"), exif(1))
         ("h.png", png(4, 0)),
         *(("c.png", png()[:n]) for n in (8, 16, 20, 24, 32)),
         ("o.png", png()[:8] + chunk(b"tEXt", b"x" * 40)),
+        ("l.png", png()[:8] + b"\0\0\0\x0c" + png()[12:]),  # IHDR has 13 bytes
+        # two frame headers: a window may draw the size of the second
+        ("two.jpg", jpeg(after=frame(40_000, 40_000))),
+        ("other.jpg", jpeg(after=frame(9, 9, 0xC2))),
+        # a frame header too short for both sides
+        ("four.jpg", b"\xff\xd8" + segment(0xC0, b"\x08\0\x03\x04") + SCAN),
+        ("turn.jpg", b"\xff\xd8" + exif(6) + SCAN),  # turned, with no size
         ("w.jpg", jpeg(width=0)),
         ("h.jpg", jpeg(height=0)),
         # cut anywhere before the picture begins
@@ -299,6 +329,7 @@ def test_the_limit_of_bytes(lab: Lab) -> None:
     assert ask(lab, ref).json()["width"] == 4
     os.truncate(file, figurefiles.MAX_BYTES + 1)
     reply = ask(lab, ref)
+    file.unlink()  # no large file stays in the temporary folder
     assert (reply.status_code, reply.json()) == (
         422,
         {
@@ -360,8 +391,9 @@ def declared(encoding: str) -> bytes:
         ("f.svg", b"<s:svg/>"),
         ("f.svg", SVG[:20]),
         ("f.svg", b"\n" + declared("utf-8")),
-        ("f.svg", declared("no-such-code")),
-        ("f.svg", declared("gbk")),
+        # the opening bytes, all of them
+        ("f.png", b"\x89PNG\n\n\x1a\n" + png()[8:]),
+        ("f.jpg", b"\xff\xd8\0" + jpeg()[2:]),
     ],
 )
 def test_a_file_that_is_not_what_its_name_says(
@@ -375,6 +407,144 @@ def test_a_file_that_is_not_what_its_name_says(
 
 
 # SVG -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        declared("gbk"),
+        declared("no-such-code"),
+        declared("utf-16"),  # and written in another
+        *(SVG.decode().encode(f"utf-32{end}") for end in ("", "-le", "-be")),
+    ],
+)
+def test_an_svg_in_an_encoding_that_is_not_read(lab: Lab, data: bytes) -> None:
+    assert refused(lab, "f.svg", data) == (
+        "The SVG is written in a text encoding that is not read here: save it as UTF-8."
+    )
+
+
+def test_the_root_of_an_svg_has_to_end_early(lab: Lab) -> None:
+    def long(length: int) -> bytes:
+        return f'<svg xmlns="{NS}" id="{"a" * length}"/>'.encode()
+
+    assert shown(lab, "a.svg", long((1 << 20) - 100)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", long(1 << 20)) == (
+        "The SVG's first element does not end within the first 1 MiB of the file, "
+        "which is as far as it is looked for."
+    )
+
+
+def test_a_namespace_is_not_written_into_each_name() -> None:
+    # A parser that is told of namespaces would: 40 MB of names from 40 kB.
+    names = "".join(f' p:a{i}=""' for i in range(2_000))
+    data = f'<svg xmlns="{NS}" xmlns:p="{"u" * 20_000}"{names}/>'.encode()
+    tracemalloc.start()
+    try:
+        figurefiles.read(data, ".svg")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 4_000_000
+
+
+def uses(body: str) -> bytes:
+    xlink = "http://www.w3.org/1999/xlink"
+    return f'<svg xmlns="{NS}" xmlns:xlink="{xlink}">{body}</svg>'.encode()
+
+
+def repeated(
+    levels: int, use: str = "use", link: str = "xlink:href", to: str = "#a{}"
+) -> bytes:
+    """A group that ten uses draw again, then those ten times, and so on."""
+    body = '<g id="a0"><rect/></g>'
+    for level in range(1, levels + 1):
+        one = f'<{use} {link}="{to.format(level - 1)}"/>'
+        body += f'<g id="a{level}">{one * 10}</g>'
+    return uses(body)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        repeated(6),
+        repeated(6, link="href"),
+        repeated(6, use="s:use"),
+        repeated(6, to=" #a{}\n"),
+        repeated(6, to="#%61{}"),
+        repeated(6).decode().encode("utf-16"),
+        repeated(6).decode().encode("utf-16-be"),
+    ],
+)
+def test_an_svg_that_use_would_draw_without_measure(lab: Lab, data: bytes) -> None:
+    assert refused(lab, "f.svg", data) == (
+        "The SVG repeats its parts with <use> too often to be drawn: "
+        "more than 200,276 elements, from the 69 in the file."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<use id="a" href="#a"/>',
+        '<g id="a"><use href="#a"/></g>',
+        '<g id="a"><use href="#b"/></g><g id="b"><g><use href="#a"/></g></g>',
+    ],
+)
+def test_a_use_that_leads_back_to_itself(lab: Lab, body: str) -> None:
+    assert refused(lab, "f.svg", uses(body)) == (
+        "The SVG has a <use> that leads back to itself, so it is not drawn."
+    )
+
+
+def test_how_much_use_may_draw(lab: Lab) -> None:
+    # 127 elements, used n times: 128n + 128 drawn, of n + 128 in the file. For 1,616
+    # that is all that is allowed, 206,976.
+    def used(times: int) -> bytes:
+        group = '<g id="a">' + "<rect/>" * 126 + "</g>"
+        return uses(group + '<use href="#a"/>' * times)
+
+    assert shown(lab, "a.svg", used(1_616)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", used(1_617)).endswith(
+        "more than 206,980 elements, from the 1,745 in the file."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # a plot of many points, each one element, drawn once or twice over
+        '<defs><path id="m"/></defs>' + '<use xlink:href="#m"/>' * 100_000,
+        '<symbol id="m"><path/></symbol>' + '<use href="#m"/>' * 100_000,
+        # of two with one id, the first is meant
+        '<g id="b"/>' + '<use href="#b"/>' * 3_000 + f'<g id="b">{"<g/>" * 100}</g>',
+        '<use href="#nowhere"/><use href="other.svg#a"/><use/>',
+        # what is long, but is not a start tag with very many attributes
+        f'<use/><image href="{"A" * 300_000}=="/><path d="{"M0 0 " * 60_000}"/>',
+        f"<use/><script>{'a = 1; ' * 40_000}</script><!--{'=' * 200_000}-->",
+        f"<use/><style><![CDATA[{'a{x=1}' * 40_000}]]></style>",
+    ],
+)
+def test_the_uses_that_are_drawn(lab: Lab, body: str) -> None:
+    assert shown(lab, "f.svg", uses(body)).media_type == "image/svg+xml"
+
+
+def test_an_element_with_very_many_attributes_where_there_is_a_use(lab: Lab) -> None:
+    def crowded(attributes: int, before: str = "<use/>") -> bytes:
+        names = "".join(f' a{i}="{">" * 20}"' for i in range(attributes))
+        return uses(f"{before}<g{names}/>")
+
+    assert shown(lab, "a.svg", crowded(10_000)).media_type == "image/svg+xml"
+    for name, data in (
+        ("b.svg", crowded(10_001)),
+        ("c.svg", crowded(10_001).decode().encode("utf-16")),
+        # and after another element that is long
+        ("d.svg", crowded(10_001, f'<use/><path d="{"M0 0 " * 60_000}"/>')),
+    ):
+        assert refused(lab, name, data) == (
+            "The SVG has an element with more than 10,000 attributes, "
+            "the most that are read."
+        )
 
 
 MATPLOTLIB = (
@@ -395,7 +565,9 @@ MATPLOTLIB = (
         b"<!-- a --><?xml-stylesheet href='x.css'?>\n" + SVG,
         MATPLOTLIB + b"<!-- b -->\n" + SVG,
         f'<s:svg xmlns:s="{NS}"></s:svg>'.encode(),
-        SVG[:-2] + b"><never closed",  # only the root's start is looked at
+        # only the root's start is looked at, where nothing is used
+        SVG[:-2] + b"><never closed",
+        SVG[:-2] + b"><desc>reuse use </desc><never closed",
     ],
 )
 def test_the_ways_an_svg_begins(lab: Lab, data: bytes) -> None:
@@ -415,8 +587,15 @@ def test_the_ways_an_svg_begins(lab: Lab, data: bytes) -> None:
 def test_a_doctype_with_declarations_of_its_own(lab: Lab, subset: str) -> None:
     data = f'<!DOCTYPE svg [{subset}]><svg xmlns="{NS}" id="&b;"/>'.encode()
     assert refused(lab, "f.svg", data) == (
-        "The SVG's DOCTYPE has declarations of its own, such as entities, "
-        "which are not read here."
+        "The SVG defines abbreviations of its own, which are not read here. Save it "
+        'again without them: in Illustrator, turn off "Preserve Illustrator Editing '
+        'Capabilities".'
+    )
+
+
+def test_an_svg_with_a_use_that_is_cut_off(lab: Lab) -> None:
+    assert refused(lab, "f.svg", SVG[:-2] + b'><use href="#a"/><never closed') == (
+        "The SVG cannot be read to its end: the file is damaged or cut off."
     )
 
 
