@@ -1228,7 +1228,7 @@ test.describe("copied", () => {
 				if (at) getSelection()?.selectAllChildren(at);
 			}, what);
 		await figure(page).focus();
-		await marks("main [data-name]");
+		await marks("main p");
 		await page.keyboard.press("ControlOrMeta+c");
 		await page.waitForTimeout(300);
 		expect(await caught(page)).toBeUndefined();
@@ -1241,7 +1241,7 @@ test.describe("copied", () => {
 			.poll(async () => (await caught(page))?.slice(0, 2))
 			.toEqual([2400, 1600]);
 		// Whoever takes an area means that, and not the words from before.
-		await marks("main [data-name]");
+		await marks("main p");
 		await drags(page, [66, 200], [166, 300]);
 		await page.mouse.up();
 		await page.keyboard.press("ControlOrMeta+c");
