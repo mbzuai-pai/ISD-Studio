@@ -62,6 +62,15 @@ While a mention is still being typed, `workspace.resolve` with `complete` matche
 - **Secondary structure.** A dot-bracket string (a `.dbn` file or a dataset column), a CT file or a BPSEQ file. A structure column is named at import (`structure_column`, beside `target_column`), kept per record and checked against the sequence length; v1 drops other columns. `bench.dataset_fingerprint` keeps v1's five fields, so training checks still match. A dataset with a structure column has as its version a fingerprint that also covers that column. Registered *of* a record, a secondary structure must have the record's length, or carry a position map whose runs omit `chain`. On its own it is addressed by its own positions, as in `…/file/fold.ct/region/12-20`; in a CT file these are its index column, not its natural-numbering column. `pair/<i>-<j>` names two positions, 1 ≤ i < j ≤ the length, whether or not a given structure pairs them. A dot-bracket string accepts the bracket pairs `()`, `[]`, `{}` and `<>` and the letter pairs `Aa`, `Bb` and so on (upper case opens); `.` is unpaired, and so are `-` and `,` where the file's format defines them. Any other character is `invalid`.
 - **View state.** When a figure is exported from a viewer, `artifacts.create` stores `view_state` in the artifact's metadata: the viewer's name and version, the pinned source reference, and the viewer's own state (representation, colour-by, camera, the selection shown), which the protocol does not interpret. `view_state` names no data location and has a size cap (open question 2): the viewer loads data only from the pinned source and ignores any location in its own state. The viewer can reopen the source as it was exported.
 
+## Figures (section 6; D04)
+
+`GET /workspace/projects/{project}/figure?ref=<reference>` is what the figure viewer needs of a figure file, and needs the rights of `workspace.get`. It is a read like the structure one ("Resolving, getting and listing"): `ref` is an artifact, its file is read the same way, and `lineage`, `rev`, the pinned `ref`, `state` and `notes` say the same. The answer has no `kind`; beside those it has `media_type` (`image/png`, `image/jpeg` or `image/svg+xml`), `width`, `height` and `data`, the file's bytes in base64, unchanged. It is closed to session tokens.
+
+- **Formats.** `.png`, `.jpg`, `.jpeg` and `.svg`, and the content has to be what the suffix says. PDF, GIF, WebP and TIFF are refused for now.
+- **Size.** `width` and `height` are the pixels of a PNG or JPEG, from its header, turned where an Exif orientation makes a window show the width as the height; for an SVG they are null. No picture is decoded in the service.
+- **SVG.** XML whose root element is `svg` in the SVG namespace; the parser stops there. An SVG that is gzipped, or whose DOCTYPE has declarations of its own (entities among them), is refused. Nothing in the file is trusted: a reader shows it as an image and never makes it part of its page.
+- **Limits.** 32 MiB a file, and 100 million pixels for a PNG or JPEG.
+
 ## Run record (section 6)
 
 `.isd/runs/<run id>/run.json`:

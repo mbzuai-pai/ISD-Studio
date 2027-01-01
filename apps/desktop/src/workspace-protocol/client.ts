@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+	Figure,
 	Listing,
 	ModelStructure,
 	Resolution,
@@ -44,6 +45,10 @@ async function ask<Answer>(
 /** The structure in the file of an artifact, compared with the record `of` where one is given. */
 export const readStructure = (projectId: number, ref: string, of?: string) =>
 	ask<SecondaryStructure | ModelStructure>("structure", projectId, { ref, of });
+
+/** The PNG, JPEG or SVG file of an artifact, with its bytes. */
+export const readFigure = (projectId: number, ref: string) =>
+	ask<Figure>("figure", projectId, { ref });
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

@@ -16,6 +16,7 @@ import hashlib
 import os
 import stat
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path, PurePath
 from typing import Annotated, Final
 
@@ -30,6 +31,7 @@ from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.reads import View, get, located
 from isd_studio.workspace.registry import is_studio_database
 from isd_studio.workspace.words import say
+from isd_workspace_protocol.base import ProtocolModel
 from isd_workspace_protocol.reads import Resource
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.structures import (
@@ -42,15 +44,24 @@ from isd_workspace_protocol.structures import (
     SecondaryStructure,
 )
 
-__all__ = ["AT_ONCE", "structures_router"]
+__all__ = [
+    "AT_ONCE",
+    "MISSING",
+    "answered",
+    "as_read",
+    "file_bytes",
+    "found_in",
+    "in_turn",
+    "structures_router",
+]
 
 AT_ONCE: Final = 2
-"""Files read and parsed at a time in one service: each of the largest takes some
-hundreds of megabytes meanwhile."""
+"""Files read and parsed at a time for one route in one service: each of the largest
+takes some hundreds of megabytes meanwhile."""
 
 _SECONDARY: Final = frozenset({".dbn", ".ct", ".bpseq"})
 _MODELS: Final = frozenset({".pdb", ".ent", ".cif", ".mmcif"})
-_MISSING: Final = "The file is missing or cannot be read."
+MISSING: Final = "The file is missing or cannot be read."
 _NAMED: Final = 3
 """So many residues are named in one note."""
 _KINDS: Final = {"rna": "nucleotide", "dna": "nucleotide", "protein": "amino"}
@@ -74,12 +85,20 @@ def structures_router(projects: Projects, reader: Callable[..., Reader]) -> APIR
         ref: Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)],
         of: Annotated[str | None, Query(max_length=LONGEST_QUERY)] = None,
     ) -> Response:
-        async with turns:  # waited for here, where it holds no thread
-            if await request.is_disconnected():  # hung up while waiting
-                return Response(status_code=204)  # which nobody gets
-            return await run_in_threadpool(_answer, projects, project, reading, ref, of)
+        answer = partial(_answer, projects, project, reading, ref, of)
+        return await in_turn(turns, request, answer)
 
     return router
+
+
+async def in_turn(
+    turns: asyncio.Semaphore, request: Request, answer: Callable[[], Response]
+) -> Response:
+    """``answer``, in a thread, once one of the ``turns`` is free."""
+    async with turns:  # waited for here, where it holds no thread
+        if await request.is_disconnected():  # hung up while waiting
+            return Response(status_code=204)  # which nobody gets
+        return await run_in_threadpool(answer)
 
 
 def _answer(
@@ -88,8 +107,8 @@ def _answer(
     asked = asked_for(ref)
     against = None if of is None else asked_for(of)
     with view_of(projects, project, reading) as view:
-        artifact = _found(view, asked)
-        record = None if against is None else _found(view, against)
+        artifact = found_in(view, asked)
+        record = None if against is None else found_in(view, against)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(422, "Send the reference of a structure file.")
@@ -99,7 +118,7 @@ def _answer(
             raise HTTPException(422, "Send the reference of a record as 'of'.")
         sequence = record.info.record.sequence
     if info.path is None:  # outside the folder, and not this reader's to see
-        raise HTTPException(404, _MISSING)
+        raise HTTPException(404, MISSING)
     suffix = PurePath(info.path).suffix.lower()
     if suffix not in _SECONDARY | _MODELS:
         raise HTTPException(
@@ -107,28 +126,17 @@ def _answer(
             "A structure file ends in .dbn, .ct, .bpseq, .pdb, .ent, .cif or .mmcif.",
         )
     longest = structurefiles.MAX_BYTES if suffix in _SECONDARY else modelfiles.MAX_BYTES
-    data = _bytes(view, info.storage, info.path, longest, projects.data_dir)
-
-    content = "sha256:" + hashlib.sha256(data).hexdigest()
-    # A content pin is of what was read, and not of what was registered.
-    pin = asked.parsed().version
-    state = artifact.state
-    if pin is not None and pin.startswith("sha256:"):
-        state = "current" if pin == content else "gone"
-    notes = []
-    if info.content not in (None, content):
-        notes.append("The file has changed since it was registered.")
-    read = ResourceRef(
-        uri=str(artifact.ref.parsed().pinned(content)), label=artifact.ref.label
+    mib = longest // (1024 * 1024)
+    refusal = (
+        f"The file is larger than {mib} MiB, the most that is read as a structure."
     )
-    common = {
-        "lineage": artifact.lineage,
-        "rev": artifact.rev,
-        "ref": read,
-        "state": state,
-        "record": None if record is None else record.ref,
-        "record_state": None if record is None else record.state,
-    }
+    data = file_bytes(
+        view, info.storage, info.path, longest, projects.data_dir, lambda _: refusal
+    )
+
+    common, notes = as_read(asked, artifact, info.content, data)
+    common["record"] = None if record is None else record.ref
+    common["record_state"] = None if record is None else record.state
     answer: SecondaryStructure | ModelStructure
     try:
         if suffix in _SECONDARY:
@@ -137,7 +145,11 @@ def _answer(
             answer = _model(data, suffix, sequence, notes, common)
     except (structurefiles.StructureError, modelfiles.ModelFileError) as exc:
         raise HTTPException(422, str(exc)) from exc
-    # written here, in this thread: a large answer takes a while
+    return answered(answer)
+
+
+def answered(answer: ProtocolModel) -> Response:
+    # written here, in the caller's thread: a large answer takes a while
     return Response(
         answer.model_dump_json(by_alias=True),
         media_type="application/json",
@@ -145,17 +157,51 @@ def _answer(
     )
 
 
-def _found(view: View, asked: ResourceRef) -> Resource:
+def found_in(view: View, asked: ResourceRef) -> Resource:
     found = get(view, asked.parsed())
     if found is None:
         raise HTTPException(404, say("target_not_there"))
     return found
 
 
-def _bytes(view: View, storage: str, path: str, longest: int, data_dir: Path) -> bytes:
+def as_read(
+    asked: ResourceRef, artifact: Resource, registered: str | None, data: bytes
+) -> tuple[dict[str, object], list[str]]:
+    """What every answer about the file of ``artifact`` begins with, now that ``data``
+    is read from it, and the notes so far. ``registered`` is the hash that it had."""
+    content = "sha256:" + hashlib.sha256(data).hexdigest()
+    # A content pin is of what was read, and not of what was registered.
+    pin = asked.parsed().version
+    state = artifact.state
+    if pin is not None and pin.startswith("sha256:"):
+        state = "current" if pin == content else "gone"
+    notes = []
+    if registered not in (None, content):
+        notes.append("The file has changed since it was registered.")
+    read = ResourceRef(
+        uri=str(artifact.ref.parsed().pinned(content)), label=artifact.ref.label
+    )
+    common: dict[str, object] = {
+        "lineage": artifact.lineage,
+        "rev": artifact.rev,
+        "ref": read,
+        "state": state,
+    }
+    return common, notes
+
+
+def file_bytes(
+    view: View,
+    storage: str,
+    path: str,
+    longest: int,
+    data_dir: Path,
+    too_large: Callable[[int], str],
+) -> bytes:
     """The file, or its first ``longest`` bytes and one more where it grew while it was
-    read, which its reader refuses. The file can be exchanged for a link at any moment, so
-    it is opened once, what was opened is checked, and that is what is read.
+    read, which its reader refuses; ``too_large`` words the refusal of a longer file, from
+    its size. The file can be exchanged for a link at any moment, so it is opened once,
+    what was opened is checked, and that is what is read.
 
     Closing any descriptor of a file drops the locks that this process holds on it,
     SQLite's and the owner's included, so what may be such a file is refused unopened."""
@@ -166,30 +212,26 @@ def _bytes(view: View, storage: str, path: str, longest: int, data_dir: Path) ->
             or ISD_FOLDER in (part.casefold() for part in file.parts)
             or is_studio_database(file, data_dir)
         ):
-            raise HTTPException(404, _MISSING)
+            raise HTTPException(404, MISSING)
         _refuse_hard_link(os.lstat(file))  # it could be a database by another name
         descriptor = _opened(view, storage, file)
         try:
             opened = os.fstat(descriptor)
             if not stat.S_ISREG(opened.st_mode):
-                raise HTTPException(404, _MISSING)
+                raise HTTPException(404, MISSING)
             _refuse_hard_link(opened)
             if storage == "project" and not _WALKS:  # ask again what the path names
                 now = located(view, storage, path)
                 if now is None or not os.path.samestat(opened, os.lstat(now)):
-                    raise HTTPException(404, _MISSING)
+                    raise HTTPException(404, MISSING)
             if opened.st_size > longest:
-                raise HTTPException(
-                    422,
-                    f"The file is larger than {longest // (1024 * 1024)} MiB, "
-                    "the most that is read as a structure.",
-                )
+                raise HTTPException(422, too_large(opened.st_size))
             with open(descriptor, "rb", closefd=False) as stream:
                 return stream.read(longest + 1)
         finally:
             os.close(descriptor)
     except (OSError, ValueError, RuntimeError) as exc:
-        raise HTTPException(404, _MISSING) from exc
+        raise HTTPException(404, MISSING) from exc
 
 
 def _refuse_hard_link(status: os.stat_result) -> None:
