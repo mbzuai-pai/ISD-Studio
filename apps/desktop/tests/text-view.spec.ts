@@ -726,6 +726,7 @@ test.describe("finding in it", () => {
 		const on = await sight(page);
 		expect(on[0]).toBeGreaterThan(95);
 		await field(page).fill("");
+		await expect(field(page).locator("..")).not.toContainText("1/1");
 		await expect(hits(page)).toHaveCount(0);
 		expect(await sight(page)).toEqual(on);
 		await finds(page, "OutOfMemory", "1/1");
