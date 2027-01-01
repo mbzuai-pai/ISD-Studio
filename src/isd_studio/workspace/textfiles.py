@@ -82,9 +82,10 @@ def too_large(size: int) -> str:
 # What is shown of a file -------------------------------------------------------------
 
 
-def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool]:
-    """The lines of ``piece``, whole lines that ``end`` ends, as they are shown, and
-    whether a colour or an overwritten state was left out of them."""
+def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
+    """The lines of ``piece``, whole lines that ``end`` ends, as they are shown; whether
+    terminal sequences were left out of them; and whether states were, that a CR had
+    the line written over."""
     # all at once: line by line, as lines with CRs, they would take far longer. A piece
     # of more than _PIECE is one line, which only its end is taken from: a pass over
     # millions of CRs would hold Python's lock for long.
@@ -93,9 +94,10 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool]:
     elif piece.endswith(b"\r\n"):
         piece = piece[:-2] + b"\n"
     ended = piece.endswith(end)  # asked before: a last line can be a sequence alone
-    left_out = b"\x1b" in piece
-    if left_out:
+    sequences = b"\x1b" in piece
+    if sequences:
         piece = _plain(piece)
+    written_over = False
     lines = piece.split(end)
     if ended:
         del lines[-1]  # behind the last end, no line begins
@@ -103,8 +105,8 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool]:
         for at, line in enumerate(lines):
             if b"\r" in line:
                 lines[at], dropped = _last_state(line)
-                left_out = left_out or dropped
-    return lines, left_out
+                written_over = written_over or dropped
+    return lines, sequences, written_over
 
 
 def _plain(data: bytes) -> bytes:
@@ -184,22 +186,28 @@ def index(data: bytes) -> Index:
     end = b"\n" if b"\n" in data else b"\r"
     starts, firsts, checks = array("I"), array("I"), array("I")
     lines = longest = 0
-    left_out = False
+    sequences = written_over = False
     while at < len(data):
         stop = _end_of_piece(data, at, end)
         piece = data[at:stop]
-        shown, dropped = shown_lines(piece, end)
+        shown, coloured, dropped = shown_lines(piece, end)
         starts.append(at)
         firsts.append(lines)
         checks.append(check_of(piece))
         lines += len(shown)
         longest = _longest(longest, shown, encoding)
-        left_out = left_out or dropped
+        sequences = sequences or coloured
+        written_over = written_over or dropped
         at = stop
     starts.append(len(data))
     firsts.append(lines)
-    if left_out:
-        notes = [*notes, "Colours and overwritten progress are left out."]
+    if sequences:
+        notes = [*notes, "Colour codes and other terminal sequences are left out."]
+    if written_over:
+        notes = [
+            *notes,
+            "Where a line was written over (CR), only its last state is shown.",
+        ]
     content = content_of(data)
     return Index(content, encoding, notes, end, lines, longest, starts, firsts, checks)
 

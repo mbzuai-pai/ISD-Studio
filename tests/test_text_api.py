@@ -48,7 +48,8 @@ CP1252 = (
     "The file is not UTF-8, so it is read as Windows-1252: check that accented "
     "letters and signs such as µ are right."
 )
-LEFT_OUT = "Colours and overwritten progress are left out."
+SEQUENCES = "Colour codes and other terminal sequences are left out."
+OVERWRITTEN = "Where a line was written over (CR), only its last state is shown."
 MICRO, MU = "\u00b5", "\u03bc"
 
 
@@ -103,8 +104,8 @@ def cut(found: TextFile) -> list[bool]:
 
 def shown(data: bytes) -> tuple[list[str], bool]:
     """The lines that a piece of whole lines shows, and whether anything was left out."""
-    found, left_out = textfiles.shown_lines(data, b"\n")
-    return [line.decode() for line in found], left_out
+    found, sequences, written_over = textfiles.shown_lines(data, b"\n")
+    return [line.decode() for line in found], sequences or written_over
 
 
 # The answer ------------------------------------------------------------------------
@@ -334,7 +335,7 @@ def test_a_last_line_of_a_sequence_alone_is_a_line(lab: Lab) -> None:
 
 def test_a_file_without_lf_keeps_its_states_apart(lab: Lab) -> None:
     found = text(lab, b"\x1b[31ma\x1b[0m\rb\r")
-    assert (lines(found), found.notes) == (["a", "b"], [LEFT_OUT])
+    assert (lines(found), found.notes) == (["a", "b"], [SEQUENCES])
 
 
 def test_the_note_is_of_the_file_and_said_once(lab: Lab) -> None:
@@ -343,12 +344,31 @@ def test_the_note_is_of_the_file_and_said_once(lab: Lab) -> None:
     client = client_of(lab)
     for start in (0, 30_000):
         found = ask(lab, ref, client=client, start=start, limit=1).json()
-        assert found["notes"] == [LEFT_OUT]
+        assert found["notes"] == [SEQUENCES, OVERWRITTEN]
     assert text(lab, b"plain\r\n").notes == []
 
 
-def test_the_notes_of_letters_and_of_what_is_left_out(lab: Lab) -> None:
-    assert text(lab, b"\xe9\x1b[0m\n").notes == [CP1252, LEFT_OUT]
+@pytest.mark.parametrize(
+    ("data", "notes"),
+    [
+        # lines that end in CR, and one LF somewhere: one line, written over
+        (b"one\rtwo\rthree\n", [OVERWRITTEN]),
+        (b"\x1b[1mbold\x1b[0m\n", [SEQUENCES]),
+        (b"a\r\x1b[1mb\n", [SEQUENCES, OVERWRITTEN]),
+        (b"a\rb\r", []),  # a file without LF: nothing is written over
+        (b"a\r\r\n\t\rb\n", []),
+    ],
+)
+def test_each_note_is_there_where_it_is_so(
+    lab: Lab, data: bytes, notes: list[str]
+) -> None:
+    assert text(lab, data).notes == notes
+
+
+def test_the_order_of_the_notes(lab: Lab) -> None:
+    ref, file = lab.add("run.log", LOG)
+    file.write_bytes(b"\xe9\x1b[0m a\rb\n")
+    assert answer(lab, ref).notes == [CHANGED, CP1252, SEQUENCES, OVERWRITTEN]
 
 
 def test_the_lines_of_a_crlf_file_are_not_taken_one_by_one(
@@ -436,7 +456,7 @@ class Long(bytes):
 
 def test_a_long_line_of_crs_is_not_gone_through_for_crlf() -> None:
     found = textfiles.shown_lines(Long(b"\r" * 100_000 + b"x\r\n"), b"\n")
-    assert found == ([b"x"], False)
+    assert found == ([b"x"], False, False)
 
 
 @pytest.mark.parametrize(
