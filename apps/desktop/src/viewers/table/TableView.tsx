@@ -209,23 +209,7 @@ export function TableView({
 			}
 			setNamed(names);
 			setPages(open(now, page));
-			const isOn = place.at < 0 && names.length === 0;
-			const to = {
-				at: page.at ?? (isOn ? -1 : 0),
-				column: names[0] ?? place.column,
-			};
-			setPlace(to);
-			setBlocks(
-				page.at === null ? [] : [{ from: to, to, of: blocks.at(-1)?.of }],
-			);
-			setTop(page.at === null ? 0 : page.at * ROW - room.height / 2);
-			if (names.length > 0) brings(names[0]);
-			else if (next.find && page.rows[0]) {
-				const isSeen = (column: number) => inSight.includes(column);
-				if (hitIn(page.rows[0], page, next.find, isSeen) < 0)
-					brings(hitIn(page.rows[0], page, next.find));
-			}
-			if (goes.current) goesToHit(now, page, names);
+			setLanding({ query: now, page, names });
 			onTell(
 				names.length > 0
 					? `${columnsText(names.length)} named ${next.find}`
@@ -244,6 +228,35 @@ export function TableView({
 		}
 		if (isLast.current === next) setAsked(undefined);
 	};
+	/** What came, to be shown in the view as it is by then and not as it was when it was asked for. */
+	const [landing, setLanding] = useState<{
+		query: Query;
+		page: TablePage;
+		names: readonly number[];
+	}>();
+	const lands = useEffectEvent(() => {
+		if (!landing) return;
+		const { query, page, names } = landing;
+		const isOnNames = place.at < 0 && names.length === 0;
+		const to = {
+			at: page.at ?? (isOnNames ? -1 : 0),
+			column: names[0] ?? place.column,
+		};
+		setPlace(to);
+		setBlocks(
+			page.at === null ? [] : [{ from: to, to, of: blocks.at(-1)?.of }],
+		);
+		setTop(page.at === null ? 0 : page.at * ROW - room.height / 2);
+		if (names.length > 0) brings(names[0]);
+		else if (query.find && page.rows[0]) {
+			const isSeen = (column: number) => inSight.includes(column);
+			if (hitIn(page.rows[0], page, query.find, isSeen) < 0)
+				brings(hitIn(page.rows[0], page, query.find));
+		}
+		if (goes.current) goesToHit(query, page, names);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once for each answer
+	useLayoutEffect(() => lands(), [landing]);
 	const goesOnAs = useEffectEvent(() => {
 		const { sort } = start;
 		const isThere = sort !== undefined && sort < columns.length;
@@ -1076,7 +1089,7 @@ export function TableView({
 						</PopoverAnchor>
 					)}
 					<div
-						className="pointer-events-none absolute right-0 bottom-0 z-30"
+						className="pointer-events-none absolute right-0 bottom-0 z-30 [--bar:var(--line-2)]"
 						style={{ left: numbers, top: HEAD }}
 					>
 						<Bars

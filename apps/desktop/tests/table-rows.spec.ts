@@ -171,6 +171,11 @@ test("cells are copied as the file has them, and none of them becomes a formula"
 	expect(plain.html).not.toContain("<thead>");
 });
 
+test("the words are copied with their spaces, and only what would break the table is one", () => {
+	const { text } = copyOf(undefined, [["a  b ", "c\td\r\ne"]]);
+	expect(text).toBe("a  b \tc d e");
+});
+
 test("more than a letter can hold is copied as text alone", () => {
 	const rows = Array.from({ length: 2001 }, () => Array<string>(100).fill("1"));
 	expect(copyOf(undefined, rows).html).toBeUndefined();

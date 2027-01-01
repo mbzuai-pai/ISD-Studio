@@ -731,14 +731,13 @@ test.describe("what nobody may take for something else", () => {
 		page,
 	}) => {
 		await opens(page);
-		const grid = await table(page).boundingBox();
-		if (!grid) throw new Error("no table is drawn");
-		await table(page).focus();
-		// In the last column that is drawn, and then in the first one beside the names.
-		for (const right of [0, 420]) {
-			await page.mouse.move(grid.x + 300, grid.y + 150);
-			await page.mouse.wheel(right, 0);
-			await page.mouse.click(...(await middle(page, 7, 2)));
+		// In the last column that is drawn, and then in the first one beside the names, where there is no room on its left.
+		await page.mouse.click(...(await middle(page, 7, 2)));
+		for (const isFirst of [false, true]) {
+			if (isFirst) {
+				await page.setViewportSize({ width: 600, height: 420 });
+				await keys(page, "End", "ArrowLeft", "ArrowLeft");
+			}
 			await expect(taken(page)).toHaveText("1.043369275596491e-17");
 			const shown = await taken(page).evaluate((cell) => {
 				const at = cell.getBoundingClientRect();
@@ -820,7 +819,19 @@ test.describe("what nobody may take for something else", () => {
 		expect(await pasted(page)).toBe(row);
 		// What is taken next has not been copied yet.
 		await keys(page, "ArrowDown");
-		await expect(button(page, "Copied")).toHaveCount(0);
+		await expect(button(page, "Copied")).toHaveCount(0, { timeout: 500 });
+	});
+
+	test("where nothing is taken the cell with the keys is copied", async ({
+		page,
+	}) => {
+		await opens(page);
+		await page.mouse.click(...(await middle(page, 2, 2)));
+		await keys(page, "ArrowDown", "Escape");
+		await expect(taken(page)).toHaveCount(0);
+		await keys(page, "ControlOrMeta+c");
+		await expect(spoken(page)).toContainText("1 cell copied");
+		expect(await pasted(page)).toBe(await cells(page, 2).nth(3).textContent());
 	});
 });
 
@@ -944,7 +955,9 @@ test.describe("finding", () => {
 		await table(page).getByRole("rowheader").first().click();
 		await button(page, "Show all rows").click();
 		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
-		await isHere(page, "RNA-4711");
+		// It is taken, and the keys are still in the column that was pressed.
+		await expect(taken(page).first()).toHaveText("RNA-4711");
+		await expect.poll(() => here(page)).toMatch(/^[\d.]+$/);
 		await expect(button(page, "Copy 1 row")).toBeVisible();
 		await expect(cells(page, 1).first()).not.toHaveText("RNA-4711");
 		// Without having taken it one is at the beginning again.
