@@ -128,6 +128,7 @@ def test_the_whole_answer(lab: Lab) -> None:
         "lines_in_file": 2,
         "longest": 3,
         "size": 6,
+        "read_as": "utf-8 lf",
         "from": 0,
         "lines": [{"text": "one"}, {"text": "two"}],
         "found": None,
@@ -838,6 +839,27 @@ def test_a_file_of_one_long_line(lab: Lab) -> None:
     assert (found.found, found.lines_in_file, cut(found)) == ([0], 1, [True])
     assert found.ref.uri.endswith(sha256(data))
     assert text(lab, data, find="é end").found == [0]
+
+
+def test_one_line_that_is_the_whole_file_is_counted_in_parts(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Counted at once it would hold up every other request."""
+    counted: list[int] = []
+    in_parts = textfiles._times
+
+    def watched(line: Any, encoding: str, word: str) -> int:
+        counted.append(len(line))
+        return in_parts(line, encoding, word)
+
+    monkeypatch.setattr(textfiles, "_times", watched)
+    found = text(lab, b"GGA" * 20, find="gga")
+    assert (found.found_total, found.times_total, counted) == (1, 20, [60])
+
+
+def test_a_word_with_the_end_of_a_line_in_it_is_nowhere(lab: Lab) -> None:
+    found = text(lab, b"a\nb\na\nb\n", find="a\nb")
+    assert (found.found, found.found_total, found.times_total) == ([], 0, 0)
 
 
 def test_find_in_an_empty_file(lab: Lab) -> None:
@@ -1691,6 +1713,38 @@ def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
         found = ask(lab, pinned, client=client).json()
         assert (found["lines_in_file"], found["ref"]["uri"]) == (count, pinned)
         assert (found["state"], found["more"]) == ("stale", True)
+
+
+@pytest.mark.parametrize(
+    ("first", "added", "read_as", "shown"),
+    [
+        # a progress bar before the first line ends, and after it
+        (b"\r10%\r20%", b"\r99%\ndone\n", ("utf-8 cr", "utf-8 lf"), ["99%", "done"]),
+        # one byte, and every letter before it is another one
+        (
+            "5 \N{MICRO SIGN}M\n".encode(),
+            b"caf\xe9\n",
+            ("utf-8 lf", "cp1252 lf"),
+            ["5 \xc2\xb5M", "caf\xe9"],
+        ),
+        (b"1\n", b"2\r\n", ("utf-8 lf", "utf-8 lf"), ["1", "2"]),
+    ],
+    ids=["the first end of a line", "another encoding", "as before"],
+)
+def test_it_says_where_a_longer_version_is_read_in_another_way(
+    lab: Lab, first: bytes, added: bytes, read_as: tuple[str, str], shown: list[str]
+) -> None:
+    ref, file = lab.add("run.log", first)
+    client = client_of(lab)
+    found = ask(lab, ref, client=client).json()
+    assert found["read_as"] == read_as[0]
+    added_to(file, added)
+    # the older version is answered as it was
+    again = ask(lab, found["ref"]["uri"], client=client).json()
+    assert (again["read_as"], again["lines"]) == (read_as[0], found["lines"])
+    new = ask(lab, ref, client=client)
+    assert new.json()["read_as"] == read_as[1]
+    assert [line["text"] for line in new.json()["lines"]] == shown
 
 
 def test_a_log_that_was_empty_is_read_on(lab: Lab) -> None:

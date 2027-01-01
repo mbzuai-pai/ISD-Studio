@@ -41,6 +41,7 @@ __all__ = [
     "index",
     "page",
     "page_found",
+    "read_as",
     "search",
     "shown_lines",
     "too_large",
@@ -342,6 +343,13 @@ def _checked(index: Index, read: Read, piece: int) -> _Data:
     if check_of(data) != index.checks[piece]:
         raise remembered.Changed
     return data
+
+
+def read_as(index: Index) -> str:
+    """How the bytes of the file were taken for lines: their letters, and what ends one.
+    A file that has grown can have to be taken in another way, all of it."""
+    end = "cr" if index.end == b"\r" else "lf"
+    return f"{index.encoding} {end}"
 
 
 def check_end(index: Index, read: Read) -> None:

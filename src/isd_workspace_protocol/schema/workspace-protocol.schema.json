@@ -2835,6 +2835,10 @@
           "description": "The bytes in UTF-8 of the text of all lines of the file as they are shown, whole\nand without the ends of the lines.",
           "type": "integer"
         },
+        "read_as": {
+          "description": "How the bytes of the file were taken for lines: the encoding, and what ends a line.\nWhere a longer version has another one, its first lines are other ones too.",
+          "type": "string"
+        },
         "from": {
           "description": "The number, from 0, of the first line here; with ``only``, its place among the\nlines that have what ``find`` asked for.",
           "type": "integer"
@@ -2952,6 +2956,7 @@
         "lines_in_file",
         "longest",
         "size",
+        "read_as",
         "from",
         "lines",
         "found",

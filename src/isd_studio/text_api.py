@@ -123,6 +123,7 @@ def _answer(
                 "lines_in_file": index.lines,
                 "longest": index.longest,
                 "size": index.size,
+                "read_as": textfiles.read_as(index),
                 "from": page.first,
                 **shown,
             }

@@ -44,6 +44,9 @@ class TextFile(ProtocolModel):
     size: int
     """The bytes in UTF-8 of the text of all lines of the file as they are shown, whole
     and without the ends of the lines."""
+    read_as: str
+    """How the bytes of the file were taken for lines: the encoding, and what ends a line.
+    Where a longer version has another one, its first lines are other ones too."""
     from_: int = Field(alias="from")
     """The number, from 0, of the first line here; with ``only``, its place among the
     lines that have what ``find`` asked for."""
