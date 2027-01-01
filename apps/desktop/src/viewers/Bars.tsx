@@ -1,48 +1,22 @@
-// The bars at the edges of a figure that is larger than its pane: they say where one is, and move it for who has no wheel. Where the
-// taken area lies is marked in them while it is out of sight, so that it is found again. The keys do the same as these, so they are for
-// the pointer alone.
+// The bars at the edges of what is larger than its pane: they say where one is, and move it for who has no wheel. Something that is out
+// of sight can be marked in them, so that it is found again. The keys do the same as these, so they are for the pointer alone.
 import { type PointerEvent, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { Size, View } from "../structure/view";
-import { type Area, type BarOf, barOf } from "./view";
+import type { BarOf } from "./thumb";
 
-export function Bars({
-	view,
-	figure,
-	pane,
-	area,
-	onGoes,
-}: {
-	view: View;
-	figure: Size;
-	pane: Size;
-	/** One that is out of sight. */
-	area: Area | undefined;
-	/** Where the middle of the pane is to be, along one side of the figure. */
-	onGoes: (to: { x: number } | { y: number }) => void;
-}) {
-	const across = barOf(view.x, view.unit, figure.width, pane.width);
-	const along = barOf(view.y, view.unit, figure.height, pane.height);
-	return (
-		<div aria-hidden className="pointer-events-none absolute inset-0">
-			{across && (
-				<Bar
-					bar={across}
-					isAcross
-					marked={area && [area.x, area.width]}
-					onGoes={(x) => onGoes({ x })}
-				/>
-			)}
-			{along && (
-				<Bar
-					bar={along}
-					marked={area && [area.y, area.height]}
-					onGoes={(y) => onGoes({ y })}
-				/>
-			)}
-		</div>
-	);
-}
+/** One of them: what it marks, from where on and how long, and where the middle of the pane is to be. */
+type Along = {
+	bar: BarOf | undefined;
+	marked?: [number, number];
+	onGoes: (to: number) => void;
+};
+
+export const Bars = ({ across, along }: { across: Along; along: Along }) => (
+	<div aria-hidden className="pointer-events-none absolute inset-0">
+		{across.bar && <Bar {...across} bar={across.bar} isAcross />}
+		{along.bar && <Bar {...along} bar={along.bar} />}
+	</div>
+);
 
 function Bar({
 	bar,
@@ -52,8 +26,7 @@ function Bar({
 }: {
 	bar: BarOf;
 	isAcross?: boolean;
-	/** From where on, and how long. */
-	marked: [number, number] | undefined;
+	marked?: [number, number];
 	onGoes: (to: number) => void;
 }) {
 	/** Where the thumb was taken, from its beginning. */
@@ -71,6 +44,7 @@ function Bar({
 		isAcross ? { left: from, width: length } : { top: from, height: length };
 	const mark = marked && bar.markOf(...marked);
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: for the pointer alone, since the keys of the viewer do the same
 		<div
 			data-slot={isAcross ? "bar-across" : "bar-along"}
 			className={cn(
@@ -78,6 +52,8 @@ function Bar({
 				isAcross ? "bottom-0 left-1 h-3" : "top-1 right-0 w-3",
 			)}
 			style={isAcross ? { width: bar.room } : { height: bar.room }}
+			// The keys stay with whoever has them.
+			onMouseDown={(event) => event.preventDefault()}
 			onPointerDown={(event) => {
 				if (event.button !== 0) return;
 				event.currentTarget.setPointerCapture(event.pointerId);

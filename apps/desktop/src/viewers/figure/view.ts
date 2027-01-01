@@ -15,7 +15,7 @@ export type Area = { x: number; y: number; width: number; height: number };
 /** So many pixels of the screen for one of the figure: then one can be told from the next. */
 const LARGEST = 32;
 /** Round the whole figure, in pixels of the screen. */
-const ROUND = 16;
+export const ROUND = 16;
 
 /** All of it. A picture of pixels is never blown up, and a drawing of lines fills the pane. */
 export function fitted(figure: Size, pane: Size, isDrawn: boolean): View {
@@ -193,49 +193,4 @@ export function showing(area: Area, view: View, pane: Size): View {
 		along(at.x, at.width, pane.width),
 		along(at.y, at.height, pane.height),
 	);
-}
-
-/** From the edges of the pane to the ends of a bar, and the corner that two of them leave free. */
-const ENDS = 4;
-const CORNER = 8;
-/** So long a thumb is at least, in pixels. */
-const THUMB = 24;
-
-/** A bar at the edge of the pane, along one side of the figure. */
-export type BarOf = {
-	/** The length of all of it, in pixels. */
-	room: number;
-	thumb: { from: number; length: number };
-	/** Where the middle of the pane is on that side of the figure, with the thumb moved there. */
-	middleAt: (from: number) => number;
-	/** And one look further. */
-	next: (way: -1 | 1) => number;
-	markOf: (from: number, length: number) => { from: number; length: number };
-};
-/** None where all of that side is in view. */
-export function barOf(
-	/** What of it is in the middle of the pane. */
-	at: number,
-	unit: number,
-	all: number,
-	pane: number,
-): BarOf | undefined {
-	const long = all * unit + 2 * ROUND;
-	const hidden = long - pane;
-	if (hidden < 1) return undefined;
-	const room = pane - 2 * ENDS - CORNER;
-	const length = Math.min(Math.max(THUMB, (room * pane) / long), room);
-	const before = within(at * unit + ROUND - pane / 2, 0, hidden);
-	const middleOf = (before: number) =>
-		(within(before, 0, hidden) + pane / 2 - ROUND) / unit;
-	return {
-		room,
-		thumb: { from: ((room - length) * before) / hidden, length },
-		middleAt: (from) => middleOf((from * hidden) / Math.max(room - length, 1)),
-		next: (way) => middleOf(before + way * pane * 0.9),
-		markOf: (from, length) => ({
-			from: ((from * unit + ROUND) / long) * room,
-			length: Math.max(2, ((length * unit) / long) * room),
-		}),
-	};
 }

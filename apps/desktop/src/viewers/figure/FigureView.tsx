@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { cn } from "@/lib/utils";
+import { Bars } from "../Bars";
 import { PAN, STEP } from "../structure/Moves";
 import { Tool } from "../structure/Tool";
 import {
@@ -23,8 +24,8 @@ import {
 	toPane,
 	type View,
 } from "../structure/view";
+import { barOf } from "../thumb";
 import { useWheel } from "../wheel";
-import { Bars } from "./Bars";
 import { copies } from "./copy";
 import {
 	type Area,
@@ -39,6 +40,7 @@ import {
 	inPane,
 	middleOf,
 	type Point,
+	ROUND,
 	showing,
 	stepped,
 	zoomed,
@@ -442,6 +444,8 @@ export function FigureView({
 
 	const describedBy = useId();
 	const whole = view && pane && inPane({ x: 0, y: 0, ...figure }, view, pane);
+	/** The area while nothing of it is in sight. */
+	const lost = box && pane && !inSight(box, pane) ? shown : undefined;
 	return (
 		<section
 			aria-label="Figure"
@@ -485,6 +489,7 @@ export function FigureView({
 				<div
 					ref={stage}
 					data-slot="figure"
+					data-takes-keys
 					role="application"
 					aria-roledescription="figure"
 					aria-label={`${name}, ${picture.width} by ${picture.height} pixels`}
@@ -546,12 +551,16 @@ export function FigureView({
 				/>
 				{isPartly && view && pane && (
 					<Bars
-						view={view}
-						figure={figure}
-						pane={pane}
-						// What is in sight needs no mark.
-						area={box && pane && inSight(box, pane) ? undefined : shown}
-						onGoes={(to) => change((view) => ({ ...view, ...to }))}
+						across={{
+							bar: barOf(view.x, view.unit, figure.width, pane.width, ROUND),
+							marked: lost && [lost.x, lost.width],
+							onGoes: (x) => change((view) => ({ ...view, x })),
+						}}
+						along={{
+							bar: barOf(view.y, view.unit, figure.height, pane.height, ROUND),
+							marked: lost && [lost.y, lost.height],
+							onGoes: (y) => change((view) => ({ ...view, y })),
+						}}
 					/>
 				)}
 			</div>

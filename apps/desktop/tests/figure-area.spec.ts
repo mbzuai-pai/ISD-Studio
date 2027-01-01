@@ -1,7 +1,6 @@
 // How a figure lies in its pane, and an area of it (`src/viewers/figure/view.ts`), without a page.
 import { expect, test } from "@playwright/test";
 import {
-	barOf,
 	between,
 	changed,
 	closerBy,
@@ -174,24 +173,4 @@ test("closer, an area fills the pane, and a tall figure can be read along its wi
 	const strip = { width: 40, height: 9000 };
 	const thin = fitted(strip, PANE, false);
 	expect(thin.unit * closerBy(strip, PANE, thin.unit)).toBeCloseTo(1, 9);
-});
-
-test("a bar says what of the figure is in view, and takes it elsewhere", () => {
-	// 832 pixels with the room round it, of which the pane shows 432.
-	const bar = barOf(400, 1, 800, 432);
-	if (!bar) throw new Error("no bar");
-	expect(bar.room).toBe(416);
-	expect(bar.thumb.length).toBeCloseTo(216, 9);
-	expect(bar.thumb.from).toBeCloseTo(100, 9);
-	expect(bar.middleAt(bar.thumb.from)).toBeCloseTo(400, 9);
-	expect(bar.middleAt(-50)).toBe(200);
-	expect(bar.middleAt(9000)).toBe(600);
-	expect(barOf(300, 1, 800, 432)?.next(-1)).toBe(200);
-	expect(barOf(5000, 1, 10_000, 432)?.next(1)).toBeCloseTo(5388.8, 9);
-	expect(barOf(5000, 1, 10_000, 432)?.thumb.length).toBe(24);
-	const mark = bar.markOf(0, 800);
-	expect(mark.from).toBeCloseTo(8, 9);
-	expect(mark.length).toBeCloseTo(400, 9);
-	expect(bar.markOf(10, 1).length).toBe(2);
-	expect(barOf(400, 0.5, 800, 432)).toBeUndefined();
 });

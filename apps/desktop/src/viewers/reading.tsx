@@ -1,6 +1,14 @@
 // What a viewer does with a file that Studio reads for it: it waits, and says so after a moment; or it says why it was not read, and
 // asks again when the person wants that.
-import { useEffect, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import {
+	type ReactNode,
+	useEffect,
+	useEffectEvent,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -118,6 +126,90 @@ export function Fails({
 			>
 				Read it again
 			</Button>
+		</div>
+	);
+}
+
+/** What stands over a viewer: what has to be known of its file, and nothing where there is nothing. */
+export const Known = ({ children }: { children: string }) =>
+	children && (
+		<p className="flex items-center gap-1.5 px-1 text-quiet text-sm">
+			<TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+			{children}
+		</p>
+	);
+
+/** The pane of a viewer with one file: it waits for it, says why it was not read, or shows it. */
+export function FilePane<Answer>({
+	name,
+	reading,
+	tries,
+	onAgain,
+	known,
+	onTell,
+	children,
+}: {
+	name: string;
+	reading: Reading<Answer>;
+	tries: number;
+	onAgain: () => void;
+	/** What has to be known of the file, once it has been read. */
+	known: (answer: Answer) => string;
+	/** For who listens. */
+	onTell: (what: string) => void;
+	/** The viewer, in which one element takes the keys: it has `data-takes-keys`. */
+	children: (answer: Answer, onAgain: () => void) => ReactNode;
+}) {
+	const { state } = reading;
+	const why = state === "failed" ? reading.why : undefined;
+	const said = state === "read" ? known(reading.answer) : "";
+	/** Whoever heard that it is being read hears that it has been. */
+	const isHeard = useRef(false);
+	const tells = useEffectEvent(() => {
+		const isRead = state !== "reading";
+		const became =
+			why ?? (isHeard.current ? `${name} is shown. ${said}` : said);
+		isHeard.current = !isRead;
+		const news = isRead ? became : `${name} is being read`;
+		if (news) onTell(news.trim());
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever something has become of the file
+	useEffect(() => {
+		const timer = setTimeout(() => tells(), SOON);
+		return () => clearTimeout(timer);
+	}, [state, why, said, tries]);
+
+	// Whoever had the focus on what stood here before has it on what stands here now.
+	const place = useRef<HTMLDivElement>(null);
+	const readsAgain = () => {
+		if (place.current?.contains(document.activeElement))
+			place.current.focus({ preventScroll: true });
+		onAgain();
+	};
+	useLayoutEffect(() => {
+		if (state !== "reading" && document.activeElement === place.current)
+			place.current
+				?.querySelector<HTMLElement>(
+					state === "read" ? "[data-takes-keys]" : "button",
+				)
+				?.focus({ preventScroll: true });
+	}, [state]);
+	return (
+		<div
+			ref={place}
+			tabIndex={-1}
+			className="flex h-full min-h-0 flex-col rounded-2xl bg-ink outline-none"
+		>
+			{state === "reading" && <Waits name={name} />}
+			{state === "failed" && (
+				<Fails
+					isRead={false}
+					tries={tries}
+					why={reading.why}
+					onAgain={readsAgain}
+				/>
+			)}
+			{state === "read" && children(reading.answer, readsAgain)}
 		</div>
 	);
 }
