@@ -60,6 +60,21 @@ const draws = async (page: Page, from: number, to: number) => {
 /** Thirty thousand letters in quotes, of which two thousand come at first. */
 const SEQUENCE = TEXTS.long.line(2);
 
+/** How long each line is that is copied. */
+const copies = async (page: Page) => {
+	await page.evaluate(() => navigator.clipboard.writeText("nothing"));
+	await page.keyboard.press("ControlOrMeta+c");
+	const pasted = () => page.evaluate(() => navigator.clipboard.readText());
+	await expect.poll(pasted, { timeout: 9000 }).not.toBe("nothing");
+	return (await pasted()).split("\n").map((line) => line.length);
+};
+const wholes = (page: Page) =>
+	page.evaluate(() =>
+		window.textDev?.asked
+			.filter(({ whole }) => whole)
+			.map(({ from = 0 }) => from + 1),
+	);
+
 test.describe("what somebody takes", () => {
 	for (const file of ["", "&file=slow"])
 		test(`is all of a long word, also where they drew away from it${file && ", and where it comes late"}`, async ({
@@ -474,5 +489,67 @@ test.describe("who goes elsewhere before the answer", () => {
 		await expect(said(page)).toContainText(["The file has changed"]);
 		await page.waitForTimeout(800);
 		expect(await said(page).count()).toBe(1);
+	});
+});
+
+test.describe("the rest of a long line", () => {
+	test("what was drawn upwards stays when the rest of the line where it began comes", async ({
+		page,
+	}) => {
+		await opens(page, "=long&file=slow");
+		await draws(page, 2, 0);
+		const many = button(page, "Copy 3 lines");
+		await expect(many).toBeVisible();
+		await expect.poll(() => wholes(page)).toContain(3);
+		await page.waitForTimeout(2500);
+		await expect(many).toBeVisible();
+		expect((await copies(page)).slice(1)).toEqual([
+			TEXTS.long.line(1).length,
+			SEQUENCE.lastIndexOf('"'),
+		]);
+	});
+	test("and when the rest of the line where it ends comes", async ({
+		page,
+	}) => {
+		await opens(page, "=long&file=slow");
+		await draws(page, 3, 1);
+		const many = button(page, "Copy 3 lines");
+		await expect(many).toBeVisible();
+		await page.waitForTimeout(3500);
+		await expect(many).toBeVisible();
+		expect((await copies(page))[1]).toBe(SEQUENCE.length);
+	});
+	test("a long word where it began has all its letters, also where another line was being read", async ({
+		page,
+	}) => {
+		await opens(page, "=long&file=slow");
+		await text(page).click({ position: { x: 300, y: ROW * 1.5 } });
+		await draws(page, 2, 0);
+		await page.waitForTimeout(4500);
+		await page.keyboard.press("Shift+ArrowLeft");
+		expect((await copies(page)).at(-1)).toBe(SEQUENCE.lastIndexOf('"'));
+	});
+	test("whoever presses the number of a line has the rest of that one, and not of the next", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		// All of the first one is here.
+		await numbers(page).nth(0).click();
+		await page.waitForTimeout(1000);
+		expect(await wholes(page)).toEqual([]);
+		await numbers(page).nth(1).click();
+		await page.waitForTimeout(1000);
+		expect(await wholes(page)).toEqual([2]);
+	});
+	test("and is not told that the rest of the next one did not come", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		await page.evaluate(() => {
+			if (window.textDev) window.textDev.keeps = true;
+		});
+		await numbers(page).nth(0).click();
+		await page.waitForTimeout(1000);
+		expect(await page.locator("[data-sonner-toast]").count()).toBe(0);
 	});
 });

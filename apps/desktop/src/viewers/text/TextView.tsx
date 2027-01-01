@@ -459,8 +459,14 @@ export function TextView({
 	const goesOnWith = useEffectEvent(() => {
 		const { of, spots = [] } = word.current ?? {};
 		word.current = undefined;
-		if (of && of === held)
-			takes(spots.reduce((all, spot) => joined(all, unitAt(spot, "word")), of));
+		if (!of || of !== held) return;
+		const was = sorted(of);
+		const all = spots.reduce(
+			(all, spot) => joined(all, unitAt(spot, "word")),
+			was,
+		);
+		// What was drawn upwards still ends above.
+		takes(was.from === of.from ? all : { from: all.to, to: all.from });
 	});
 	useEffect(() => {
 		if (isHeldWhole) goesOnWith();
@@ -922,8 +928,9 @@ export function TextView({
 	const unseen = [...new Set(drawn.map(({ line }) => line))].filter((line) => {
 		const item = shown.itemAt(line);
 		if (!item?.cut) return false;
-		// Also the one in which somebody is: what they take there does not end where what is here does.
-		if (held?.to.line === line || opened.has(numberOf(line))) return true;
+		// Also those in which somebody is, or began: what they take there does not end where what is here does.
+		const isHeld = held?.from.line === line || here === line;
+		if (isHeld || opened.has(numberOf(line))) return true;
 		return (
 			found &&
 			nthIn(found, line) >= 0 &&
@@ -943,7 +950,7 @@ export function TextView({
 		shown.wantsWhole(wanted ? wanted.split(" ").map(Number) : []);
 	}, [shown, wanted]);
 	// What somebody came to can stand in what did not come, and then there is nothing to see of it.
-	const missed = held && shown.missedOf(held.to.line);
+	const missed = here === undefined ? undefined : shown.missedOf(here);
 	const saysMissed = useEffectEvent((why: string) => {
 		// That it is another file by now is said by itself.
 		if (!lines.isOther) onSay(`The rest of this line did not come. ${why}`);
