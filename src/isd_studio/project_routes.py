@@ -68,6 +68,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
     )
     upkeep = _Upkeep(projects, settings, sessions, commands)
     routes = len(app.router.routes)
+    lifespan = app.router.lifespan_context  # which each router added wraps once more
     was = {
         name: getattr(app.state, name, None)
         for name in ("sessions", "permissions", "sessions_changed")
@@ -92,6 +93,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
             for name, value in was.items():
                 setattr(app.state, name, value)
             del app.router.routes[routes:]
+            app.router.lifespan_context = lifespan
             app.openapi_schema = None  # which an older FastAPI would keep
 
 
