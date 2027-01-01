@@ -883,6 +883,12 @@ test("the summary says no more than is known of an answer that may not have arri
 			{ what: "change", became: "unknown" },
 		]).ran,
 	).toBe("Ran 1 command; 1 change may have been made");
+	expect(of([{ what: "job", became: "unknown" }]).ran).toBe(
+		"1 job may have been started",
+	);
+	expect(of([{ what: "cancel", became: "unknown" }]).ran).toBe(
+		"1 job may have been cancelled",
+	);
 	// Within the limits it had them, whether it ran or not.
 	expect(of([{ what: "command", became: "unknown" }])).toEqual({
 		changed: seen,

@@ -53,7 +53,13 @@ import {
 	type NoAnswer,
 	useAnswerGuard,
 } from "./answerGuard";
-import { type CommandHandle, CommandText, ReasonText, small } from "./LongText";
+import {
+	AskedText,
+	type CommandHandle,
+	CommandText,
+	ReasonText,
+	small,
+} from "./LongText";
 import { closeOpenPeek } from "./PeekCard";
 import {
 	AIR,
@@ -121,6 +127,8 @@ export type RequestCardProps = {
 		onPrevious: () => void;
 		onNext: () => void;
 	};
+	/** What is asked for in a sentence of Studio's own, right under the title. The subject is what the agent gives with it then. */
+	says?: string;
 	/** The exact command, path or address, in monospace. */
 	subject?: string;
 	/** What the subject is, for assistive technology and in "Not allowed yet": "Command". */
@@ -144,6 +152,8 @@ export type RequestCardProps = {
 		printed?: boolean;
 		/** As below, for `full`, or else for `value`. */
 		agentSigns?: number | null;
+		/** It is so while the request waits: the record of an answer leaves it out. */
+		isNow?: boolean;
 	}[];
 	/**
 	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
@@ -207,10 +217,11 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
-	const { id, subject, changes, facts, choices } = props;
+	const { id, says, subject, changes, facts, choices } = props;
 	// What has been in view, and since when the answers count, is known of this and of nothing else.
 	const asked = JSON.stringify([
 		id,
+		says,
 		subject,
 		changes,
 		facts.map(({ lead, value, full }) => [lead, value, full]),
@@ -259,6 +270,8 @@ type Refused = { n: number } & (
 	/** Of so many lines that had never been shown so many still are not. */
 	| {
 			why: "unseen";
+			/** Of Studio's sentence, and not of what stands under it. */
+			isSaid: boolean;
 			lines: number;
 			left: number;
 			/** Something lies over some of them, and no more can be said of those that are left. */
@@ -273,6 +286,7 @@ function Card({
 	title,
 	after,
 	place,
+	says,
 	subject,
 	prose,
 	headed,
@@ -341,20 +355,19 @@ function Card({
 	const body = useRef<HTMLDivElement>(null);
 	const { goesOn, below, unseen, inRow, toBelow } = useBelow(body);
 	const command = useRef<CommandHandle>(null);
+	const sentence = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
 	const [another] = useState(() => replaces || comesAfterAnAnswer(request));
 	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
 		another,
 		scrolls: choices !== undefined,
 		onView: () => {
+			sentence.current?.view();
 			command.current?.view();
+			if (refused?.why !== "unseen" || !refused.left) return;
 			// The person has scrolled to the end of it since.
-			if (
-				refused?.why === "unseen" &&
-				refused.left &&
-				command.current?.unseen() === 0
-			)
-				setRefused(null);
+			const { current } = refused.isSaid ? sentence : command;
+			if (current?.unseen() === 0) setRefused(null);
 		},
 	});
 	/** From its beginning again, where the person has not just been. What has been shown of the command stays shown. */
@@ -398,23 +411,30 @@ function Card({
 		}
 		// Only what lets something happen has to have been shown whole.
 		const allows = choice === undefined && what !== "stop" && what !== "deny";
-		const lines = allows ? (command.current?.unseen() ?? 0) : 0;
+		const unseenIn = ({ current }: typeof command) =>
+			allows ? (current?.unseen() ?? 0) : 0;
+		const isSaid = unseenIn(sentence) > 0;
+		const part = isSaid ? sentence : command;
+		const lines = unseenIn(part);
 		// Each line of a command can do harm. A difference can be thousands of lines long, and of that it is enough to be told once.
-		if (lines === 0 || (changes && refused?.why === "unseen"))
+		if (lines === 0 || (changes && !isSaid && refused?.why === "unseen"))
 			return give(what, undefined, choice);
 		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
 		flushSync(() => setReasonOpen(false));
 		bringIn(
 			body.current,
-			body.current?.querySelector("[data-slot=request-command]"),
+			body.current?.querySelector(
+				`[data-slot=${isSaid ? "request-says" : "request-command"}]`,
+			),
 		);
-		const { left, covered } = command.current?.showRest() ?? {
+		const { left, covered } = part.current?.showRest() ?? {
 			left: 0,
 			covered: false,
 		};
 		setRefused({
 			n: numbered(refused),
 			why: "unseen",
+			isSaid,
 			lines,
 			left,
 			covered,
@@ -472,9 +492,7 @@ function Card({
 	const does = (what: RequestAnswer) => doing(what)[0];
 	/** What stands in the one place for words now, and shorter forms of it. */
 	const said = denying
-		? [
-				"The agent goes on without it. What you write here goes with your answer.",
-			]
+		? ["The agent goes on without it."]
 		: on
 			? doing(on)
 			: undefined;
@@ -518,9 +536,10 @@ function Card({
 	const hidden = facts.reduce(
 		(n, { lead = "", value, printed }) =>
 			n + hiddenIn(lead) + hiddenIn(value, printed),
-		hiddenIn(asked, prose),
+		hiddenIn(asked, prose) + hiddenIn(says ?? "", true),
 	);
 	const signs = signsOfRequest({
+		says,
 		subject,
 		subjectName,
 		changes,
@@ -539,6 +558,8 @@ function Card({
 						signs.any && `${id}-parts`,
 						hidden > 0 && `${id}-characters`,
 						untold > 0 && `${id}-untold`,
+						// Of what has no words of its own on the answer they are what allowing it does.
+						facts.length > 0 && !does(what) && `${id}-facts`,
 					]
 				: []),
 			does(what) && `${id}-${what}`,
@@ -626,6 +647,20 @@ function Card({
 			))}
 		</>
 	);
+	const likeAnother = says
+		? "one name look like another"
+		: "a command look like another one";
+	const characters = hidden > 0 && (
+		<Warning
+			id={`${id}-characters`}
+			slot="hidden-characters"
+			part="Hidden characters"
+		>
+			{hidden === 1
+				? `Contains 1 hidden character, shown in a frame. It can make ${likeAnother}.`
+				: `Contains ${hidden} hidden characters, shown in frames. They can make ${likeAnother}.`}
+		</Warning>
+	);
 	return (
 		<section
 			ref={whole}
@@ -709,7 +744,13 @@ function Card({
 						data-agent-spot="request"
 						data-card-heading
 						// Whoever comes to it hears what is asked with it.
-						aria-describedby={subject === undefined ? undefined : `${id}-asked`}
+						aria-describedby={
+							says
+								? `${id}-says`
+								: subject !== undefined
+									? `${id}-asked`
+									: undefined
+						}
 						onFocus={(event) => {
 							// A key has led here from elsewhere. A press on the heading is no way to it.
 							if (
@@ -737,7 +778,14 @@ function Card({
 						)}
 						{title}
 					</h3>
+					{says && (
+						<AskedText id={`${id}-says`} ref={sentence}>
+							<AgentText prose>{says}</AgentText>
+						</AskedText>
+					)}
 				</div>
+				{/* Under the sentence that has them, and not below all that the agent gives with it, where it can be out of sight. */}
+				{says && characters && <div className="-mt-2 mb-2.5">{characters}</div>}
 				<WhoseSigns value={signs.by}>
 					{subject !== undefined && (
 						<CommandText
@@ -771,17 +819,7 @@ function Card({
 							{signsSay(signs)}
 						</Warning>
 					)}
-					{hidden > 0 && (
-						<Warning
-							id={`${id}-characters`}
-							slot="hidden-characters"
-							part="Hidden characters"
-						>
-							{hidden === 1
-								? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
-								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
-						</Warning>
-					)}
+					{!says && characters}
 					{untold > 0 && (
 						<Warning id={`${id}-untold`} slot="untold-changes" part="Not told">
 							{changes?.length === 1
@@ -792,7 +830,10 @@ function Card({
 						</Warning>
 					)}
 					{facts.length > 0 && (
-						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+						<dl
+							id={`${id}-facts`}
+							className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm"
+						>
 							{facts.map(({ name, lead, value, full, mono, printed }) => (
 								<Fact
 									key={name}
@@ -950,7 +991,7 @@ function Card({
 								htmlFor={`${id}-why`}
 								className="text-sm/[34px] text-quiet"
 							>
-								Why (optional)
+								Why
 							</label>
 							<Why
 								id={`${id}-why`}
@@ -1236,9 +1277,10 @@ function refusedWords(refused: Refused, name: string) {
 			? "Too early: nothing was answered. Press again."
 			: "This is another request. Press again to answer it.";
 	const { lines, left, covered, again } = refused;
+	const of = refused.isSaid ? "request" : name.toLowerCase();
 	if (left === lines && !covered)
-		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
-	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
+		return `Not allowed yet: there is no room to show the ${of} here. Make the window larger.`;
+	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${of}.`;
 	if (covered) return what;
 	if (left === 0)
 		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;

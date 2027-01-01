@@ -38,6 +38,12 @@ export const forThisSession = (
 export const FOR_THIS_CHANGE = [
 	"“Allow once” applies to this change only.",
 ] as const;
+/** Everything else that an agent does ends with its turn. */
+export const RUNS_ON = {
+	name: "Runs",
+	value: "until it is done, even if you stop the agent",
+	isNow: true,
+};
 export const NOT_WITH_A_KEY = [
 	"“Allow once”: this command, this one time, without limits.",
 ] as const;
@@ -203,14 +209,16 @@ export const ONLY_REVOKED =
 const STARTS: About = { kind: "command", how: "start" };
 /** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
 export const maybeGiven = (why: "service" | "unknown", about: About = STARTS) =>
-	`It is not known whether the agent got this answer${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
-		about.kind === "command" && about.how === "start"
-			? "The command may have run"
-			: about.kind === "files"
-				? "The change may have been made"
-				: about.kind === "tool"
-					? "The tool may have been used"
-					: "It may have gone on with it"
+	`It is not known whether ${about.kind === "job" ? "this answer counted" : "the agent got this answer"}${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
+		about.kind === "job"
+			? `The job may have been ${about.does === "run" ? "started" : "cancelled"}`
+			: about.kind === "command" && about.how === "start"
+				? "The command may have run"
+				: about.kind === "files"
+					? "The change may have been made"
+					: about.kind === "tool"
+						? "The tool may have been used"
+						: "It may have gone on with it"
 	}: ask the agent to check.`;
 /** Of a question: a name, or a few words, stand in the line itself. */
 export const chosenAs = (answer: string) => `You answered “${answer}”`;

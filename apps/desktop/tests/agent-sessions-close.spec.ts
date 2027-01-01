@@ -696,6 +696,8 @@ test("one that was removed, or that another window has closed, has nothing to cl
 		await expect(entry(page, "New session")).toBeVisible();
 		const count = await page.getByRole("menuitem", { name: /lose/ }).count();
 		await page.keyboard.press("Escape");
+		// The menu gives the focus back a moment later: an Enter in between would open it again.
+		await expect(head(page)).toBeFocused();
 		return count;
 	};
 	expect(await menu()).toBe(1);

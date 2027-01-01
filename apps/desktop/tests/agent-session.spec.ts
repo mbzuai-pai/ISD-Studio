@@ -1622,7 +1622,7 @@ test.describe("a Stop that takes long", () => {
 	const write = async (page: Page) => {
 		await openShell(page, { ...WIDE, stop: "slow" });
 		await answer(page, "Deny…");
-		await page.getByLabel("Why (optional)").fill(REASON);
+		await page.getByLabel("Why", { exact: true }).fill(REASON);
 		await button(page, "Back").click();
 	};
 
@@ -2058,7 +2058,7 @@ test.describe("what Studio does not know, it says", () => {
 			await answer(page, no);
 			if (no === "Deny…") {
 				await expect(
-					region(page, "agent").getByLabel("Why (optional)"),
+					region(page, "agent").getByLabel("Why", { exact: true }),
 				).toBeFocused();
 				await page.keyboard.type("not any more");
 				await page.keyboard.press("Enter");

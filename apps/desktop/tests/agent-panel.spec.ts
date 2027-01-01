@@ -609,7 +609,7 @@ test.describe("a request", () => {
 		page,
 	}) => {
 		await openShell(page, WIDE);
-		const why = region(page, "agent").getByLabel("Why (optional)");
+		const why = region(page, "agent").getByLabel("Why", { exact: true });
 		for (const back of ["Escape", "Back"]) {
 			await button(page, "Deny…").click();
 			await expect(why).toBeFocused();

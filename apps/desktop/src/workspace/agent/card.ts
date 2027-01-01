@@ -11,6 +11,7 @@ import {
 	signsOfRequest,
 } from "@/design-system/components";
 import { type About, asName, type Changed, nameOfChange } from "./about";
+import { written } from "./dates";
 import { linesOf, textOf } from "./plain";
 import type { Approval, Request, Turn } from "./session";
 import {
@@ -20,6 +21,7 @@ import {
 	NOT_WITH_A_KEY,
 	ONCE_WITHOUT_LIMITS,
 	ONLY_ONCE,
+	RUNS_ON,
 	WITHOUT_ANSWER,
 	WITHOUT_LIMITS_NOW,
 } from "./words";
@@ -29,6 +31,7 @@ import {
 type Words = Pick<
 	RequestCardProps,
 	| "title"
+	| "says"
 	| "subject"
 	| "subjectName"
 	| "headed"
@@ -202,6 +205,25 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				question: true,
 				labels: { deny: WITHOUT_ANSWER },
 				does: { deny: "" },
+			};
+		case "job":
+			return {
+				title: `${asks} to ${about.does} a job`,
+				// Studio's own sentence; and in the block what the agent gives with it, and nothing else.
+				says: command,
+				subject: about.given,
+				subjectName: "Job",
+				agentSigns: signs,
+				facts: about.does === "run" ? [RUNS_ON] : sinceOf(about),
+				// The job could be meant as well.
+				labels: { stop: "Deny and stop agent" },
+				does: {
+					// One after the other.
+					once:
+						about.does === "run"
+							? "It starts once the jobs before it are done."
+							: "",
+				},
 			};
 		case "workspace":
 			return {
@@ -679,6 +701,39 @@ export function exceptionsOf(
 		turn:
 			granted.length > 0 ? { network: granted.some(isOfNetwork) } : undefined,
 	};
+}
+
+/** Of a job that is to be cancelled, whether it has begun, and when. */
+function sinceOf({ state, started }: Extract<About, { kind: "job" }>) {
+	if (state === undefined)
+		return [
+			{
+				name: "If it runs",
+				value: "what it has computed is lost",
+				isNow: true,
+			},
+		];
+	if (state === "queued")
+		return [
+			{
+				name: "Waiting",
+				// A yes counts also if it has begun meanwhile.
+				value: "when this was asked. What it may have computed since is lost.",
+				isNow: true,
+			},
+		];
+	const day = (at: number) => written("dayOfYear", at);
+	const since =
+		started === undefined
+			? "now"
+			: `since ${written("time", started)}${day(started) === day(Date.now()) ? "" : ` on ${written("day", started)}`}`;
+	return [
+		{
+			name: "Running",
+			value: `${since}. What it has computed is lost.`,
+			isNow: true,
+		},
+	];
 }
 
 /** The whole of a request's card but what is done with its answer. */

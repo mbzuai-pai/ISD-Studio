@@ -17,7 +17,7 @@ export type TurnRecord = {
 	 * question that it got no answer to.
 	 */
 	acts: readonly {
-		what: "command" | "change" | "request" | "question";
+		what: "command" | "change" | "job" | "cancel" | "request" | "question";
 		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
 		became:
 			| "done"
@@ -33,6 +33,8 @@ export type TurnRecord = {
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
 	}[];
+	/** Of Studio's jobs, those that the person let it submit, and let it cancel. */
+	jobs?: { submitted: number; cancelled: number };
 	/** How many groups of what it did stand in the turn. With one, that one says all that is to be counted. */
 	groups?: number;
 	/** The turn ran under No limits: there were none to run without. */
@@ -122,11 +124,13 @@ type What = TurnRecord["acts"][number]["what"];
 const all = (said: string): Record<What, string> => ({
 	command: said,
 	change: said,
+	job: said,
+	cancel: said,
 	request: said,
 	question: said,
 });
 const several = (n: number, what: string) =>
-	`${n} ${what}${n === 1 ? "" : "s"}`;
+	`${n} ${what === "cancel" ? "job" : what}${n === 1 ? "" : "s"}`;
 
 function foundLines(
 	{
@@ -218,6 +222,7 @@ function foundLines(
  */
 export function turnLines({
 	acts,
+	jobs: { submitted, cancelled } = { submitted: 0, cancelled: 0 },
 	groups,
 	noLimits = false,
 	changed,
@@ -261,20 +266,32 @@ export function turnLines({
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
+			job: "may have been started",
+			cancel: "may have been cancelled",
 			request: "may have been granted",
 			question: "may have been answered",
 		},
 		// The answer may be the person's next message.
 		denied: { ...all("denied"), question: "not answered in this turn" },
-		cancelled: { ...all("cancelled"), question: "not answered in this turn" },
+		cancelled: {
+			...all("cancelled"),
+			// It is the question that was: "1 job cancelled" would be one that ran.
+			job: "not started",
+			cancel: "not cancelled",
+			question: "not answered in this turn",
+		},
 	};
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed === 0 ? "" : ran === 1 ? ", which failed" : `, ${failed} failed`}`,
+		submitted > 0 && `Submitted ${several(submitted, "job")}`,
+		cancelled > 0 && `Cancelled ${several(cancelled, "job")}`,
 		...(
 			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
 		).flatMap((became) =>
-			(["command", "change", "request", "question"] as const).map((what) => {
+			(
+				["command", "change", "job", "cancel", "request", "question"] as const
+			).map((what) => {
 				const n = count(what, became);
 				// Commands go on from those that ran: "1 more may have run".
 				const more = what === "command" && ran > 0;
@@ -314,6 +331,8 @@ export function turnLines({
 			typed +
 			unknown +
 			free +
+			submitted +
+			cancelled +
 			open.filter(({ what }) => what !== "question").length ===
 			0;
 	/** Of a turn that could have written nothing it is somebody else's, and is not said. */

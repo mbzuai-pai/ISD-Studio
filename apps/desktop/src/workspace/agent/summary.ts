@@ -17,7 +17,7 @@ import type { Request, Row, Turn } from "./session";
 /** More files than this are counted and not named: Review has them all. */
 const NAMED = 5;
 
-const whatOf = ({ about }: Pick<Request, "about">) => {
+const whatOf = ({ about }: Pick<Request, "about">, became: string) => {
 	switch (about?.kind) {
 		case undefined:
 			return "command";
@@ -27,6 +27,13 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 		case "files":
 		case "workspace":
 			return "change";
+		case "job":
+			// That the person kept it is no news of the job.
+			return about.does === "run"
+				? "job"
+				: became === "denied"
+					? "request"
+					: "cancel";
 		case "question":
 			return "question";
 		default:
@@ -50,15 +57,49 @@ const knownIn = (turn: Turn, before: ToldBefore): Required<ToldBefore> => {
 		),
 	};
 };
+/** Studio's own tools, by the name that no other server can have, and what the two that do something do. */
+const OWN = new Map<string, "run" | "cancel" | undefined>([
+	["isd: jobs_submit", "run"],
+	["isd: jobs_cancel", "cancel"],
+	["isd: jobs_status", undefined],
+	["isd: jobs_result", undefined],
+	["isd: jobs_logs", undefined],
+	["isd: jobs_list", undefined],
+	["isd: workspace_describe", undefined],
+	["isd: workspace_command", undefined],
+	["isd: workspace_changes", undefined],
+	["isd: workspace_state", undefined],
+	["isd: workspace_resolve", undefined],
+	["isd: workspace_get", undefined],
+	["isd: workspace_list", undefined],
+]);
 /** The tools that it used, whose doings nobody but they can tell: first those that no card has named, for a card names only some. */
-const toolsOf = (turn: Turn, known: readonly string[]) =>
-	[
-		...new Set(
-			rowsOf(turn).flatMap(({ doing, mayWrite, state, text }) =>
-				doing === "Using" && mayWrite && state !== "running" ? [text] : [],
-			),
+function toolsOf(turn: Turn, known: readonly string[]) {
+	const used = rowsOf(turn).flatMap(({ doing, mayWrite, state, text }) =>
+		doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+	);
+	const jobs = [
+		...(turn.asks ?? []),
+		...turn.parts.flatMap((part) =>
+			part.kind === "record" && part.of.about?.kind === "job"
+				? [part.of.about.does]
+				: [],
 		),
-	].sort((a, b) => Number(known.includes(a)) - Number(known.includes(b)));
+	];
+	// What Studio asked about a job has a card, and then a record that says what came of it. With a grant it does not ask, nor about a session's own job.
+	const isTold = (tool: string) => {
+		const does = OWN.get(tool);
+		return (
+			OWN.has(tool) &&
+			(!does ||
+				used.filter((one) => one === tool).length <=
+					jobs.filter((one) => one === does).length)
+		);
+	};
+	return [...new Set(used)]
+		.filter((tool) => !isTold(tool))
+		.sort((a, b) => Number(known.includes(a)) - Number(known.includes(b)));
+}
 
 /** For each turn, what those before it have told in full: the same card after every turn is read by nobody. */
 export function toldBefore(turns: readonly Turn[]): ToldBefore[] {
@@ -145,7 +186,7 @@ export function summaryOf(
 				part.became === "unknown")
 				? [
 						{
-							what: whatOf(part.of),
+							what: whatOf(part.of, part.became),
 							became: part.became,
 							unlimited: part.became === "unknown",
 						} as const,
@@ -153,6 +194,14 @@ export function summaryOf(
 				: [],
 		),
 	];
+	const jobsThat = (what: "run" | "cancel") =>
+		turn.parts.filter(
+			(part) =>
+				part.kind === "record" &&
+				part.became === "allowed" &&
+				part.of.about?.kind === "job" &&
+				part.of.about.does === what,
+		).length;
 	const read = rows.flatMap((row) => row.read ?? []);
 	const granted = grantedIn(turn, by);
 	// One that was changed twice is told once, by what is left of it: a file that was made and then changed was made.
@@ -162,6 +211,7 @@ export function summaryOf(
 	const files = [...done];
 	return turnLines({
 		acts,
+		jobs: { submitted: jobsThat("run"), cancelled: jobsThat("cancel") },
 		groups: turn.parts.filter(({ kind }) => kind === "group").length,
 		noLimits: turn.limits === "full",
 		changed: [

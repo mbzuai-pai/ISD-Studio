@@ -532,7 +532,7 @@ export function LiveLine({
 				</WhoseSigns>
 			</>
 		) : (
-			`${untold ? "Last known: " : ""}Running`
+			`${untold ? "Last known: " : ""}Working`
 		),
 		stopping: untold
 			? "Stop asked for. Studio is not told whether it has stopped."

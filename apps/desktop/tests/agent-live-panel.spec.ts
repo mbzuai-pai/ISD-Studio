@@ -1,7 +1,7 @@
 // The agent panel as a service feeds it (`src/workspace/agent/useLiveSession.ts`): a person writes, answers and stops, and what
 // they see is what the service told. The service is pretended (`src/workspace/dev/serviceStandIn.ts`); all that is drawn, and all
 // that follows it, is what the window has.
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 import {
 	answer,
@@ -21,6 +21,7 @@ import {
 import { openShell } from "./shell-page";
 
 test.use({ baseURL: DEV });
+const slot = (page: Page, name: string) => page.locator(`[data-slot=${name}]`);
 
 test("a message is answered, and nothing is offered that the session cannot do", async ({
 	page,
@@ -44,6 +45,322 @@ test("a message is answered, and nothing is offered that the session cannot do",
 		// What the buttons said.
 		runs_with: { preset: "ask", model: "small" },
 	});
+});
+
+test("a job is shown with what it runs on, and its card says that it goes on without the agent", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job many");
+	await expect(card(page).getByRole("heading")).toHaveText(
+		"Codex asks to run a job",
+	);
+	// The sentence is Studio's, and in the block stands only what the agent gives.
+	const SENTENCE =
+		"Predict 480 sequences with 10M-Alpha (revision 1f0c2d94), on this computer's GPU.";
+	await expect(slot(page, "request-says")).toHaveText(SENTENCE);
+	const job = card(page).getByRole("group", { name: "Job" });
+	await expect(job).not.toContainText("Predict");
+	const lines = job.locator("span.block");
+	await expect(lines).toHaveCount(5);
+	await expect(lines.last()).toHaveText("… 477 more, not shown here …");
+	// Whoever comes to the heading hears the sentence too.
+	await expect(card(page).getByRole("heading")).toHaveAccessibleDescription(
+		SENTENCE,
+	);
+	// What outlasts the turn is said before anybody comes to an answer.
+	await expect(card(page).locator("dl")).toHaveText(
+		"Runsuntil it is done, even if you stop the agent",
+	);
+	await expect(
+		card(page).getByRole("button", { name: "Allow for this session" }),
+	).toHaveCount(0);
+	const once = card(page).getByRole("button", { name: "Allow once" });
+	await once.hover();
+	await expect(card(page)).toContainText(
+		"It starts once the jobs before it are done.",
+	);
+	await answer(page, "Allow once");
+	await expect(card(page)).toHaveCount(0);
+	const [, reply] = await asked(page);
+	expect(reply.route).toBe("replyToRequest");
+	expect(reply.rest[1]).toMatchObject({ option: "allow-once" });
+	await expect(turns(page)).toContainText("You allowed this once");
+	const record = slot(page, "answer-record");
+	await expect(record).toContainText("Predict 480 sequences");
+	// It opens to the same: the sentence, and apart from it what the job was given.
+	await record.getByRole("button").first().click();
+	await expect(record.locator("p").filter({ hasText: SENTENCE })).toBeVisible();
+	await expect(record.getByRole("group", { name: "Job" })).toHaveText(
+		/^workflow: rna_classification.*not shown here …$/s,
+	);
+});
+
+test("a Stop takes the question about a job away, and nobody is left to answer it", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job");
+	await expect(card(page)).toBeVisible();
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
+	await expect(card(page)).toHaveCount(0);
+	await expect(turns(page)).toContainText("Stopped by you");
+	// What its own tools do Studio knows.
+	await expect(turns(page)).not.toContainText("cannot tell");
+	// One that has come to its end leaves its question, and the next one's Stop is about that one.
+	await say(page, "Job");
+	await expect(card(page)).toBeVisible();
+	await does(page, (service) => service.finish());
+	await say(page, "Work");
+	await expect(turns(page)).toHaveCount(3);
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
+	await expect(turns(page).last()).toContainText("Stopped by you");
+	await expect(card(page)).toBeVisible();
+});
+
+test("to cancel another one's job is asked in one sentence", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job cancel");
+	await expect(card(page).getByRole("heading")).toHaveText(
+		"Codex asks to cancel a job",
+	);
+	await expect(slot(page, "request-says")).toHaveText(
+		"Cancel job 12, which another agent session submitted: train a probe on dataset 7 (120 records) with 10M-Alpha.",
+	);
+	await expect(card(page).getByRole("group", { name: "Job" })).toHaveCount(0);
+	await expect(card(page).locator("dl")).toHaveText(
+		/^Runningsince \d\d:\d\d(?: on .+)?\. What it has computed is lost\.$/,
+	);
+	// Whoever comes to the answer by its name hears what it costs: no words of its own say it.
+	await expect(
+		card(page).getByRole("button", { name: "Allow once" }),
+	).toHaveAccessibleDescription(/What it has computed is lost\.$/);
+	await expect(
+		card(page).getByRole("button", { name: /^Deny and stop/ }),
+	).not.toHaveAccessibleDescription(/computed/);
+	await answer(page, /^Deny and stop agent/);
+	await expect(turns(page)).toContainText("Stopped by you");
+	const record = slot(page, "answer-record");
+	await expect(record).toContainText("Cancel job 12");
+	await record.getByRole("button").first().click();
+	await expect(record).toContainText("train a probe on dataset 7");
+	// How far it was by then is no longer so.
+	await expect(record).not.toContainText("What it has computed");
+	await expect(record.getByRole("group", { name: "Job" })).toHaveCount(0);
+});
+
+test("a job's sentence with a character that is not seen shows it, and says so", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job odd");
+	await expect(slot(page, "request-says")).toContainText("10MU+200B-Alpha");
+	const warning = slot(page, "hidden-characters");
+	await expect(warning).toHaveText(
+		"Contains 1 hidden character, shown in a frame. It can make one name look like another.",
+	);
+	// Under the sentence, where nobody has to scroll to it, and what the sentence says the block does not say again.
+	const job = card(page).getByRole("group", { name: "Job" });
+	const bottom = async (of: Locator) => {
+		const box = await of.boundingBox();
+		return (box?.y ?? 0) + (box?.height ?? 0);
+	};
+	expect((await job.boundingBox())?.y).toBeGreaterThan(
+		(await bottom(warning)) + 7,
+	);
+	expect((await warning.boundingBox())?.y).toBeGreaterThanOrEqual(
+		await bottom(slot(page, "request-says")),
+	);
+	await expect(job).not.toContainText("10M");
+	// The record of the answer shows it as well.
+	await answer(page, "Allow once");
+	const record = slot(page, "answer-record");
+	await record.getByRole("button").first().click();
+	await expect(record.locator("p").first()).toContainText("10MU+200B-Alpha");
+});
+
+test("what Studio hid in a job's sentence is said on the card and in the record", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job secret");
+	await expect(slot(page, "request-says")).toContainText("10M-<secret>-Alpha");
+	await expect(slot(page, "hidden-parts")).toBeVisible();
+	await answer(page, "Allow once");
+	const record = slot(page, "answer-record");
+	await record.getByRole("button").first().click();
+	await expect(record.locator("[data-slot=hidden-parts]")).toBeVisible();
+});
+
+const opensLow = async (page: Page, words: string, height: number) => {
+	await open(page);
+	await say(page, words);
+	await expect(card(page)).toBeVisible();
+	await page.setViewportSize({ width: 640, height });
+	const shows = page.getByRole("button", { name: "Show", exact: true });
+	if (await shows.isVisible()) await shows.click();
+};
+for (const [words, height, lines] of [
+	["Job many", 400, 5],
+	["Job many", 342, 5],
+	["Job", 342, 4],
+] as const)
+	test(`in a window ${height} px high "${words}" is allowed when each of its lines has been in sight, and not before`, async ({
+		page,
+	}) => {
+		await opensLow(page, words, height);
+		const once = card(page).getByRole("button", { name: "Allow once" });
+		const says = slot(page, "request-says");
+		const part = card(page).getByRole("group", { name: "Job" });
+		const seen = new Set<string>();
+		/** The lines whose middle nothing lies over. */
+		const looks = async () => {
+			for (const all of [says.locator("p"), part.locator("span.block")])
+				for (const line of await all.all())
+					if (
+						await line.evaluate((el) => {
+							const { left, top, height } = el.getBoundingClientRect();
+							const on = document.elementFromPoint(left + 20, top + height / 2);
+							return el.contains(on);
+						})
+					)
+						seen.add((await line.textContent()) ?? "");
+		};
+		await page.waitForTimeout(1200);
+		await looks();
+		expect(seen.size).toBeLessThan(lines + 1);
+		while (seen.size < lines + 1) {
+			await once.click();
+			await expect(card(page)).toContainText(
+				/Not allowed yet: \d more lines? of the (request|job)\. (The next|It is|They are)/,
+			);
+			// What it says is there now is there.
+			const before = seen.size;
+			await looks();
+			expect(seen.size).toBeGreaterThan(before);
+			await page.waitForTimeout(1200);
+		}
+		await once.click();
+		await expect(card(page)).toHaveCount(0);
+		expect(await asked(page)).toHaveLength(2);
+	});
+
+test("a sentence that another text of its card lies over has not been in sight", async ({
+	page,
+}) => {
+	await open(page);
+	await page.addStyleTag({
+		content:
+			"[data-slot=request-command] { margin-top: -40px; position: relative }",
+	});
+	await say(page, "Job");
+	await page.waitForTimeout(1200);
+	const once = card(page).getByRole("button", { name: "Allow once" });
+	await once.click();
+	await expect(card(page)).toContainText(
+		"Not allowed yet: 1 more line of the request.",
+	);
+	await expect(card(page)).not.toContainText("shown now");
+	await page.addStyleTag({
+		content: "[data-slot=request-command] { margin-top: 0 }",
+	});
+	await page.waitForTimeout(1200);
+	await once.click();
+	await expect(card(page)).toHaveCount(0);
+});
+
+test("a line that is in sight and covered is waited for where it stands", async ({
+	page,
+}) => {
+	await opensLow(page, "Job many", 400);
+	const box = await slot(page, "request-says").boundingBox();
+	await page.evaluate((box) => {
+		const over = document.createElement("div");
+		over.id = "over";
+		over.style.cssText = `position:fixed;z-index:99;left:${box?.x}px;top:${box?.y}px;width:${box?.width}px;height:${box?.height}px`;
+		document.body.append(over);
+	}, box);
+	// It has been seen before: another width makes other lines of it.
+	await page.setViewportSize({ width: 660, height: 400 });
+	await page.waitForTimeout(1200);
+	const body = card(page).locator("[data-card-body]");
+	expect(await body.evaluate((at) => at.scrollTop)).toBe(0);
+	await card(page).getByRole("button", { name: "Allow once" }).click();
+	await expect(card(page)).toContainText(
+		/Not allowed yet: \d more lines? of the request/,
+	);
+	await expect(card(page)).not.toContainText("shown now");
+	expect(await body.evaluate((at) => at.scrollTop)).toBe(0);
+});
+
+test("in a window in which next to nothing has room the command has its line", async ({
+	page,
+}) => {
+	await opensLow(page, "Run make all", 370);
+	const once = card(page).getByRole("button", { name: "Allow once" });
+	await page.waitForTimeout(1200);
+	await once.click();
+	await expect(card(page)).toContainText(
+		"Not allowed yet: 1 more line of the command. It is shown now.",
+	);
+	await expect(slot(page, "request-command")).toContainText("make all");
+	await page.waitForTimeout(1200);
+	await once.click();
+	await expect(card(page)).toHaveCount(0);
+	expect(await asked(page)).toHaveLength(2);
+});
+
+test("a question about a job that outlasts its turn is not told of as something that Studio cannot tell", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Job");
+	await expect(card(page)).toBeVisible();
+	await does(page, (service) => service.finish());
+	await expect(turns(page)).toContainText("Done");
+	await expect(card(page)).toBeVisible();
+	await expect(turns(page)).not.toContainText("cannot tell");
+});
+
+test("no job is cancelled before all of the sentence that names it has been in sight", async ({
+	page,
+}) => {
+	const once = card(page).getByRole("button", { name: "Allow once" });
+	const opensIn = (height: number) => opensLow(page, "Job cancel", height);
+	/** It counts once the lines have stood there for a moment. */
+	const presses = async (says: RegExp) => {
+		await page.waitForTimeout(1200);
+		await once.click();
+		await expect(card(page)).toContainText(says);
+	};
+	await opensIn(256);
+	await presses(
+		/^.*Not allowed yet: there is no room to show the request here/s,
+	);
+	await presses(/Not allowed yet: there is no room/);
+	// With room for one of its two lines at first a press shows the other.
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await opensIn(370);
+	await presses(
+		/Not allowed yet: 1 more line of the request\. It is shown now\./,
+	);
+	expect(await asked(page)).toHaveLength(1);
+	await page.waitForTimeout(1200);
+	await once.click();
+	await expect(card(page)).toHaveCount(0);
+	expect(await asked(page)).toHaveLength(2);
+	// Whoever makes the window larger has both in sight, and is not told any more that one is missing.
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await opensIn(370);
+	await page.setViewportSize({ width: 360, height: 380 });
+	await presses(/Not allowed yet: \d more lines of the request\. The next/);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expect(card(page)).not.toContainText("Not allowed yet");
+	await page.waitForTimeout(1200);
+	await once.click();
+	await expect(card(page)).toHaveCount(0);
 });
 
 /** Runs a command in each of so many turns: only the first one's end is a card. */
@@ -1236,9 +1553,9 @@ test("of two requests it is the question on the screen that a message answers", 
 	await open(page);
 	await say(page, "Own Figure-2");
 	await expect(card(page)).toContainText("Figure-2");
-	// Studio's own question outlives the turn.
-	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
-	await expect(turns(page)).toContainText("Stopped by you");
+	// Studio's own question outlives a turn that has come to its end.
+	await does(page, (service) => service.finish());
+	await expect(turns(page)).toContainText("Done");
 	await say(page, "Whisper which colour");
 	await expect(turns(page)).toHaveCount(2);
 	await panel(page).getByRole("button", { name: "Next request" }).click();

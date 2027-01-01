@@ -290,7 +290,7 @@ test.describe("after an answer the pointer still rests where it pressed, and the
 		await live(page);
 		await answer(page, "Deny…").focus();
 		await page.keyboard.press("Enter");
-		await expect(card(page).getByLabel("Why (optional)")).toHaveValue(
+		await expect(card(page).getByLabel("Why", { exact: true })).toHaveValue(
 			"no network today",
 		);
 		// Whoever writes elsewhere goes on there.
@@ -736,7 +736,7 @@ test.describe("an answer counts from a second after the answers came into view, 
 		expect(await boxOf(answer(page, "Deny…"))).toEqual(at);
 		await expect(messageField(page)).toBeFocused();
 		await page.mouse.up();
-		await expect(card(page).getByLabel("Why (optional)")).toBeFocused();
+		await expect(card(page).getByLabel("Why", { exact: true })).toBeFocused();
 	});
 });
 
@@ -859,7 +859,7 @@ test.describe("the command is shown", () => {
 		page,
 	}) => {
 		await (
-			await openLow(page, { width: 480, height: 360, requests: "long" })
+			await openLow(page, { width: 480, height: 320, requests: "long" })
 		).click();
 		for (let press = 0; press < 3; press++) {
 			await live(page);
@@ -1825,6 +1825,8 @@ test.describe("what the card shows stands whole", () => {
 			{ facts: [{ value: "/tmp/<secret>", full: "" }] },
 			{ facts: [{ value: "/tmp/<secret>", agentSigns: 0 }] },
 			{ changes },
+			// In Studio's sentence about a job, and nowhere in what the agent gives with it.
+			{ says: "Predict with <secret>.", subject: "", agentSigns: {} },
 		]) {
 			expect(signs(more).any).toBe(true);
 			expect(signsSay(signs(more))).toContain("may be hiding");
@@ -2368,7 +2370,7 @@ test.describe("a reason that was written is never lost", () => {
 	const STOPS = "Stops the agent. What it did so far stays.";
 	const BACK = "Your reason comes back to the message box.";
 	const STAYS = "Your reason stays on the record.";
-	const why = (page: Page) => card(page).getByLabel("Why (optional)");
+	const why = (page: Page) => card(page).getByLabel("Why", { exact: true });
 	/** Deny… is pressed, a reason is written, and the four answers stand there again. */
 	const write = async (page: Page, text = REASON) => {
 		await live(page);
@@ -2526,7 +2528,7 @@ test.describe("over the answers there is one place for words, always there", () 
 		"Deny…": "The agent goes on without it. You can say why.",
 		"Deny and stop": "Stops the agent. What it did so far stays.",
 	};
-	const why = (page: Page) => card(page).getByLabel("Why (optional)");
+	const why = (page: Page) => card(page).getByLabel("Why", { exact: true });
 	const FIVE = [
 		[1360, 700],
 		[960, 640],
@@ -2702,9 +2704,7 @@ test.describe("over the answers there is one place for words, always there", () 
 			await fits((await records(page).count()) > 0 ? 0 : 1);
 			await live(page);
 			await answer(page, "Deny…").click();
-			await expect(under(page)).toHaveText(
-				"The agent goes on without it. What you write here goes with your answer.",
-			);
+			await expect(under(page)).toHaveText("The agent goes on without it.");
 			await fits();
 		});
 
@@ -2904,7 +2904,7 @@ test.describe("over the answers there is one place for words, always there", () 
 });
 
 test.describe("why it is denied", () => {
-	const why = (page: Page) => card(page).getByLabel("Why (optional)");
+	const why = (page: Page) => card(page).getByLabel("Why", { exact: true });
 
 	test("the field grows to three lines; Shift+Enter breaks the line and Enter denies", async ({
 		page,
@@ -3069,7 +3069,7 @@ test.describe("what is recorded is what was pressed", () => {
 		await live(page);
 		await answer(page, "Deny…").click();
 		await page.keyboard.type("nicht heute");
-		const why = card(page).getByLabel("Why (optional)");
+		const why = card(page).getByLabel("Why", { exact: true });
 		for (const how of [{ isComposing: true }, { keyCode: 229 }])
 			await why.evaluate((el, how) => {
 				el.dispatchEvent(
@@ -3133,7 +3133,9 @@ test.describe("what is recorded is what was pressed", () => {
 		await openShell(page, WIDE);
 		await live(page);
 		await answer(page, "Deny…").click();
-		await card(page).getByLabel("Why (optional)").fill("not\u00a0now\u202e");
+		await card(page)
+			.getByLabel("Why", { exact: true })
+			.fill("not\u00a0now\u202e");
 		await page.keyboard.press("Enter");
 		await expect(card(page)).toContainText(
 			/You denied this at .*: not.nowU\+202E/,
@@ -3147,7 +3149,7 @@ test.describe("what is recorded is what was pressed", () => {
 		await page.keyboard.type("no");
 		// Three presses in one moment of the page: no render lies between them.
 		await card(page)
-			.getByLabel("Why (optional)")
+			.getByLabel("Why", { exact: true })
 			.evaluate((el) => {
 				for (const type of Array(3).fill(["keydown", "keyup"]).flat())
 					el.dispatchEvent(

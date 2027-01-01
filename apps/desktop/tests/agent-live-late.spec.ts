@@ -567,16 +567,14 @@ test.describe("focus after an answer", () => {
 		await expect(field(page)).toBeFocused();
 	});
 
-	test("goes from one of Studio's own requests to the next after a stop, which ended none of them", async ({
+	test("goes from one of Studio's own requests to the next after their turn, whose end ended none of them", async ({
 		page,
 	}) => {
 		await open(page);
 		await say(page, "Own Figure-1 and Figure-2");
 		await expect(card(page)).toContainText("Figure-1");
-		await panel(page)
-			.getByRole("button", { name: "Stop", exact: true })
-			.click();
-		await expect(turns(page)).toContainText("Stopped");
+		await does(page, (service) => service.finish());
+		await expect(turns(page)).toContainText("Done");
 		const press = async () => {
 			const once = card(page).getByRole("button", { name: "Allow once" });
 			await expect(once).not.toHaveAttribute("aria-disabled");

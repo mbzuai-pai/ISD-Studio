@@ -460,6 +460,16 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 				notGiven: request.answered?.source,
 				notices: [...request.notices, data],
 			}));
+		// What came of an answer to what Studio itself asked.
+		case "command-not-applied":
+		case "nothing-to-cancel":
+		case "stop-failed":
+			return data.approval_id
+				? withRequest(now, data.approval_id, (request) => ({
+						...request,
+						notices: [...request.notices, data],
+					}))
+				: stands(now);
 		// What became of the reason for a denial, where the runtime's answer has no place for it.
 		case "reason-sent":
 		case "reason-not-delivered":

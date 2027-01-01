@@ -89,6 +89,17 @@ export type About =
 			before?: string;
 			facts: readonly { name: string; value: string }[];
 	  }
+	/**
+	 * So is this one: an agent asks to run a job, or to cancel one. The title says which, in a sentence; `given` is what the agent gives
+	 * with it. Of one that is to be cancelled it is known whether it waits or runs, and since when.
+	 */
+	| {
+			kind: "job";
+			does: "run" | "cancel";
+			given?: string;
+			state?: "queued" | "running";
+			started?: number;
+	  }
 	/** Any that this window does not know: it has its title, and what else it says as it says it. */
 	| { kind: "other"; says?: unknown };
 
@@ -225,7 +236,26 @@ export function aboutOf(
 		}
 		case "workspace": {
 			const { command, targets } = asked.detail as WorkspaceDetail;
-			const { name, op } = (command ?? {}) as Record<string, unknown>;
+			const asks = (command ?? {}) as Record<string, unknown>;
+			const { name, op } = asks;
+			const does = JOBS.get(op);
+			if (does) {
+				const { op: _, state, started_at, ...given } = asks;
+				const started = Date.parse(String(started_at));
+				const isKnown = state === "queued" || state === "running";
+				const all = {
+					...given,
+					...(!isKnown && { state }),
+					...(Number.isNaN(started) && { started_at }),
+				};
+				return {
+					kind: "job",
+					does,
+					given: givenToJob(asked.title, all, targets ?? []) || undefined,
+					...(isKnown && { state }),
+					...(!Number.isNaN(started) && { started }),
+				};
+			}
 			return {
 				kind: "workspace",
 				before: TAKES_AWAY[String(op ?? name)],
@@ -254,6 +284,121 @@ export function aboutOf(
 			// One of a later bridge: its kind is none of these.
 			return { kind: "other", says: request.asked.detail };
 	}
+}
+
+const JOBS = new Map<unknown, "run" | "cancel">([
+	["jobs.submit", "run"],
+	["jobs.cancel", "cancel"],
+]);
+/**
+ * What a job is given, and what the sentence over it does not say already: that one names what is run, how much of it and where, and
+ * what is read or cancelled by its kind and number.
+ */
+function givenToJob(
+	title: string,
+	args: Record<string, unknown>,
+	targets: readonly unknown[],
+) {
+	const { operation: _, parameters, ...more } = args;
+	// One after the other and not as one object: two of a name are two.
+	const given = [
+		...Object.entries((parameters as object | undefined) ?? {}),
+		...Object.entries(more),
+	];
+	const { job_ids: jobs } = { ...(parameters as { job_ids?: unknown } | null) };
+	const isSaidOf = ([name, value]: [string, unknown]) =>
+		Object.hasOwn(SAID, name) && title.includes(SAID[name](value));
+	const unsaid = targets.filter(
+		(one) => !isCut(one) && !isNamedIn(title, one) && !isJobOf(jobs, one),
+	);
+	const others = unsaid.length > 0 ? [...unsaid, ...targets.filter(isCut)] : [];
+	return [
+		...given.flatMap(([name, value]) =>
+			value === undefined || isSaidOf([name, value])
+				? []
+				: isSequences(value)
+					? []
+					: // Of many jobs the sentence says how many there are. Their numbers take a line, and not one each.
+						[
+							linesOf({
+								[name]: name === "job_ids" ? inALine(value) : value,
+							}),
+						],
+		),
+		...given.flatMap(([, value]) => (isSequences(value) ? rowsOf(value) : [])),
+		...(others.length > 0 ? [linesOf({ uses: others })] : []),
+	].join("\n");
+}
+const inALine = (value: unknown) =>
+	Array.isArray(value) && value.every((one) => typeof one !== "object")
+		? // The sentence counts each of them once.
+			[...new Set(value)].join(", ")
+		: value;
+/** How the sentence has what a job is given (`workspace/words.py`): that is not said again. */
+const SAID: Record<string, (value: unknown) => string> = {
+	model: (value) => `with ${value} (`,
+	sae: (value) => `of the ${value} dictionary`,
+	feature: (value) => `feature ${value} `,
+	dataset_id: (value) => `on dataset ${value} (`,
+	artifact_id: (value) => `in artifact ${value} to`,
+	job_ids: (value) =>
+		`of jobs ${Array.isArray(value) ? value.join(", ") : value}, on`,
+	// Left to Studio, it is what the sentence says.
+	device: (value) =>
+		`, on this computer's ${value === "auto" ? "" : value === "cpu" ? "CPU." : value === "mps" ? "GPU." : `GPU (${value}).`}`,
+};
+/** "dataset 7" in the title is isd://…/dataset/7, in whichever version it is pinned. */
+function isNamedIn(title: string, target: unknown) {
+	const [, kind, id] =
+		/^isd:\/\/[^/]+\/([a-z-]+)\/([^/?#]+)(?:\?[^#]*)?$/.exec(String(target)) ??
+		[];
+	return (
+		kind !== undefined &&
+		new RegExp(
+			`\\b${kind}s? (?:\\d+(?:,| and) )*${id.replace(/\W/g, "\\$&")}(?!\\w)`,
+		).test(title)
+	);
+}
+/** One of the jobs that are listed by their numbers. */
+const isJobOf = (jobs: unknown, target: unknown) => {
+	const [, id] = /\/job\/(\d+)$/.exec(String(target)) ?? [];
+	return Array.isArray(jobs) && jobs.some((one) => String(one) === id);
+};
+type Sequence = { id: string; sequence: string };
+/** Where the service has shortened a list, a line in it says by how many. */
+const CUT = /^… (\d+) more …$/;
+const isCut = (one: unknown) => typeof one === "string" && CUT.test(one);
+/** Somewhere in it a list is. */
+export const hasCut = (value: unknown): boolean =>
+	typeof value === "object" && value !== null
+		? Object.values(value).some(hasCut)
+		: isCut(value);
+const isSequences = (value: unknown): value is (Sequence | string)[] =>
+	Array.isArray(value) &&
+	value.some((one) => typeof one !== "string") &&
+	value.every((one) =>
+		typeof one === "string"
+			? CUT.test(one)
+			: typeof one?.id === "string" &&
+				typeof one.sequence === "string" &&
+				Object.keys(one).length === 2,
+	);
+/** So many are shown where the card has not got all of them: a longer piece of the list would pass for the whole. */
+const SOME = 3;
+/** What they are the sentence says. */
+function rowsOf(list: readonly (Sequence | string)[]) {
+	const all = list.filter((one) => typeof one !== "string");
+	const cut = list.reduce(
+		(n, one) => n + (typeof one === "string" ? Number(CUT.exec(one)?.[1]) : 0),
+		0,
+	);
+	const some = cut > 0 ? all.slice(0, SOME) : all;
+	return [
+		...some.map(({ id, sequence }) => linesOf({ [id]: sequence })),
+		...(cut > 0
+			? [`… ${all.length - some.length + cut} more, not shown here …`]
+			: []),
+	];
 }
 
 /** Of Studio's own commands those that take something away: "changes" would be too small a word for it. */
