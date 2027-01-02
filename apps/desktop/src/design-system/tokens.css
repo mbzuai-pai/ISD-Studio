@@ -169,6 +169,7 @@
 	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--found: #4a4020; /* the ground of what was found, and of the one where somebody is: --chalk stands on both */
 	--found-on: #7d6620;
+	--missing: #e8c547; /* what is no number, in a picture of numbers: no scale has it, and it is not dark where dark is high */
 	--danger: #f07a4f;
 	--danger-wash: #392926; /* the opaque ground of a danger badge: the words are 5.0:1 on it, wherever it stands */
 	--added: #28412f; /* the ground of a line that comes, and of one that goes: --chalk stands on both */
@@ -235,6 +236,7 @@
 	--warning: #855600;
 	--found: #ffe894;
 	--found-on: #ffc53d;
+	--missing: #f0b400;
 	--danger: #b0360f;
 	--danger-wash: #f7ebe7;
 	--added: #d7eddd;

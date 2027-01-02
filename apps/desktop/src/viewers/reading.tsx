@@ -106,7 +106,8 @@ export function Fails({
 	hint?: string;
 	tries: number;
 	why: string;
-	onAgain: () => void;
+	/** Nothing, where it would be refused again. */
+	onAgain?: () => void;
 }) {
 	return (
 		<div className="grid min-h-0 flex-1 content-center justify-items-center gap-3 overflow-y-auto p-6 text-center text-sm">
@@ -118,15 +119,17 @@ export function Fails({
 				{/* It can fail as fast as before: then the number shows that something was done. */}
 				{tries > 1 && <p className="text-quiet">Tried {tries} times</p>}
 			</div>
-			<Button
-				size="sm"
-				variant="secondary"
-				data-slot="again"
-				className="bg-ink-2 shadow-card"
-				onClick={onAgain}
-			>
-				Read it again
-			</Button>
+			{onAgain && (
+				<Button
+					size="sm"
+					variant="secondary"
+					data-slot="again"
+					className="bg-ink-2 shadow-card"
+					onClick={onAgain}
+				>
+					Read it again
+				</Button>
+			)}
 		</div>
 	);
 }
@@ -190,7 +193,8 @@ export function FilePane<Answer>({
 	name: string;
 	reading: Reading<Answer>;
 	tries: number;
-	onAgain: () => void;
+	/** Nothing, where it would be refused again. */
+	onAgain?: () => void;
 	/** What has to be known of the file, once it has been read. */
 	known: (answer: Answer) => string;
 	/** For who listens. */
@@ -222,7 +226,7 @@ export function FilePane<Answer>({
 	const readsAgain = () => {
 		if (place.current?.contains(document.activeElement))
 			place.current.focus({ preventScroll: true });
-		onAgain();
+		onAgain?.();
 	};
 	useLayoutEffect(() => {
 		if (state !== "reading" && document.activeElement === place.current)
@@ -244,7 +248,7 @@ export function FilePane<Answer>({
 					isRead={false}
 					tries={tries}
 					why={reading.why}
-					onAgain={readsAgain}
+					onAgain={onAgain && readsAgain}
 				/>
 			)}
 			{state === "read" && children(reading.answer, readsAgain)}
