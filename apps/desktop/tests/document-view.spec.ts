@@ -355,7 +355,8 @@ test("what scientists write in such files is there, and nothing of it is lost", 
 			const lines = paragraph.getBoundingClientRect().height / line;
 			return Math.abs(lines - Math.round(lines));
 		}),
-	).toBeLessThan(0.02);
+		// The letters of code stand a little higher on some systems: less than a pixel, where a sign that takes room takes five.
+	).toBeLessThan(0.08);
 	await sign.click();
 	const note = at.locator(".prose-note").first();
 	await expect(note).toBeFocused();
