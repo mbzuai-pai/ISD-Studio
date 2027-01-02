@@ -31,10 +31,13 @@ from isd_studio.structures_api import (
     as_content,
     found_in,
     in_turn,
+    of_the_version,
     read_unchanged,
 )
 from isd_studio.workspace import remembered, tablefiles
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.reads import history_of
+from isd_studio.workspace.snapshots import Kept
 from isd_workspace_protocol.tables import Table
 
 __all__ = ["tables_router"]
@@ -123,6 +126,7 @@ def _answer(
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(
@@ -140,7 +144,8 @@ def _answer(
             "Excel or Parquet. Save the sheet as CSV, or ask your agent to write the "
             "table as CSV, and open that file.",
         )
-    table, shown = read_unchanged(
+    read = partial(
+        read_unchanged,
         view,
         info.storage,
         info.path,
@@ -150,7 +155,15 @@ def _answer(
         partial(_read, files, suffix, page),
         tablefiles.TableError,
     )
-    common, notes = as_content(asked, artifact, info.content, table.content)
+
+    def version(
+        kept: Kept | None,
+    ) -> tuple[tuple[tablefiles.Index, dict[str, object]], str]:
+        made = read(kept=kept)
+        return made, made[0].content
+
+    (table, shown), content, stale = of_the_version(history, version)
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
     return answered(
         Table.model_validate(
             {

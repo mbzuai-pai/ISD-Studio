@@ -44,7 +44,9 @@ A file that is not read is listed without a pin: one larger than 256 MB, one who
 
 A listing without a pin says nothing of who made the file's content: what the log had of that stays. So a file that a command wrote while the folder did not answer is listed once more, without a pin, and keeps its maker. It also means that a file found with exactly that content afterwards, pinned too late or changed and changed back, is not listed with its pin.
 
-A content that the log already has for a path is not recorded again: from an earlier look, from an artifact registered there, or from the command that wrote it. A file that comes to rest before a command registers it is recorded by the watcher first. **Known:** where a command names a file in another letter case or Unicode form than the disk does, the watcher does not know them for one.
+A new content of a registered file is also copied to `.isd/snapshots/`, in the same read that hashes it, so that the earlier one can still be opened ([ADR 0024](../adr/0024-kept-versions-of-registered-files.md)). The copy is flushed and named after the revision is appended. Between its looks the watcher copies, for about 3 s at a time, what has a recorded version and no copy.
+
+A content that the log already has for a path is not recorded again: from an earlier look, from an artifact registered there, or from the command that wrote it. A file that comes to rest before a command registers it is recorded by the watcher first. A registration keeps the name that the disk has, also where the request spelt it in another letter case or Unicode form. **Known:** where another command names a file otherwise than the disk does, the watcher does not know them for one.
 
 ## What changed during an agent's turn
 

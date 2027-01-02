@@ -21,6 +21,12 @@ remembered for that, while the watcher runs.
 The watcher stops by itself, and says nothing, once its store is closed or may no longer be
 written.
 
+A new content of a registered file is copied to ``.isd/snapshots/`` as it is hashed
+(:mod:`~isd_studio.workspace.snapshots`, ADR 0024). The revision does not wait for the
+copy: it is flushed and named after it (:meth:`Watcher.name_copies`). Between looks, the
+thread also copies what has a recorded version and no copy, a little at a time
+(:meth:`Watcher.catch_up`).
+
 It also tells what changed over a stretch of time, such as an agent's turn
 (:meth:`Watcher.begin`; ADR 0021).
 """
@@ -32,13 +38,15 @@ import time
 from collections.abc import Callable, Collection
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future
+from contextlib import suppress
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Final
 
 from isd_studio.workspace.answering import Unanswered, folder_of
 from isd_studio.workspace.periods import Changes, Period, Times, times_of
-from isd_studio.workspace.reader import NoAnswer, Reader, Stopped
+from isd_studio.workspace.reader import NoAnswer, NotNow, Reader, Stopped
 from isd_studio.workspace.scanning import (
     HOLD_SECONDS,
     LONGEST_PAUSE_SECONDS,
@@ -49,7 +57,20 @@ from isd_studio.workspace.scanning import (
     pause_after,
     scan,
 )
+from isd_studio.workspace.snapshots import (
+    Copy,
+    Snapshots,
+    has_version,
+    kept_size,
+    make_room,
+    named,
+    owed,
+    present,
+    record,
+    settle,
+)
 from isd_studio.workspace.store import REVISION_REF_CAP, ProjectStore, StoreReadOnly
+from isd_studio.workspace.versions import file_contents
 from isd_workspace_protocol.refs import ParsedRef, RefError, Segment, format_ref
 
 __all__ = ["Watcher"]
@@ -83,11 +104,22 @@ class Watcher:
         keep_out: Collection[Path] = (),
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        kept: Snapshots | None = None,
+        jobs: Path | None = None,
     ) -> None:
         """``project`` is the project's UUID. ``keep_out`` are folders that are not watched
-        wherever they are, such as the Studio data directory."""
+        wherever they are, such as the Studio data directory. ``kept`` writes the copies of
+        earlier versions, and ``jobs`` is where this project's jobs write their outputs."""
         self._store = store
         self._project = project
+        self._kept = Snapshots(store.folder) if kept is None else kept
+        self._jobs = None if jobs is None else jobs.resolve()
+        self._backlog: list[tuple[str, str, str, int]] | None = None  # what to copy
+        self._readers: dict[Path, Reader] = {}  # of the backlog, under ``_lock``
+        # Copies of versions that a look recorded, not yet flushed: path, copy, revision.
+        self._unnamed: list[tuple[str, Copy, int]] = []  # under ``_lock``
+        self._naming = threading.Lock()  # one thread at a time flushes and names them
+        self._flusher = Reader(store.folder, clock=clock)
         self._clock = clock
         self._wall = wall
         self._stopping = threading.Event()
@@ -125,10 +157,17 @@ class Watcher:
         """Stop, and return once no look is under way: the store can then be closed."""
         self._stopping.set()
         self._reader.close()  # nothing waits for a file that is being read
+        self._flusher.close()  # or for a copy that is being flushed
+        self._close_readers()  # or copied
         if self._thread.ident is not None:
             self._thread.join()
         with self._turn:  # a caller's :meth:`look` that is under way ends
             pass
+        with self._naming:  # what is not named by now is copied when it next can be
+            with self._lock:
+                unnamed, self._unnamed = self._unnamed, []
+            for _, copy, _ in unnamed:
+                self._kept.discard(copy)
 
     @property
     def stopped(self) -> bool:
@@ -138,7 +177,8 @@ class Watcher:
         """Look now, and return once what had changed by now is recorded. What is still
         being written is waited for :data:`~isd_studio.workspace.scanning.HOLD_SECONDS`,
         to which the time of the looks and of reading what is recorded is added: large
-        files take seconds each. It is not for an event loop.
+        files take seconds each. It is not for an event loop. The copies of what it
+        records are named afterwards (:meth:`name_copies`).
 
         Returns whether the whole folder was listed now, and the paths whose changes
         were seen and could not be recorded in this time."""
@@ -202,7 +242,7 @@ class Watcher:
                 due, self._due = self._due, []
                 if not due:
                     self._finisher = None
-                    return
+                    break
             try:
                 seen = self.look()
             except Exception:  # a look catches its own; none may hang
@@ -211,6 +251,7 @@ class Watcher:
             for period, found in due:
                 if found.set_running_or_notify_cancel():  # else nobody waits any more
                     found.set_result(self._finished(period, *seen))
+        self.name_copies()  # after every turn has its answer
 
     def _finished(
         self, period: Period, whole: bool, unsettled: AbstractSet[str]
@@ -276,6 +317,91 @@ class Watcher:
         pause = 0.0
         while not self._stopping.wait(pause):
             pause = self._look_and_pace()
+            if self._listed_once:
+                self.catch_up()
+
+    # Copies that are owed -----------------------------------------------------------------
+
+    def catch_up(self) -> None:
+        """Name the copies that looks made (:meth:`name_copies`), then copy versions that
+        the log has and that have no copy (:func:`~.snapshots.owed`), for about
+        :data:`READ_SECONDS`; the rest at the next call. The first call removes what no
+        row names. It reads with processes of its own, so that no look and no turn waits
+        for it."""
+        self.name_copies()
+        self._flusher.tidy()
+        try:
+            if self._stopping.is_set() or self._store.read_only_reason is not None:
+                return
+            if self._backlog is None:
+                # Held so that nothing is named between the asking and the removing.
+                with self._kept.lock:
+                    with self._store.read() as db:
+                        names = named(db)
+                    self._kept.sweep(names)
+                with self._store.read() as db:
+                    self._backlog = owed(db, self._store.folder, self._project)
+                # Last: it writes, and a store that cannot be written is no reason
+                # to leave unfinished copies. ``owed`` takes ``copying`` anyway.
+                self._give_up_copying()
+            began = self._clock()
+            while self._backlog and not self._stopping.is_set():
+                one = self._backlog.pop(0)
+                try:
+                    self._copy_owed(*one)
+                except NotNow:  # no process is asked for a while: at a later call
+                    self._backlog.insert(0, one)
+                    break
+                if self._clock() - began >= READ_SECONDS:
+                    break
+        except (Stopped, StoreReadOnly):
+            pass
+        except Exception:
+            log.warning(
+                "%s: copying earlier versions failed", self._store.folder, exc_info=True
+            )
+        if not self._backlog:
+            self._close_readers()
+
+    def _copy_owed(self, storage: str, path: str, content: str, rev: int) -> None:
+        root, within = self._store.folder, path
+        if storage != "project":
+            file = Path(path)
+            if self._jobs is None or not file.is_relative_to(self._jobs):
+                outside = Copy(content, None, why_not="outside")
+                with self._store.writing_versions() as db:
+                    settle(db, storage, path, outside, rev)
+                return
+            root, within = self._jobs, file.relative_to(self._jobs).as_posix()
+        with self._lock:
+            if self._stopping.is_set():
+                raise Stopped
+            reader = self._readers.get(root)
+            if reader is None:
+                reader = self._readers[root] = Reader(root, clock=self._clock)
+        copy = None
+        try:
+            copy = self._kept.copy_of(reader, root, within, content)
+            copy = self._kept.flush(reader, copy)
+            with self._kept.lock:
+                copy = self._kept.put(copy)
+                with self._store.writing_versions() as db:
+                    settle(db, storage, path, copy, rev)
+                    gone = make_room(db, self._store.folder)
+                self._kept.remove_all(gone)
+        except NotNow:
+            raise
+        except NoAnswer:
+            return  # when the project is next opened
+        finally:
+            if copy is not None:
+                self._kept.discard(copy)
+
+    def _close_readers(self) -> None:
+        with self._lock:
+            readers, self._readers = list(self._readers.values()), {}
+        for reader in readers:
+            reader.close()
 
     def _look_and_pace(self) -> float:
         """One look, and the pause to make after it. It goes by what the look took without
@@ -343,9 +469,14 @@ class Watcher:
         out of ``due``, for a later look; once the folder does not answer at all, what
         changed is listed without a pin instead."""
         owed = dict(self._owed)  # kept only once the revision is in
-        changes = self._changes(due, again, owed)
-        if changes:
-            self._append(changes)
+        copies: dict[str, Copy] = {}  # of registered files, by path
+        try:
+            changes = self._changes(due, again, owed, copies)
+            revs = self._append(changes, copies) if changes else {}
+            self._queue(copies, revs)
+        finally:
+            for copy in copies.values():
+                self._kept.discard(copy)
         self._owed = owed
 
     def _changes(
@@ -353,29 +484,37 @@ class Watcher:
         due: dict[str, Stamp | None],
         again: dict[str, Stamp],
         owed: dict[str, Stamp],
+        copies: dict[str, Copy],
     ) -> list[tuple[str, str | None, str]]:
         """What the revision is to list: path, pin and reference. ``owed`` is brought up
-        to date."""
+        to date, and ``copies`` is given what came of copying each registered file."""
         batch = {**again, **due}
         with self._store.read() as db:
             recorded = self._recorded(db, batch)
+            registered = {
+                row[0]
+                for row in db.execute(
+                    "SELECT path FROM artifacts WHERE storage = 'project'"
+                )
+            }
         changes: list[tuple[str, str | None, str]] = []
 
         def size(path: str) -> tuple[int, str]:
             stamp = due[path]
             return 0 if stamp is None else stamp.size, path
 
-        # What has just changed, by name; then what is only to be pinned, the newest
-        # first, as the likeliest to be the person's and to be answered. Of those that
-        # the revision will name, the smallest is read first: a note does not wait
-        # behind large files.
-        named = sorted(due)
-        order = sorted(named[:REVISION_REF_CAP], key=size)
-        order += named[REVISION_REF_CAP:]
+        # What has just changed, registered files first and then by name, so that a
+        # burst of other files does not leave them unread; then what is only to be
+        # pinned, the newest first, as the likeliest to be the person's and to be
+        # answered. Of those that the revision will name, the smallest is read first: a
+        # note does not wait behind large files.
+        first = sorted(due, key=lambda one: (one not in registered, one))
+        order = sorted(first[:REVISION_REF_CAP], key=size)
+        order += first[REVISION_REF_CAP:]
         # Read even when the time for reading is up: or smaller files that keep changing
         # could leave a larger one unread for ever.
         longest = min(
-            named[:REVISION_REF_CAP],
+            first[:REVISION_REF_CAP],
             key=lambda one: (self._tracker.since(one), size(one)),
             default=None,
         )
@@ -404,7 +543,11 @@ class Watcher:
                     due.pop(path, None)
                     continue
                 try:
-                    version = self._reader.digest(path, stamp)
+                    if path in registered:  # hashed and copied in one read
+                        copies[path] = self._kept.copy(self._reader, path, stamp)
+                        version = copies[path].content
+                    else:
+                        version = self._reader.digest(path, stamp)
                     owed.pop(path, None)
                 except Stopped:
                     break  # what has been read is still recorded
@@ -420,6 +563,8 @@ class Watcher:
                     continue
                 except OSError:
                     owed.pop(path, None)  # it cannot be read: that it changed is known
+                    if path in registered:
+                        copies[path] = Copy(None, stamp.size, why_not="not_read")
             uri = self._uri(path, version)
             if uri is None or (version is None and listed):
                 continue
@@ -436,7 +581,12 @@ class Watcher:
         # Listed by name; past the cap stay those that were not read.
         return sorted(kept[:REVISION_REF_CAP]) + kept[REVISION_REF_CAP:]
 
-    def _append(self, changes: list[tuple[str, str | None, str]]) -> None:
+    def _append(
+        self, changes: list[tuple[str, str | None, str]], copies: dict[str, Copy]
+    ) -> dict[str, int]:
+        """Record what changed, and of each copied file what came of it; one whose copy
+        is still to be flushed is listed as ``copying``. Returns the revision of each
+        path that was recorded."""
         try:
             with self._store.transaction({"kind": "studio"}, _OPERATION) as tx:
                 # A command may have recorded some of it while the files were read.
@@ -448,48 +598,123 @@ class Watcher:
                 ]
                 if not new:
                     raise _NothingNew
+                rev = tx.pending_rev()
                 for path, version, uri in new:
                     # Without a pin nothing is said to be made: who made the content that
                     # the log has stays. But a file that was gone is there again.
                     made = version is not None or recorded.get(path) == _GONE
                     tx.changed(uri, path, made=("content",) if made else ())
+                    if path in copies and version != _GONE:
+                        copy = copies[path]
+                        if copy.why_not is None:
+                            copy = replace(copy, why_not="copying")
+                        record(tx.db, "project", path, copy, rev)
         except _NothingNew:
-            return
+            return {}
         with self._lock:
             for period in self._periods:
                 for path, _, uri in new:
                     period.record(path, uri)
+        return {path: rev for path, _, _ in new}
+
+    def _queue(self, copies: dict[str, Copy], revs: dict[str, int]) -> None:
+        """Take from ``copies`` those that are to be named: of what was just recorded, at
+        ``revs``, and of content that the log had already, such as of a file that was
+        touched, or that a command recorded while it was read."""
+        made = [path for path, copy in copies.items() if copy.why_not is None]
+        before = [path for path in made if path not in revs]
+        if before:
+            with self._store.read() as db:
+                recorded = file_contents(db, self._project, before)
+                for path in before:
+                    last, content = recorded.get(path), copies[path].content
+                    if last is None or content is None or last.content != content:
+                        continue
+                    size = kept_size(db, "project", path, content)
+                    if (
+                        size is None
+                        or not present(self._store.folder, content, size)
+                        or not has_version(db, "project", path, content)
+                    ):
+                        revs[path] = last.rev
+        with self._lock:
+            for path in made:
+                if path in revs:
+                    self._unnamed.append((path, copies.pop(path), revs[path]))
+
+    def name_copies(self) -> None:
+        """Flush the copies that looks wrote, put them in place and name them. No look and
+        no turn waits for it, but for one who asks: a drive can be slow to flush."""
+        with self._naming:
+            with self._lock:
+                waiting, self._unnamed = self._unnamed, []
+            flushed: list[tuple[str, Copy, int]] = []
+            try:
+                # NotNow: no process is asked for a while, so the rest at a later call.
+                with suppress(NotNow, Stopped):
+                    while waiting and not self._stopping.is_set():
+                        path, copy, rev = waiting[0]
+                        copy = self._kept.flush(self._flusher, copy)
+                        flushed.append((path, copy, rev))
+                        del waiting[0]
+                if flushed:
+                    self._name(flushed)
+            except StoreReadOnly:
+                pass
+            except Exception:
+                log.warning(
+                    "%s: naming the copies failed", self._store.folder, exc_info=True
+                )
+                with suppress(Exception):  # else at the next opening
+                    self._not_copying(
+                        [(path, copy.content) for path, copy, _ in flushed]
+                    )
+            finally:
+                for _, copy, _ in flushed:
+                    self._kept.discard(copy)
+                with self._lock:
+                    self._unnamed[:0] = waiting
+
+    def _give_up_copying(self) -> None:
+        """What an earlier watcher left ``copying``, closed or killed before it had named
+        it, is not being copied: say so, and :func:`~.snapshots.owed` tries it again."""
+        with self._naming:
+            with self._lock:
+                queued = {(path, copy.content) for path, copy, _ in self._unnamed}
+            with self._store.read() as db:
+                left = db.execute(
+                    "SELECT path, content FROM versions WHERE why_not = 'copying'"
+                ).fetchall()
+            self._not_copying([(p, c) for p, c in left if (p, c) not in queued])
+
+    def _not_copying(self, versions: list[tuple[str, str | None]]) -> None:
+        if not versions:
+            return
+        with self._store.writing_versions() as db:
+            db.executemany(
+                "UPDATE versions SET why_not = 'failed' "
+                "WHERE path = ? AND content = ? AND why_not = 'copying'",
+                versions,
+            )
+
+    def _name(self, flushed: list[tuple[str, Copy, int]]) -> None:
+        """Put copies in place and write the rows that name them, then make room."""
+        with self._kept.lock:
+            placed = [(path, self._kept.put(copy), rev) for path, copy, rev in flushed]
+            with self._store.writing_versions() as db:
+                for path, copy, rev in placed:
+                    settle(db, "project", path, copy, rev)
+                # Last, once all are named: room is not made from what is about to be.
+                gone = make_room(db, self._store.folder)
+            self._kept.remove_all(gone)
 
     def _recorded(
         self, db: sqlite3.Connection, paths: Collection[str]
     ) -> dict[str, str | None]:
         """The content of each path as the log last has it: what a watcher said of the
         path, or the hash of an artifact registered there, whichever is later."""
-        latest: dict[str, tuple[int, str | None]] = {}
-        wanted = set(paths)
-        for path in wanted:
-            uri = self._uri(path, None)
-            if uri is None:
-                continue
-            row = db.execute(
-                "SELECT rev, version FROM made "
-                "WHERE resource = ? AND aspect = 'content'",
-                (uri.removeprefix(f"isd://{self._project}/"),),
-            ).fetchone()
-            if row is not None:
-                latest[path] = (row[0], row[1])
-        artifacts = db.execute(
-            "SELECT a.path, a.hash, COALESCE(c.rev, d.rev, 0) FROM artifacts a "
-            "LEFT JOIN made c ON c.resource = 'artifact/' || a.id "
-            "AND c.aspect = 'content' "
-            "LEFT JOIN made d ON d.resource = 'artifact/' || a.id "
-            "AND d.aspect = 'details' "
-            "WHERE a.storage = 'project' AND a.hash IS NOT NULL ORDER BY a.id"
-        )
-        for path, content, rev in artifacts:
-            if path in wanted and (path not in latest or rev >= latest[path][0]):
-                latest[path] = (rev, content)
-        return {path: content for path, (_, content) in latest.items()}
+        found = file_contents(db, self._project, paths)
+        return {path: last.content for path, last in found.items()}
 
     def _uri(self, path: str, version: str | None) -> str | None:
         """A reference to a file of the project, or None for a name that no reference can

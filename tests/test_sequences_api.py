@@ -1057,7 +1057,7 @@ def test_a_file_that_changes_between_two_answers(lab: Lab) -> None:
     assert found.ref.uri != first.ref.uri
     assert (found.state, found.notes) == ("current", [CHANGED])
     old = read(lab, first.ref.uri, client=client)
-    assert (old.state, old.records) == ("gone", 2)
+    assert (old.state, old.records) == ("stale", 1)  # from Studio's copy
 
 
 @pytest.mark.parametrize(

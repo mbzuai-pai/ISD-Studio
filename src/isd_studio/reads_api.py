@@ -13,7 +13,11 @@ record, experiment, artifact, job or run itself.
 with one page of the datasets, experiments, artifacts or jobs, or, with ``dataset=<id>``,
 of the records of a dataset. ``experiment=<id>`` lists the artifacts of one experiment.
 
-All three only read: nothing migrates and nothing is written. The released app includes
+``GET /workspace/projects/{project}/versions?ref=<artifact reference>`` lists the versions
+that the artifact's file has had, and which of them Studio has a copy of (ADR 0024). It is
+closed to session tokens.
+
+All four only read: nothing migrates and nothing is written. The released app includes
 them only in a preview (``project_routes.py``).
 """
 
@@ -37,6 +41,7 @@ from isd_studio.workspace.reads import (
     mentioned,
     near_names,
     resolve,
+    versions_of,
 )
 from isd_studio.workspace.store import head
 from isd_studio.workspace.words import say
@@ -46,6 +51,7 @@ from isd_workspace_protocol.reads import (
     Resolution,
     Resolved,
     Resource,
+    VersionList,
 )
 from isd_workspace_protocol.refs import ResourceRef
 
@@ -79,7 +85,7 @@ def reads_router(
     reader: Callable[..., Reader],
     computations: Callable[[Project], Computations] | None = None,
 ) -> APIRouter:
-    """The three routes. ``reader`` is the dependency that says who reads, as
+    """The four routes. ``reader`` is the dependency that says who reads, as
     :func:`~isd_studio.changes_api.changes_router` takes it, and ``computations`` gives
     the jobs and runs of a project."""
     router = APIRouter(prefix="/workspace/projects/{project}")
@@ -132,6 +138,15 @@ def reads_router(
         ahead = _ready(asked)
         with view_of(projects, project, reading, computations, ahead) as view:
             found = get(view, asked.parsed())
+        if found is None:
+            raise HTTPException(404, say("target_not_there"))
+        return found
+
+    @router.get("/versions")
+    def versions(project: str, reading: Reading, ref: _Query) -> VersionList:
+        asked = asked_for(ref)
+        with view_of(projects, project, reading) as view:
+            found = versions_of(view, asked.parsed())
         if found is None:
             raise HTTPException(404, say("target_not_there"))
         return found

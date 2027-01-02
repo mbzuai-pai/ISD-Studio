@@ -29,10 +29,13 @@ from isd_studio.structures_api import (
     as_content,
     found_in,
     in_turn,
+    of_the_version,
     read_unchanged,
 )
 from isd_studio.workspace import remembered, textfiles
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.reads import View, history_of, located
+from isd_studio.workspace.snapshots import Kept
 from isd_studio.workspace.tablefiles import folded
 from isd_workspace_protocol.text import TextFile
 
@@ -95,6 +98,7 @@ def _answer(
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(
@@ -102,7 +106,8 @@ def _answer(
         )
     if info.path is None:  # outside the folder, and not this reader's to see
         raise HTTPException(404, MISSING)
-    index, shown = read_unchanged(
+    read = partial(
+        read_unchanged,
         view,
         info.storage,
         info.path,
@@ -112,7 +117,19 @@ def _answer(
         partial(_read, files, page, asked.parsed().version),
         textfiles.TextError,
     )
-    common, notes = as_content(asked, artifact, info.content, index.content)
+
+    def version(
+        kept: Kept | None,
+    ) -> tuple[tuple[textfiles.Index, dict[str, object]], str]:
+        made = read(kept=kept)
+        return made, made[0].content
+
+    # The file first: a log that has only grown is read on in from what is remembered.
+    (index, shown), content, stale = of_the_version(history, version, file_first=True)
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
+    # ``starts[-1]`` is the file's size; ``size`` is that of the text, without line ends.
+    if stale and _longer(view, info.storage, info.path, index.starts[-1]):
+        shown["more"] = True
     if "more" in shown and asked.parsed().version == index.content:
         common["state"] = "stale"  # an older version, whose lines are still there
     return answered(
@@ -130,6 +147,15 @@ def _answer(
         ),
         exclude_unset=True,  # a line that is not cut has no "cut"
     )
+
+
+def _longer(view: View, storage: str, path: str, size: int) -> bool:
+    """Whether the file has more bytes than ``size``."""
+    file = located(view, storage, path)
+    try:
+        return file is not None and file.stat().st_size > size
+    except OSError:
+        return False
 
 
 def _read(

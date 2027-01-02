@@ -192,8 +192,8 @@ def test_pins_and_a_file_that_changes(lab: Lab) -> None:
         "current",
     )
     assert answer["ref"]["uri"] == f"{ref}?v={sha256(new)}"
-    assert [state(sha256(png())), state(sha256(new))] == ["gone", "current"]
-    # The window says of a version that is gone that this is the file as it is now.
+    assert [state(sha256(png())), state(sha256(new))] == ["stale", "current"]
+    # The window says itself of an earlier version that it is one.
     assert ask(lab, f"{ref}?v={sha256(png())}").json()["notes"] == []
     assert ask(lab, f"{ref}?v={sha256(new)}").json()["notes"] == [CHANGED]
 

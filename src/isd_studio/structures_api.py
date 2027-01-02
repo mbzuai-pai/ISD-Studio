@@ -6,6 +6,10 @@ structure or model of the file of an artifact, and ``&of=<record reference>`` co
 with that record. A file that is only in the project's folder has no reference that Studio
 resolves yet, so it is not read.
 
+Where the reference pins an earlier version of the file of which Studio has a copy, the
+answer is of that copy, and ``stale`` (ADR 0024). The other routes that hand out a file's
+content do the same, with :func:`of_the_version`.
+
 It only reads, and the released app includes it only in a preview, as the other reads
 (``reads_api``). A file is read and parsed in a thread, with no snapshot of the project
 held, and no more than :data:`AT_ONCE` of them at a time: the others wait their turn.
@@ -29,10 +33,10 @@ from starlette.concurrency import run_in_threadpool
 
 from isd_studio.changes_api import Reader
 from isd_studio.reads_api import LONGEST_QUERY, asked_for, view_of
-from isd_studio.workspace import modelfiles, modelmap, structurefiles
+from isd_studio.workspace import modelfiles, modelmap, snapshots, structurefiles
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import Projects
-from isd_studio.workspace.reads import View, get, located
+from isd_studio.workspace.reads import History, View, get, history_of, located
 from isd_studio.workspace.registry import is_studio_database
 from isd_studio.workspace.remembered import Changed
 from isd_studio.workspace.words import say
@@ -57,10 +61,11 @@ __all__ = [
     "UnderWay",
     "answered",
     "as_content",
-    "as_read",
     "file_bytes",
     "found_in",
+    "hashed",
     "in_turn",
+    "of_the_version",
     "opened_file",
     "read_unchanged",
     "stopped_when_cancelled",
@@ -125,6 +130,7 @@ def _answer(
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
         record = None if against is None else found_in(view, against)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(422, "Send the reference of a structure file.")
@@ -146,11 +152,18 @@ def _answer(
     refusal = (
         f"The file is larger than {mib} MiB, the most that is read as a structure."
     )
-    data = file_bytes(
-        view, info.storage, info.path, longest, projects.data_dir, lambda _: refusal
+    read = partial(
+        file_bytes,
+        view,
+        info.storage,
+        info.path,
+        longest,
+        projects.data_dir,
+        lambda _: refusal,
     )
+    data, content, stale = of_the_version(history, lambda k: hashed(read(kept=k)))
 
-    common, notes = as_read(asked, artifact, info.content, data)
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
     common["record"] = None if record is None else record.ref
     common["record_state"] = None if record is None else record.state
     answer: SecondaryStructure | ModelStructure
@@ -227,27 +240,71 @@ def found_in(view: View, asked: ResourceRef) -> Resource:
     return found
 
 
-def as_read(
-    asked: ResourceRef, artifact: Resource, registered: str | None, data: bytes
-) -> tuple[dict[str, object], list[str]]:
-    """What every answer about the file of ``artifact`` begins with, now that ``data``
-    is read from it, and the notes so far. ``registered`` is the hash that it had."""
-    content = "sha256:" + hashlib.sha256(data).hexdigest()
-    return as_content(asked, artifact, registered, content)
+def hashed(data: bytes) -> tuple[bytes, str]:
+    """``data``, and the version it is."""
+    return data, "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def of_the_version(
+    history: History,
+    read: Callable[[snapshots.Kept | None], tuple[_Read, str]],
+    *,
+    file_first: bool = False,
+) -> tuple[_Read, str, bool]:
+    """What ``read`` makes of the version that a reference pins, the hash of the bytes
+    that it read, and whether they are of Studio's copy. ``read`` is given the copy to
+    read, or None for the file as it is.
+
+    The copy is read where the reference pins an older version than what Studio last
+    recorded, and where the file no longer holds what is pinned, as when it was written
+    while Studio was closed. Of what was last recorded, a file that is gone or cannot be
+    opened shows nothing (ADR 0003, section 1: ``missing``). With ``file_first``, the
+    file is tried first in any case. A copy that turns out lost or damaged is not served:
+    the answer is then as for a version that was not kept."""
+    kept = history.kept
+    if kept is None:
+        return (*read(None), False)
+    older = kept.content != history.latest
+    if older and not file_first:
+        with contextlib.suppress(snapshots.Lost):
+            return (*read(kept), True)
+        return (*read(None), False)
+    try:
+        made, content = read(None)
+    except HTTPException as refused:
+        if not older and refused.status_code == 404:
+            raise
+        try:
+            return (*read(kept), True)
+        except snapshots.Lost:
+            raise refused from None
+    if content != kept.content:
+        with contextlib.suppress(snapshots.Lost):
+            return (*read(kept), True)
+    return made, content, False
 
 
 def as_content(
-    asked: ResourceRef, artifact: Resource, registered: str | None, content: str
+    asked: ResourceRef,
+    artifact: Resource,
+    registered: str | None,
+    content: str,
+    stale: bool = False,
 ) -> tuple[dict[str, object], list[str]]:
-    """:func:`as_read`, for a file of which the hash of the bytes is known."""
+    """What every answer about the file of ``artifact`` begins with, now that ``content``
+    was read, and the notes so far. ``registered`` is the hash that it had, and ``stale``
+    says that an earlier version was read from Studio's copy."""
     # A content pin is of what was read, and not of what was registered.
     pin = asked.parsed().version
     state = artifact.state
     if pin is not None and pin.startswith("sha256:"):
         state = "current" if pin == content else "gone"
+    if stale:
+        state = "stale"
     notes = []
-    # Of a version that is gone, the window says itself that this is the file as it is now.
-    if state != "gone" and registered not in (None, content):
+    # Of a version that is gone, and of an earlier one that is shown, the window says
+    # itself what it shows.
+    if state not in ("gone", "stale") and registered not in (None, content):
         notes.append("The file has changed since it was added to the project.")
     read = ResourceRef(
         uri=str(artifact.ref.parsed().pinned(content)), label=artifact.ref.label
@@ -270,11 +327,12 @@ def file_bytes(
     too_large: Callable[[int], str],
     keep_out: Callable[[Path], None] | None = None,
     linked: str = _ADD_A_COPY,
+    kept: snapshots.Kept | None = None,
 ) -> bytes:
     """The file that :func:`opened_file` opens, or its first ``longest`` bytes and one
     more where it grew while it was read, which its reader refuses."""
     with opened_file(
-        view, storage, path, longest, data_dir, too_large, keep_out, linked
+        view, storage, path, longest, data_dir, too_large, keep_out, linked, kept
     ) as (fd, _):
         try:
             with open(fd, "rb", closefd=False) as stream:
@@ -293,8 +351,11 @@ def opened_file(
     too_large: Callable[[int], str],
     keep_out: Callable[[Path], None] | None = None,
     linked: str = _ADD_A_COPY,
+    kept: snapshots.Kept | None = None,
 ) -> Iterator[tuple[int, os.stat_result]]:
-    """A descriptor of the file of an artifact, to read it with, and what was opened.
+    """A descriptor of the file of an artifact, to read it with, and what was opened. With
+    ``kept``, of Studio's copy of an earlier version of it (:func:`snapshots.opened`,
+    which raises :class:`~isd_studio.workspace.snapshots.Lost`).
     ``too_large`` words the refusal of a file of more than ``longest`` bytes, from its
     size. The file can be exchanged for a link at any moment, so it is opened once, what
     was opened is checked, and that is what is read. ``keep_out`` refuses more files, by
@@ -303,6 +364,12 @@ def opened_file(
 
     Closing any descriptor of a file drops the locks that this process holds on it,
     SQLite's and the owner's included, so what may be such a file is refused unopened."""
+    if kept is not None:
+        with snapshots.opened(view.folder, kept.content, kept.size) as copy:
+            if copy[1].st_size > longest:
+                raise HTTPException(422, too_large(copy[1].st_size))
+            yield copy
+        return
     descriptor = None
     try:
         try:
@@ -347,12 +414,15 @@ def read_unchanged(
     too_large: Callable[[int], str],
     read: Callable[[int, os.stat_result], _Read],
     refused: type[ValueError],
+    kept: snapshots.Kept | None = None,
 ) -> _Read:
     """What ``read`` makes of the file that :func:`opened_file` opens, from the start again
     where it says that the file :class:`~isd_studio.workspace.remembered.Changed`. What
     it raises of ``refused`` is a sentence for the person."""
     for _ in range(_TRIES):
-        with opened_file(view, storage, path, longest, data_dir, too_large) as opened:
+        with opened_file(
+            view, storage, path, longest, data_dir, too_large, kept=kept
+        ) as opened:
             try:
                 return read(*opened)
             except Changed:

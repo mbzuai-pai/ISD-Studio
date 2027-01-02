@@ -42,6 +42,7 @@ from isd_workspace_protocol.jobs import (
 )
 from isd_workspace_protocol.reads import (
     ArtifactInfo,
+    ArtifactVersion,
     Attribution,
     DatasetInfo,
     ExperimentInfo,
@@ -61,6 +62,7 @@ from isd_workspace_protocol.reads import (
     Resource,
     ResourceMark,
     SelectionInfo,
+    VersionList,
 )
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.revisions import Changes, Revision
@@ -142,6 +144,8 @@ MODELS: tuple[type[BaseModel], ...] = (
     ListedJob,
     ListedSelection,
     Listing,
+    ArtifactVersion,
+    VersionList,
     ListedFile,
     FoundFile,
     FileList,

@@ -207,12 +207,42 @@ export type ArtifactInfo = {
 	 * not given.
 	 */
 	path: string | null;
-	/** `sha256:` of the file's bytes as Studio last recorded them. */
+	/**
+	 * `sha256:` of the file's bytes as Studio last recorded them: at the artifact's
+	 * registration, or by the watcher since.
+	 */
 	content: string | null;
 	created: string | null;
 	/** Of its name and kind. */
 	made_by: Attribution | null;
 	content_made_by: Attribution | null;
+};
+
+/** One version that an artifact's file has had. */
+export type ArtifactVersion = {
+	/** `sha256:` of its bytes; null for a change that Studio did not read. */
+	content: string | null;
+	/**
+	 * The artifact pinned at `content`, which the reads of its content open while
+	 * `kept`; null with `content`.
+	 */
+	ref: ResourceRef | null;
+	/** In bytes, where Studio knows it. */
+	size: number | null;
+	/** When the revision that recorded it was made. */
+	time: string;
+	/**
+	 * Who made that revision. For a version that a file had when it was added to the
+	 * project, that is who added it, not who wrote the file; for a change that Studio's
+	 * watcher saw, `unknown`.
+	 */
+	recorded_by: Attribution | null;
+	/** Whether Studio has its bytes. */
+	kept: boolean;
+	/** Null where `kept`. */
+	why_not: "too_large" | "no_room" | "changed" | "not_read" | "outside" | "copying" | "failed" | "dropped" | "lost" | null;
+	/** The sentence for the person that says why not; null where `kept`. */
+	note: string | null;
 };
 
 /**
@@ -1373,6 +1403,18 @@ export type TrainRequest = {
 	learning_rate?: number;
 	hidden_size?: number;
 	name?: string;
+};
+
+/** `GET /workspace/projects/{project}/versions`: the versions of one artifact. */
+export type VersionList = {
+	lineage: string;
+	rev: number;
+	/** The artifact, at its latest. */
+	ref: ResourceRef;
+	/** Newest first. */
+	versions: ArtifactVersion[];
+	/** How many older ones are not listed. */
+	more?: number;
 };
 
 /** The person's selection, or a frozen copy of it. */

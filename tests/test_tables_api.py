@@ -161,7 +161,7 @@ def test_pins_and_a_file_that_changes(lab: Lab) -> None:
     found = answer(lab, ref)
     assert (found.notes, found.rows_in_file, found.state) == ([CHANGED], 3, "current")
     assert found.ref.uri == f"{ref}?v={sha256(new)}"
-    assert [state(sha256(SCORES)), state(sha256(new))] == ["gone", "current"]
+    assert [state(sha256(SCORES)), state(sha256(new))] == ["stale", "current"]
 
 
 def test_pages(lab: Lab) -> None:

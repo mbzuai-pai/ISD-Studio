@@ -34,7 +34,7 @@ from test_workspace_changes_api import until
 from isd_studio import structures_api, text_api
 from isd_studio.changes_api import Reader
 from isd_studio.text_api import text_router
-from isd_studio.workspace import reads, remembered, textfiles
+from isd_studio.workspace import reads, remembered, snapshots, textfiles
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.registry import DATABASE
@@ -54,6 +54,12 @@ CP1252 = (
 SEQUENCES = "Colour codes and other terminal sequences are left out."
 OVERWRITTEN = "Where a line was written over (CR), only its last state is shown."
 MICRO, MU = "\u00b5", "\u03bc"
+
+
+@pytest.fixture
+def no_copies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No file is copied, so an earlier version is not there to be shown."""
+    monkeypatch.setattr(snapshots, "FILE_CAP", 0)
 
 
 def client_of(lab: Lab, actor: Actor = PERSON) -> TestClient:
@@ -167,7 +173,7 @@ def test_pins_and_a_file_that_changes(lab: Lab) -> None:
         "current",
     )
     assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
-    assert [state(sha256(LOG)), state(sha256(new))] == ["gone", "current"]
+    assert [state(sha256(LOG)), state(sha256(new))] == ["stale", "current"]
 
 
 # What counts as text, and its letters ------------------------------------------------
@@ -1181,6 +1187,7 @@ def test_the_places_before_the_lines_that_are_named(
     assert told(found) == (lines, times, before, 19)
 
 
+@pytest.mark.usefixtures("no_copies")
 @pytest.mark.parametrize(
     ("first", "asked", "piece"),
     [
@@ -1793,6 +1800,7 @@ def test_the_state_of_a_file_that_grew_while_it_was_read(
     assert (found["lines_in_file"], found["state"], found["more"]) == (1, state, True)
 
 
+@pytest.mark.usefixtures("no_copies")
 @pytest.mark.parametrize(
     "query", [{"limit": 1}, {"find": "error", "limit": 1}], ids=["page", "search"]
 )
@@ -1817,6 +1825,7 @@ def test_a_run_that_is_started_again_over_its_log_has_another_version(
     assert "more" not in found
 
 
+@pytest.mark.usefixtures("no_copies")
 @pytest.mark.parametrize("query", [{}, {"find": "9"}], ids=["page", "search"])
 def test_a_version_of_a_file_that_was_changed_is_not_read_on(
     lab: Lab, query: dict[str, Any]
@@ -1832,6 +1841,7 @@ def test_a_version_of_a_file_that_was_changed_is_not_read_on(
     assert "more" not in found
 
 
+@pytest.mark.usefixtures("no_copies")
 @pytest.mark.parametrize("new", [b"8\n9\n", b"8\n"], ids=["as long", "shorter"])
 def test_a_version_of_a_file_that_is_no_longer_has_gone(lab: Lab, new: bytes) -> None:
     ref, file = lab.add("run.log", b"1\n2\n")

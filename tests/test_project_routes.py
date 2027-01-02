@@ -21,6 +21,7 @@ from test_service_secret import call as send
 from test_workspace_preview import own_folders, previews, projects_folder  # noqa: F401
 
 from isd_studio import preview, project_routes, runtime
+from isd_studio.client import StudioClient
 from isd_studio.policy.state import SettingsStore
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.ids import new_ulid
@@ -50,6 +51,7 @@ ADDED = {
     "/workspace/projects/{project}/structure",
     "/workspace/projects/{project}/table",
     "/workspace/projects/{project}/text",
+    "/workspace/projects/{project}/versions",
 }
 
 
@@ -150,6 +152,31 @@ def revoked_elsewhere(data: Path, uuid: str, session: str) -> None:
     """As another service on the same data folder ends a session."""
     store = SettingsStore(Registry(data))
     store.change(uuid, lambda draft: draft.revoke(session))
+
+
+@pytest.mark.parametrize("by", ["the window", "the SDK"])
+def test_no_copy_is_kept_of_a_chosen_file(
+    by: str, desktop: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both send a file's text, which Studio cannot tell from a pasted table, and the
+    columns that were not chosen must not lie where agents read (ADR 0024)."""
+    chosen = tmp_path / "elsewhere" / "cohort.csv"
+    chosen.parent.mkdir()
+    chosen.write_text("id,sequence,patient\nr1,GGGAAACCC,somebody\n", encoding="utf-8")
+    with window() as studio:
+        number, _ = studio.project()
+        if by == "the window":  # pages/Projects.tsx: the file's name and its text
+            body = {"filename": chosen.name, "text": chosen.read_text("utf-8")}
+            done = studio.person("POST", f"/workspace/projects/{number}/datasets", body)
+        else:
+            sdk = StudioClient()
+            monkeypatch.setattr(sdk, "_object", studio.person)
+            done = sdk.import_dataset(number, chosen)
+        assert done["record_count"] == 1
+        folder = Path(runtime.app.state.sessions.registry.entry(number).folder)
+    held = [file for file in folder.rglob("*") if file.is_file()]
+    assert any(file.parent.name == "data" for file in held)  # the chosen columns
+    assert [file.name for file in held if b"somebody" in file.read_bytes()] == []
 
 
 # There and gone ----------------------------------------------------------------------

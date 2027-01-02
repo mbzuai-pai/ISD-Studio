@@ -113,6 +113,7 @@ from isd_studio.workspace.registry import (
     UnknownProject,
     same_folder,
 )
+from isd_studio.workspace.snapshots import Snapshots, job_outputs
 from isd_studio.workspace.store import (
     STORE_FILE,
     NeedsMigration,
@@ -577,6 +578,9 @@ class Project:
         self.entry = entry
         self.info = info
         self.store = store
+        self.kept = Snapshots(entry.folder)
+        """What writes the copies of earlier versions in ``.isd/snapshots/``; one for
+        all who write, which its lock needs."""
         self.lock = lock
         """The folder's lock, when this process owns the project."""
         self.identity = identity
@@ -651,7 +655,13 @@ class Project:
     def watch(self, data_dir: Path) -> None:
         """Start the watcher of a project this process owns. It leaves the Studio data
         directory alone, wherever that is."""
-        self.watcher = Watcher(self.store, self.uuid, keep_out=(data_dir,))
+        self.watcher = Watcher(
+            self.store,
+            self.uuid,
+            keep_out=(data_dir,),
+            kept=self.kept,
+            jobs=job_outputs(data_dir, self.project_id),
+        )
         self.watcher.start()
 
     def close(self) -> None:

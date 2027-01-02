@@ -25,16 +25,22 @@ that from the request's credential (ADR 0003, section 3): ``person`` for the des
   recorded the path only. The ``path`` this API returns is absolute, as it was.
 * A dataset also gets ``data/<id>-<name>.csv`` in the project folder (``datafiles.py``),
   which the revision of its import lists with the dataset, pinned at its content.
+* A file of the project that becomes an artifact, or is imported by its path, and what a
+  job writes are copied to ``.isd/snapshots/`` (``snapshots.py``, ADR 0024). A copy that
+  cannot be made never fails the write. Text that an import sends is not copied.
 """
 
 import errno
+import hashlib
 import logging
 import os
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TextIO, TypeVar
 
 from isd_studio import probe_files
 from isd_studio.workspace.datafiles import (
@@ -54,6 +60,8 @@ from isd_studio.workspace.projects import (
     ready_projects_folder,
 )
 from isd_studio.workspace.registry import UnknownProject, is_studio_database
+from isd_studio.workspace.snapshots import Copy, Lost, job_outputs, make_room
+from isd_studio.workspace.snapshots import record as record_version
 from isd_studio.workspace.store import JOBS_FINISH, Aspect, StoreReadOnly, timestamp
 from isd_studio.workspace.v1 import (
     NotFound,
@@ -275,25 +283,54 @@ class Content:
         file, source = dataset_input(path, filename, text)
         project = self._open(project_id)
         self._writable(project)
+        # A file of the project that is named by its path is copied first and the records
+        # are read from the copy, so that what is kept is what was imported. Nothing else
+        # is copied: the columns that were not imported are not to be readable from the
+        # folder. That goes for sent text too, since the window and the SDK send a chosen
+        # file so, from wherever it lies.
+        if text is not None:
+            data = text.encode("utf-8", "surrogatepass")
+            digest = "sha256:" + hashlib.sha256(data).hexdigest()
+            original = Copy(digest, len(data), why_not="outside")
+        elif (found := _storage(project, file))[0] == "project":
+            original = project.kept.copy_once(project.folder, found[1], None)
+        else:
+            seen = _signature(file)
+            original = Copy(None, None if seen is None else seen[0], why_not="outside")
         try:
-            with open_input(file, text) as stream:
-                records = _collected(
-                    parse_records(
-                        stream,
-                        source,
-                        file.suffix.lower(),
-                        id_column,
-                        sequence_column,
-                        target_column,
-                        group_column,
-                        split_column,
-                    ),
-                    source,
-                )
-        except (OSError, UnicodeError) as exc:
-            raise ValueError(f"{source}: {exc}") from exc
-        if not records:
-            raise ValueError(f"{source}: no sequence records")
+            return self._imported(
+                project,
+                file,
+                source,
+                text,
+                original,
+                actor,
+                (id_column, sequence_column, target_column, group_column, split_column),
+            )
+        finally:
+            project.kept.discard(original)
+
+    def _imported(
+        self,
+        project: Project,
+        file: Path,
+        source: str,
+        text: str | None,
+        original: Copy,
+        actor: Actor,
+        columns: tuple[str, str, str | None, str | None, str | None],
+    ) -> dict[str, object]:
+        if text is not None:
+            records = _read_records(file, None, text, source, columns)
+        else:
+            try:
+                with project.kept.reading(original) as descriptor:
+                    records = _read_records(file, descriptor, None, source, columns)
+            except Lost:
+                # ``.isd/`` was written meanwhile: what is there is not what was hashed.
+                project.kept.discard(original)
+                original = replace(original, staged=None, why_not="failed")
+                records = _read_records(file, None, None, source, columns)
         version = fingerprint(records)
         # The CSV is written and flushed before the transaction, which holds the store for
         # as long as it lasts; inside it the file only gets its name, which is one rename.
@@ -301,45 +338,53 @@ class Content:
         published: Path | None = None
         try:
             copy = hash_file(staged)  # read before the store is held
-            with project.store.transaction(_written(actor), "datasets.import") as tx:
-                key = tx.db.execute(
-                    "INSERT INTO datasets(name, source, version, file, created) "
-                    "VALUES (?, ?, ?, '', ?)",
-                    (file.name, source, version, timestamp()),
-                ).lastrowid
-                assert key is not None
-                stored = dataset_file(key, file.name)
-                tx.db.execute(
-                    "UPDATE datasets SET file = ? WHERE id = ?", (stored, key)
-                )
-                tx.db.executemany(
-                    "INSERT INTO records(dataset_id, position, id, sequence, target, "
-                    '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    (
+            with project.kept.lock:
+                original = project.kept.put(original)
+                with project.store.transaction(
+                    _written(actor), "datasets.import"
+                ) as tx:
+                    key = tx.db.execute(
+                        "INSERT INTO datasets(name, source, version, file, created) "
+                        "VALUES (?, ?, ?, '', ?)",
+                        (file.name, source, version, timestamp()),
+                    ).lastrowid
+                    assert key is not None
+                    stored = dataset_file(key, file.name)
+                    tx.db.execute(
+                        "UPDATE datasets SET file = ? WHERE id = ?", (stored, key)
+                    )
+                    tx.db.executemany(
+                        "INSERT INTO records(dataset_id, position, id, sequence, target, "
+                        '"group", split) VALUES (?, ?, ?, ?, ?, ?, ?)',
                         (
-                            key,
-                            position,
-                            row["id"],
-                            row["sequence"],
-                            row["target"],
-                            row["group"],
-                            row["split"],
-                        )
-                        for position, row in enumerate(records, 1)
-                    ),
-                )
-                os.replace(staged, project.folder / stored)
-                published = project.folder / stored
-                tx.changed(
-                    f"isd://{project.uuid}/dataset/{key}?v={version}",
-                    file.name,
-                    made=("content", "label"),
-                )
-                # The copy is pinned too, as all that Studio stores is (ADR 0003), so
-                # that it is known to be what a command wrote.
-                written = (Segment("file", stored),)
-                pinned = format_ref(ParsedRef(project.uuid, written, copy))
-                tx.changed(pinned, stored, made=("content",))
+                            (
+                                key,
+                                position,
+                                row["id"],
+                                row["sequence"],
+                                row["target"],
+                                row["group"],
+                                row["split"],
+                            )
+                            for position, row in enumerate(records, 1)
+                        ),
+                    )
+                    os.replace(staged, project.folder / stored)
+                    published = project.folder / stored
+                    tx.changed(
+                        f"isd://{project.uuid}/dataset/{key}?v={version}",
+                        file.name,
+                        made=("content", "label"),
+                    )
+                    # The copy is pinned too, as all that Studio stores is (ADR 0003), so
+                    # that it is known to be what a command wrote.
+                    written = (Segment("file", stored),)
+                    pinned = format_ref(ParsedRef(project.uuid, written, copy))
+                    tx.changed(pinned, stored, made=("content",))
+                    rev = tx.pending_rev()
+                    record_version(tx.db, "import", f"dataset/{key}", original, rev)
+                    gone = make_room(tx.db, project.folder)
+                    tx.after(partial(project.kept.remove_all, gone))
         except BaseException:
             staged.unlink(missing_ok=True)
             if published is not None:
@@ -421,6 +466,41 @@ class Content:
         # only if it changed in between.
         data_dir = self.projects.data_dir
         prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
+        # Copied before the store is held too.
+        with project.kept.readers() as read:
+            copies = [_copied(project, item, data_dir, read) for item in prepared]
+        try:
+            with project.kept.lock:
+                copies = [None if c is None else project.kept.put(c) for c in copies]
+                return self._saved(
+                    project,
+                    dataset_id,
+                    name,
+                    artifacts,
+                    list(zip(prepared, copies, strict=True)),
+                    actor,
+                    op,
+                    made,
+                )
+        finally:
+            for copy in copies:
+                if copy is not None:
+                    project.kept.discard(copy)
+
+    def _saved(
+        self,
+        project: Project,
+        dataset_id: int,
+        name: str,
+        artifacts: Sequence[tuple[str, str, Path]],
+        found: Sequence[tuple["_Prepared", Copy | None]],
+        actor: Actor,
+        op: str,
+        made: tuple[Aspect, ...],
+    ) -> tuple[int, list[int]]:
+        """:meth:`save_experiment` in its one transaction, with the lock of the copies
+        held."""
+        project_id = project.project_id
         with project.store.transaction(_written(actor), op) as tx:
             _require_dataset(tx.db, project_id, dataset_id)
             job = JOB.get()
@@ -440,7 +520,8 @@ class Content:
                 made=tuple(a for a in made if a != "content"),
             )
             ids = []
-            for (title, kind, _), item in zip(artifacts, prepared, strict=True):
+            rev = tx.pending_rev()
+            for (title, kind, _), (item, copy) in zip(artifacts, found, strict=True):
                 _, storage, stored, digest = item.settled()
                 artifact = tx.db.execute(
                     "INSERT INTO artifacts(experiment_id, name, kind, path, storage, "
@@ -464,6 +545,12 @@ class Content:
                     title,
                     made=made,
                 )
+                if digest is not None:
+                    if copy is None or copy.content != digest:  # written meanwhile
+                        copy = Copy(digest, None, why_not="changed")
+                    record_version(tx.db, storage, stored, copy, rev)
+            gone = make_room(tx.db, project.folder)
+            tx.after(partial(project.kept.remove_all, gone))
         return key, ids
 
     def artifact(self, project_id: int, artifact_id: int) -> dict[str, object]:
@@ -512,6 +599,36 @@ def _written(actor: Actor) -> dict[str, Any]:
     return actor.model_dump(exclude_none=True)
 
 
+def _read_records(
+    file: Path,
+    descriptor: int | None,
+    text: str | None,
+    source: str,
+    columns: tuple[str, str, str | None, str | None, str | None],
+) -> list[Record]:
+    """The records of an import: of ``text``, else of the checked copy that ``descriptor``
+    reads, else of ``file``."""
+
+    def taken(stream: TextIO) -> list[Record]:
+        rows = parse_records(stream, source, file.suffix.lower(), *columns)
+        return _collected(rows, source)
+
+    try:
+        if descriptor is None:
+            with open_input(file, text) as stream:
+                records = taken(stream)
+        else:  # as ``open_input`` reads a file
+            with open(
+                descriptor, encoding="utf-8-sig", newline="", closefd=False
+            ) as stream:
+                records = taken(stream)
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"{source}: {exc}") from exc
+    if not records:
+        raise ValueError(f"{source}: no sequence records")
+    return records
+
+
 def _collected(rows: Any, source: str) -> list[Record]:
     """The records of a parse, with a second record of one ID refused as version 1.0 did."""
     seen: set[str] = set()
@@ -551,9 +668,38 @@ def _storage(project: Project, file: Path) -> tuple[str, str]:
         relative = file.relative_to(project.folder)
     except ValueError:
         return "external", str(file)
-    if not relative.parts or relative.parts[0] == ISD_FOLDER:
+    parts = _as_the_disk_spells(project.folder, relative.parts)
+    if not parts or parts[0] == ISD_FOLDER:
         return "external", str(file)
-    return "project", "/".join(relative.parts)
+    return "project", "/".join(parts)
+
+
+def _as_the_disk_spells(folder: Path, names: tuple[str, ...]) -> tuple[str, ...]:
+    """``names``, under ``folder``, as the folders there have them. A disk that ignores
+    case, or how an accented letter is composed, opens a file under another spelling too,
+    and the watcher knows it by the disk's."""
+    at, found = folder, []
+    for name in names:
+        try:
+            with os.scandir(at) as entries:
+                there = [entry.name for entry in entries]
+            if name not in there:
+                asked = os.lstat(at / name)
+                name = next(
+                    one
+                    for one in there
+                    if _folded(one) == _folded(name)
+                    and os.path.samestat(os.lstat(at / one), asked)
+                )
+        except (OSError, StopIteration):
+            return names
+        found.append(name)
+        at /= name
+    return tuple(found)
+
+
+def _folded(name: str) -> str:
+    return unicodedata.normalize("NFD", name).casefold()
 
 
 @dataclass
@@ -598,6 +744,26 @@ def _prepare(project: Project, given: Path, data_dir: Path) -> _Prepared:
         return _Prepared(file, None, storage, stored)
     seen = _signature(file)  # before the hash: a change while it is read is a change
     return _Prepared(file, None, storage, stored, _hash_or_none(file), seen)
+
+
+def _copied(
+    project: Project,
+    item: _Prepared,
+    data_dir: Path,
+    read: Callable[[Path, str, str | None], Copy],
+) -> Copy | None:
+    """A copy of an artifact's file, waiting to be put in place; None where there is no
+    file that was hashed. A file outside the project is copied only where a job wrote it,
+    in its folder of job outputs (ADR 0024)."""
+    if item.failure is not None or item.digest is None or item.seen is None:
+        return None
+    root, within = project.folder, item.stored
+    if item.storage != "project":
+        jobs = job_outputs(data_dir, project.project_id).resolve()
+        if not item.file.is_relative_to(jobs):
+            return Copy(item.digest, item.seen[0], why_not="outside")
+        root, within = jobs, item.file.relative_to(jobs).as_posix()
+    return read(root, within, item.digest)
 
 
 def _signature(file: Path) -> tuple[int, int] | None:

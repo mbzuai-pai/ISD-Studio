@@ -1777,7 +1777,7 @@ def test_a_file_is_hashed_and_summed_once(
     assert (len(hashed), len(indexed), len(summed_up)) == (2, 2, 2)
     assert new.ref.uri != first.ref.uri
     assert new.notes == [CHANGED]
-    assert read(lab, str(first.ref.uri), client=client).state == "gone"
+    assert read(lab, str(first.ref.uri), client=client).state == "stale"
 
 
 def test_a_packed_member_is_unpacked_as_far_as_it_is_needed(

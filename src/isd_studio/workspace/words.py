@@ -586,6 +586,18 @@ SENTENCES: Final[dict[str, str]] = {
     "first. Nothing was changed.",
     "tabs_not_closed": "{count} tabs you opened are not closed, and the limit is {cap}; "
     "close some first. Nothing was changed.",
+    # Why there is no copy of an earlier version of a file (ADR 0024)
+    "kept_too_large": "The file was larger than 256 MiB, the most that Studio copies.",
+    "kept_no_room": "The disk was nearly full, so Studio made no copy.",
+    "kept_changed": "The file changed before Studio could copy this version.",
+    "kept_not_read": "Studio did not read the file, so it made no copy. It may have a "
+    "second name on this disk (a hard link), or not be stored on this computer.",
+    "kept_outside": "The file is outside the project's folder, and Studio keeps no copy "
+    "of such a file.",
+    "kept_copying": "Studio is still copying this version.",
+    "kept_failed": "Studio could not write the copy in the project's folder.",
+    "kept_dropped": "Studio removed the copy to make room for newer versions.",
+    "kept_lost": "The copy is missing or damaged.",
 }
 
 TO_ALLOW: Final[dict[str, str | None]] = {

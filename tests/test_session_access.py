@@ -532,6 +532,7 @@ CLOSED = frozenset(
         ("GET", "/workspace/projects/{project}/structure"),
         ("GET", "/workspace/projects/{project}/table"),
         ("GET", "/workspace/projects/{project}/text"),
+        ("GET", "/workspace/projects/{project}/versions"),
         ("GET", "/atlas"),
         ("GET", "/atlas/features"),
         ("POST", "/bench/metrics"),
