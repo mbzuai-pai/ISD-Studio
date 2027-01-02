@@ -140,9 +140,9 @@ _RANGE: Final = re.compile(
 _LONGEST_RANGE: Final = 64
 _OPENS: Final = {b")": b"(", b"]": b"[", b"}": b"{"}
 _ENSEMBLE: Final = re.compile(
-    rb"[ \t]*+frequency of mfe structure in ensemble [ -~\t]*+"
+    rb"[ \t]*+(?:frequency of mfe structure in|free energy of) ensemble [ -~\t]*+"
 )
-"""The last line of ``RNAfold -p``."""
+"""The last line of ``RNAfold -p``, and of ``-p0``."""
 _BLANK: Final = re.compile(rb"[ \t]")
 _COMMENTS: Final = re.compile(rb"\n;[^\n]*+")
 _NUMBERS: Final = re.compile(rb"\n[ \t]*+[0-9][ \t0-9]*+")
@@ -475,6 +475,8 @@ def _line_under(line: bytes, at: int, last: _Line, bracketed: bool) -> _Line | N
     kind = _kind(sign, line)
     if kind is None or kind == _WORDS and not bracketed:
         return None
+    if kind == _DOTS and bare is not line:  # an energy: a structure, and no gaps
+        kind = _PURE
     if len(sign) > LONGEST_STRUCTURE:
         return None
     counts = _counts(text)
@@ -824,7 +826,7 @@ class _Scan:
                 lines.append(last := under)
             # without a line of brackets alone they can only be one structure
             if not last.pure and (
-                last.signs > LONGEST_STRUCTURE or looked > _MOST_BRACKET_LINES
+                last.signs > LONGEST_STRUCTURE or len(lines) > _MOST_BRACKET_LINES
             ):
                 return None
         found = _under(list(reversed(lines)), self.length, self.gaps)

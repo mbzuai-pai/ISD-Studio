@@ -92,7 +92,11 @@ def kind(signs: bytes) -> str | None:
 
 def brackets_of(lines: list[tuple[bytes, bytes]]) -> tuple[int, str] | None:
     """From which line on the lines are brackets, and how they fit."""
-    kinds = [kind(signs) for _, signs in lines]
+    kinds = [
+        # an energy says that a line of dots is a structure, whatever the letters
+        "bracket" if kind(signs) == "dots" and signs != letters else kind(signs)
+        for letters, signs in lines
+    ]
     count = len(lines)
     start = count
     while start and kinds[start - 1]:
@@ -862,6 +866,9 @@ def test_what_is_more_than_a_structure_may_be_is_letters(
     data = b">a\nAAAA\n.\n.\n.\n.\n>b\nAAA\n.\n.\n.\n"
     index = sequencefiles.index(io.BytesIO(data), len(data))
     assert list(index.lengths) == [8, 3]
+    data = b">a\r\nAAA\r\n.\r\n.\r\n.\r\n"  # what ends a line there is no line
+    index = sequencefiles.index(io.BytesIO(data), len(data))
+    assert list(index.lengths) == [3]
 
 
 # Files as people have them ----------------------------------------------------------
@@ -895,6 +902,11 @@ def test_what_rnafold_writes_with_its_options() -> None:
         b" frequency of mfe structure in ensemble 0.836; ensemble diversity 0.60  \n"
     )
     of_mea = b">b\nGGGAAACCCAU\n(((...))).. (-1.20)\n(((...))).. {-1.20 MEA=8.50}\n"
+    of_p0 = (
+        b">d\nGGGAAACCCAU\n(((...))).. ( -1.20)\n"
+        b" free energy of ensemble =  -1.31 kcal/mol\n"
+    )
+    assert seen(of_p0)[1] == [("GGGAAACCCAU", "(((...)))..")]
     unpaired = b">c\nAAAAAA\n...... (  0.00)\n...... [  0.00]\n"
     index, found = seen(of_p + of_mea + unpaired)
     assert found == [("GGGAAACCCAU", "(((...)))..")] * 2 + [("AAAAAA", "......")]
@@ -1215,6 +1227,23 @@ def test_what_rnaalifold_writes_with_its_options() -> None:
     index, found = seen(data)
     assert found == [("GGCC_UUCG_GGCCU", "((((.....))))..")]
     assert index.letters == "rna"  # a “_” of the consensus is a gap, and no letter
+
+
+@pytest.mark.parametrize("gap", [b"-", b"."])
+def test_dots_with_an_energy_under_gaps_are_a_structure(gap: bytes) -> None:
+    letters = b"GG" + gap + b"AAACC"
+    data = b">a\n" + letters + b"\n........ (  0.00)\n>b\nGGGGAAACCCC\n"
+    index, found = seen(data)
+    assert found == [(letters.decode(), "........"), ("GGGGAAACCCC", None)]
+    assert (index.letters, list(index.lengths), index.notes) == ("dna", [8, 11], [])
+    # the first of two, as of RNAsubopt
+    index, found = seen(b">a\n" + letters + b"\n........   0.00\n((....))  -1.00\n")
+    assert found == [(letters.decode(), "........")]
+    assert "more than one structure" in index.notes[0]
+    # of another length it is left out, as any line of brackets is
+    index, found = seen(b">a\n" + letters + b"\n....... (  0.00)\n")
+    assert found == [(letters.decode(), None)]
+    assert "not as long as its letters" in index.notes[0]
 
 
 @pytest.mark.parametrize("numbers", [b"   -500    100", b"  -5.00   1.00", b" 0 0 "])
