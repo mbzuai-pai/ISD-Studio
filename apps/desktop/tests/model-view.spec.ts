@@ -801,7 +801,8 @@ test("each part of the file can be hidden and shown again, but for the last copy
 	await expect(table(page)).toHaveAttribute("aria-rowcount", `${72 + 1 + 1}`);
 	await shows(page, "Table", "Ribbon");
 	// What is asked for is shown again.
-	await model(page).focus();
+	// The view takes the focus a moment after the menu has gone, and would take it from "Go to".
+	await expect(model(page)).toBeFocused();
 	await page.keyboard.press("g");
 	await page.keyboard.type("A:110");
 	await page.keyboard.press("Enter");
@@ -2308,7 +2309,8 @@ test("the one copy that the person is on has the line of the selection, and the 
 			all.push(await tick.evaluate((one) => getComputedStyle(one).color));
 		}
 		await shows(page, "Table", "Ribbon");
-		await model(page).focus();
+		// The view takes the focus a moment after the menu has gone, and would take it from "Go to".
+		await expect(model(page)).toBeFocused();
 		return all;
 	};
 	await goes("A:130-135");

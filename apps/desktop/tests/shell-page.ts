@@ -19,10 +19,14 @@ export const routeModule = (
 ) => {
 	const asked = changed.get(page) ?? new Map<string, boolean>();
 	changed.set(page, asked.set(path, false));
-	return page.route(`**/${path}*`, (route) => {
-		asked.set(path, true);
-		return handler(route);
-	});
+	return Promise.all([
+		// A bundle has no module of its own: a page opened there would run unchanged and say nothing, so it is not let open.
+		page.route(`${DEV}/**`, (route) => route.abort("blockedbyclient")),
+		page.route(`**/${path}*`, (route) => {
+			asked.set(path, true);
+			return handler(route);
+		}),
+	]);
 };
 
 export type Hosted = "sidebar" | "inspector" | "dock" | "agent";

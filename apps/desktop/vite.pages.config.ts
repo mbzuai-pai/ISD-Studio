@@ -4,7 +4,7 @@
 // it (playwright.config.ts), and nothing of it is shipped.
 import { cpSync } from "node:fs";
 import { defineConfig, mergeConfig } from "vite";
-import app from "./vite.config";
+import app from "./vite.config.ts";
 
 const OUT = "dist-pages";
 
