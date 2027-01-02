@@ -1,7 +1,7 @@
 // The figure viewer on its development page (docs/design/design-system.md, section 6, "Viewers").
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { DEV } from "./components-page";
+import { DEV, MODULES } from "./components-page";
 
 // The figure, 2400 by 1600 pixels, is shown at a quarter of its size: 600 by 400 in a pane of 632 by 432, 16 from each side.
 test.use({ baseURL: DEV, viewport: { width: 664, height: 508 } });
@@ -1256,7 +1256,7 @@ test.describe("copied", () => {
 	test("it is drawn at the size that the figure has, whatever the browser takes for it", async ({
 		page,
 	}) => {
-		await opens(page);
+		await page.goto(`${MODULES}/?figure`);
 		const corner = await page.evaluate(async () => {
 			const on = new OffscreenCanvas(10, 10);
 			const draws = on.getContext("2d");
@@ -1454,7 +1454,7 @@ test.describe("read from its file", () => {
 	test("the size that a drawing has of its own is left as it is, in any encoding", async ({
 		page,
 	}) => {
-		await opens(page);
+		await page.goto(`${MODULES}/?figure`);
 		const sides = (head: string, encoding?: "latin1" | "utf16") =>
 			page.evaluate(
 				async ([head, encoding]) => {
@@ -1579,7 +1579,7 @@ test.describe("read from its file", () => {
 	test("its pixels are those that Studio counted, whatever the browser does", async ({
 		page,
 	}) => {
-		await opens(page);
+		await page.goto(`${MODULES}/?figure`);
 		const size = await page.evaluate(async () => {
 			const { pictureOf } = await import(
 				`${"/src/viewers/figure"}/FigureFile.tsx`

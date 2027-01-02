@@ -623,8 +623,17 @@ test("nor is it said of one that was closed from its row before it was read here
 	await say(page, "And at 25 °C?");
 	await expect(turns(page)).toHaveCount(before + 1);
 	await expect(line(page)).toBeEmpty();
-	// Though it has only begun.
+	// Though it has only begun: the panel shows a message before the service has it, and then there would be nothing to end.
+	await expect
+		.poll(() =>
+			page.evaluate((id) => window.shellDev?.sessions.of(id).got.at(-1), id),
+		)
+		.toBe("And at 25 °C?");
 	await page.evaluate((id) => window.shellDev?.sessions.of(id).end(), id);
+	// The window has heard of it: until then nothing could say so.
+	await expect(
+		rows(page).getByRole("button", { description: /Closed/ }),
+	).toHaveCount(1);
 	await head(page).click();
 	await expect(entry(page, "Close session")).toHaveCount(0);
 	await expect(line(page)).toBeEmpty();

@@ -316,6 +316,8 @@ test.describe("rows", () => {
 		expect(await trace(page, "standInAction")).toBeTruthy();
 		// The right button opened the menu and not the resource.
 		expect(await trace(page, "opened")).toBeUndefined();
+		// Focus comes back a moment after the menu has gone, and would take it from the next one.
+		await expect(row(page, "Resource 3, 3D")).toBeFocused();
 		await row(page, "Resource 4, 28 nt").focus();
 		await page.keyboard.press("Tab");
 		await page.keyboard.press("Enter");

@@ -801,7 +801,8 @@ test("each part of the file can be hidden and shown again, but for the last copy
 	await expect(table(page)).toHaveAttribute("aria-rowcount", `${72 + 1 + 1}`);
 	await shows(page, "Table", "Ribbon");
 	// What is asked for is shown again.
-	await model(page).focus();
+	// The view takes the focus a moment after the menu has gone, and would take it from "Go to".
+	await expect(model(page)).toBeFocused();
 	await page.keyboard.press("g");
 	await page.keyboard.type("A:110");
 	await page.keyboard.press("Enter");
@@ -2308,20 +2309,22 @@ test("the one copy that the person is on has the line of the selection, and the 
 			all.push(await tick.evaluate((one) => getComputedStyle(one).color));
 		}
 		await shows(page, "Table", "Ribbon");
-		await model(page).focus();
+		// The view takes the focus a moment after the menu has gone, and would take it from "Go to".
+		await expect(model(page)).toBeFocused();
 		return all;
 	};
 	await goes("A:130-135");
+	// The picture can come a little after the words that stand on it.
+	await expect.poll(async () => (await lines("C35"))[0]).toBeGreaterThan(30);
 	const [a, b] = await lines("C35");
-	expect(a).toBeGreaterThan(30);
 	expect(b).toBeLessThan(a / 5);
 	const inA = await heavy("C35");
 	expect(new Set(inA).size).toBe(2);
 	const ticksInA = await ticks();
 	expect(new Set(ticksInA).size).toBe(2);
 	await goes("B:130-135");
+	await expect.poll(async () => (await lines("C35"))[1]).toBeGreaterThan(30);
 	const [c, d] = await lines("C35");
-	expect(d).toBeGreaterThan(30);
 	expect(c).toBeLessThan(d / 5);
 	expect(await heavy("C35")).toEqual([...inA].reverse());
 	expect(await ticks()).toEqual([...ticksInA].reverse());

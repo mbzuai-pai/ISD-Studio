@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { installFixture } from "../src/fixture/runtime";
-import { DEV } from "./components-page";
+import { MODULES } from "./components-page";
 
 // The window's client of the agent (src/agent-bridge/client.ts) against a stand-in for the
 // shell. What the shell does with each operation is tested in src-tauri/src/agent.rs and
@@ -27,7 +27,7 @@ async function open(page: Page, rejection: unknown = null) {
 				: Promise.reject(rejection);
 		};
 	}, rejection);
-	await page.goto(`${DEV}/`);
+	await page.goto(`${MODULES}/`);
 }
 
 test("each function asks the shell for its own operation, by name and IDs", async ({

@@ -1,10 +1,33 @@
 // What the workspace shell's tests share: the development-only frame at /?shell (it is not in the production build, so these
-// tests run against the development server that playwright.config.ts starts), and the five windows of
+// tests run against the bundle of such pages that playwright.config.ts serves), and the five windows of
 // docs/design/design-system.md, section 4.
-import { expect, type Locator, type Page } from "@playwright/test";
-import { DEV } from "./components-page";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { DEV, MODULES } from "./components-page";
 
 export { DEV };
+
+/** The modules that a test has changed, each with whether its page has asked for it. */
+const changed = new WeakMap<Page, Map<string, boolean>>();
+/**
+ * Another module in place of one of the application's, before the page is opened: only the development server sends each by itself, so
+ * `openShell` opens it there, and fails where the page never asked for it.
+ */
+export const routeModule = (
+	page: Page,
+	path: string,
+	handler: (route: Route) => Promise<void>,
+) => {
+	const asked = changed.get(page) ?? new Map<string, boolean>();
+	changed.set(page, asked.set(path, false));
+	return Promise.all([
+		// A bundle has no module of its own: a page opened there would run unchanged and say nothing, so it is not let open.
+		page.route(`${DEV}/**`, (route) => route.abort("blockedbyclient")),
+		page.route(`**/${path}*`, (route) => {
+			asked.set(path, true);
+			return handler(route);
+		}),
+	]);
+};
 
 export type Hosted = "sidebar" | "inspector" | "dock" | "agent";
 
@@ -160,8 +183,11 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (refers) query.set("refers", refers);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
-	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
+	const at = changed.has(page) ? MODULES : "";
+	await page.goto(`${at}/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
+	for (const [path, isAsked] of changed.get(page) ?? [])
+		expect(isAsked, `the page asked for ${path}`).toBe(true);
 	// The canvas, or the agent panel where a layout from before shows that one below 868 px.
 	await expect(
 		page

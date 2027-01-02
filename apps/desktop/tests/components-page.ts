@@ -1,5 +1,5 @@
 // What the component tests share: the development-only gallery at /?components (it is not in the production build, so
-// these tests run against the development server that playwright.config.ts starts), and the measuring of colour on the
+// these tests run against the bundle of such pages that playwright.config.ts serves), and the measuring of colour on the
 // rendered page.
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
@@ -9,8 +9,10 @@ import {
 	type Rgb,
 } from "../src/design-system/colour";
 
-/** The development server of playwright.config.ts: the address must match the config's, which starts the server and never reuses one. */
+/** Where playwright.config.ts serves the development-only pages: the addresses must match the config's, which starts the servers and never reuses one. */
 export const DEV = "http://127.0.0.1:5175";
+/** And the development server, for what loads a module by itself. */
+export const MODULES = "http://127.0.0.1:5176";
 
 export const themes = [
 	{ theme: "dark", name: "Dark theme" },

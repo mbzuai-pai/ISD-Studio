@@ -1242,9 +1242,9 @@ test("two answers that both came back are given to neither question unasked", as
 	await page.waitForTimeout(1200);
 	await does(page, (service) => service.takesNoAnswer(300));
 	await say(page, "A stem");
-	// On a slow machine both can be back at once.
+	// On a slow machine both can be back at once, and then it is the other question that is asked again.
 	await expect(field(page)).toHaveValue("Blue\nA stem");
-	await expect(card(page)).toContainText("Which shape?");
+	await expect(card(page)).toContainText(/Which (?:shape|colour)\?/);
 	await field(page).press("Enter");
 	await expect(composer(page)).toContainText(
 		"Not sent: the agent asks a question.",

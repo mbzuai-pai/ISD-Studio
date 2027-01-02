@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installFixture } from "../src/fixture/runtime";
-import { DEV } from "./components-page";
+import { MODULES } from "./components-page";
 
 // The window's side of the shell's stream relay (src/stream.ts), against the fixture's
 // stand-in for the shell. The relay itself is tested in src-tauri/src/stream.rs.
@@ -9,7 +9,7 @@ test("a stream's events reach whoever opened it, until it is closed", async ({
 	page,
 }) => {
 	await page.addInitScript(installFixture, {});
-	await page.goto(`${DEV}/`);
+	await page.goto(`${MODULES}/`);
 	const heard = await page.evaluate(async (path) => {
 		const { openStream } = (await import(
 			/* @vite-ignore */ path

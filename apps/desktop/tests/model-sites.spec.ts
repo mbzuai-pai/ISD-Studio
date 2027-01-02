@@ -11,7 +11,7 @@ import { boundOf } from "../src/viewers/model/dev/made";
 import { mean, residuesOf, type Vec } from "../src/viewers/model/model";
 import { middleOf, stacksOf } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
-import { DEV } from "./components-page";
+import { DEV, MODULES } from "./components-page";
 
 test.use({ baseURL: DEV, viewport: { width: 1200, height: 812 } });
 // GitHub's machine has no graphics card: there each picture of the model takes its processor a good part of a second.
@@ -694,24 +694,31 @@ test("the name that was pressed stays under the pointer", async ({ page }) => {
 		}
 });
 
-test("a distance goes with its line, also where two of them have the same length", async ({
-	page,
-}) => {
-	const errors: string[] = [];
-	page.on("console", (one) => {
-		if (one.type() === "error") errors.push(one.text());
+test.describe("in development", () => {
+	// Two of one key are an error of React's, which only says so where it is not built as it ships.
+	test.use({ baseURL: MODULES });
+	test("a distance goes with its line, also where two of them have the same length", async ({
+		page,
+	}) => {
+		const errors: string[] = [];
+		page.on("console", (one) => {
+			if (one.type() === "error") errors.push(one.text());
+		});
+		await opens(page);
+		// In both copies it is the same.
+		await goesTo(page, "20, 45");
+		await expect(lengths(page)).toHaveText(["62.1 Å", "62.1 Å"]);
+		await goesTo(page, "BNZ");
+		await expect(lengths(page)).toHaveText([
+			"A21 (C5) 3.3 Å",
+			"C22 (C4) 3.4 Å",
+		]);
+		await goesTo(page, "20, 45");
+		await goesTo(page, "3");
+		await expect(lines(page)).toHaveCount(0);
+		await expect(lengths(page)).toHaveCount(0);
+		expect(errors).toEqual([]);
 	});
-	await opens(page);
-	// In both copies it is the same.
-	await goesTo(page, "20, 45");
-	await expect(lengths(page)).toHaveText(["62.1 Å", "62.1 Å"]);
-	await goesTo(page, "BNZ");
-	await expect(lengths(page)).toHaveText(["A21 (C5) 3.3 Å", "C22 (C4) 3.4 Å"]);
-	await goesTo(page, "20, 45");
-	await goesTo(page, "3");
-	await expect(lines(page)).toHaveCount(0);
-	await expect(lengths(page)).toHaveCount(0);
-	expect(errors).toEqual([]);
 });
 
 test("a loop that is selected tells what touches it, and leads there, also where that is hidden", async ({

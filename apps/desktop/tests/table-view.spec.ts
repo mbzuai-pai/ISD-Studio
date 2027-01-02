@@ -2836,9 +2836,14 @@ test.describe("the cell that is read", () => {
 		const first = await words(page).textContent();
 		await keys(page, "ControlOrMeta+g");
 		await expect(words(page)).not.toHaveText(first ?? "");
-		await expect(words(page)).toHaveText(
-			(await whole(page).textContent()) ?? "",
-		);
+		// Both are read again: the cell itself can still be the one before.
+		await expect
+			.poll(
+				async () =>
+					(await words(page).textContent()) ===
+					(await whole(page).textContent()),
+			)
+			.toBe(true);
 		await keys(page, "ControlOrMeta+c");
 		await expect(spoken(page)).toContainText("1 cell copied");
 		expect(await pasted(page)).toBe(await words(page).textContent());
