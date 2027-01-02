@@ -179,7 +179,7 @@ const stretchesOf = (all: readonly number[], total: number) => {
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
 export const readsOf = (
-	name: TextName,
+	{ name, count, line }: Made,
 	how: {
 		wait: number;
 		state: string;
@@ -195,7 +195,6 @@ export const readsOf = (
 		isBusy?: () => boolean | undefined;
 	},
 ): ReadText => {
-	const { count, line } = TEXTS[name] as Made;
 	const textOf = (at: number) => (at < count ? line(at) : trains(at));
 	const given = (at: number, isWhole?: boolean): TextLine => {
 		const text = textOf(at);
@@ -234,7 +233,12 @@ export const readsOf = (
 			: { all: [], times: [] as number[] };
 		const many = only ? all.length : total;
 		const lines = Array.from(
-			{ length: Math.max(Math.min(limit, 2000, many - from), 0) },
+			{
+				length: Math.max(
+					Math.min(limit, whole ? 10_000 : 2000, many - from),
+					0,
+				),
+			},
 			(_, i) =>
 				only
 					? { ...given(all[from + i], whole), at: all[from + i] }

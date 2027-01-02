@@ -3,6 +3,8 @@
    room, not by size. */
 @layer components {
 	[data-slot="prose"] {
+		/* What it stands on: what stays in sight while the rest goes by has it too. */
+		--ground: var(--ink-2);
 		margin-block: 10px;
 		font-size: var(--font-size-prose);
 		line-height: var(--leading-prose);
@@ -61,9 +63,22 @@
 			margin-block: 3px;
 			padding-left: 2px;
 		}
+		.prose-alert + p {
+			margin-top: 2px;
+		}
+		.prose-note p {
+			margin-block: 0;
+		}
+		.prose-note p + p {
+			margin-top: 6px;
+		}
 		/* Without empty lines between them the items stand close. */
 		[data-tight] > li > p {
 			margin-block: 0;
+		}
+		/* What is read from the right has its sign there. */
+		li:dir(rtl) {
+			margin-inline-start: 20px;
 		}
 		li::marker {
 			color: var(--quiet);
@@ -83,7 +98,7 @@
 			height: 14px;
 			/* Round, as the steps of a plan are: a square would be a box to tick. */
 			border-radius: 50%;
-			box-shadow: inset 0 0 0 1px var(--line-2);
+			box-shadow: inset 0 0 0 1px var(--outline);
 			color: var(--quiet);
 		}
 		.task-box:has(svg) {
@@ -101,6 +116,19 @@
 			border-left: 2px solid var(--line-2);
 			color: var(--quiet);
 		}
+		blockquote[data-alert] {
+			border-left-color: var(--outline);
+			color: inherit;
+		}
+		blockquote[data-alert="warning"] {
+			border-left-color: var(--warning);
+		}
+		blockquote[data-alert="caution"] {
+			border-left-color: var(--danger);
+		}
+		.prose-alert {
+			font-weight: 600;
+		}
 		hr {
 			margin-block: 16px;
 			border: 0;
@@ -113,9 +141,42 @@
 			background: var(--fill);
 			font-family: var(--font-code);
 			font-size: 0.9em;
+			&[data-whole] {
+				white-space: nowrap;
+			}
 			/* A path or a name breaks where it must, and keeps its ground on both lines. */
 			box-decoration-break: clone;
 			-webkit-box-decoration-break: clone;
+		}
+
+		/* As it was written: it is no code that somebody would copy, and has no ground. */
+		code.prose-math {
+			padding: 0;
+			background: none;
+		}
+		div.prose-math {
+			margin-block: 12px;
+			padding-left: 16px;
+		}
+		/* An agent reads it, and nobody is meant to begin with it. */
+		.prose-comment {
+			color: var(--quiet);
+			font-size: 0.93em;
+			font-weight: 400;
+			white-space: pre-wrap;
+			/* "-->" is no arrow. */
+			font-variant-ligatures: no-contextual;
+		}
+		.prose-note {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			gap: 8px;
+			margin-block: 6px;
+			color: var(--quiet);
+			font-size: 13px;
+		}
+		.prose-note-name {
+			font-variant-numeric: tabular-nums;
 		}
 
 		/* Where there is more at a side, what is in sight fades there. */
@@ -211,10 +272,36 @@
 			white-space: pre;
 			tab-size: 4;
 		}
+		/* Its end is a part of what it says, and its lines are no lines of code. */
+		.prose-math pre {
+			width: auto;
+			padding: 2px 0;
+			font-size: 13px;
+			line-height: 20px;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+		}
 		pre[data-wraps] {
 			width: auto;
 			white-space: pre-wrap;
 			overflow-wrap: anywhere;
+		}
+		/* Without a name its buttons stand beside the first line. */
+		.prose-code[data-bare] {
+			display: flex;
+			flex-direction: row-reverse;
+			align-items: flex-start;
+
+			.prose-bar {
+				padding-left: 0;
+			}
+			.prose-edge {
+				flex: 1;
+				min-width: 0;
+			}
+			pre {
+				padding-block: 9px;
+			}
 		}
 
 		table {
@@ -241,7 +328,7 @@
 			max-width: 160px;
 		}
 		.prose-wide[data-more] :is(th, td):first-child {
-			background: var(--ink-2);
+			background: var(--ground);
 		}
 		.prose-table .prose-wide {
 			--to-left: 0px;
@@ -255,7 +342,7 @@
 			width: 24px;
 			content: "";
 			pointer-events: none;
-			background: linear-gradient(to right, var(--ink-2), transparent);
+			background: linear-gradient(to right, var(--ground), transparent);
 		}
 		th {
 			font-size: 12px;
@@ -278,6 +365,25 @@
 			text-underline-offset: 3px;
 			border-radius: 3px;
 			user-select: text;
+		}
+		/* High enough to be pressed, and the line is still no higher. */
+		:is(sub, sup) > .prose-link {
+			margin: -5px -2px;
+			padding: 5px 2px;
+			line-height: 14px;
+		}
+		/* As with a pen that lets the words through: the yellow of a browser would be the loudest of the page. */
+		mark {
+			padding: 1px 2px;
+			margin: 0 -2px;
+			border-radius: 3px;
+			background: color-mix(in srgb, var(--warning) 24%, transparent);
+			color: inherit;
+
+			@media (forced-colors: active) {
+				background: Mark;
+				color: MarkText;
+			}
 		}
 		[data-slot="prose-beside"] {
 			white-space: nowrap;
@@ -305,12 +411,202 @@
 			:is(.prose-code, .task-box) {
 				border: 1px solid;
 			}
+			[data-front] > .prose-code:first-child {
+				border-width: 0 0 1px;
+			}
 			.prose-wide:is([data-more="left"], [data-more="both"])
 				:is(th, td):first-child::after {
 				/* Nothing fades there: a line says where it is cut. */
 				width: 0;
 				border-left: 1px solid;
 			}
+		}
+	}
+
+	/* A document of the project has a page of its own: there is room for headings that are told by their size. */
+	[data-slot="prose"][data-document] {
+		--ground: var(--ink);
+		--measure: 736px;
+		max-width: var(--measure);
+		margin: 0 auto;
+		padding: 12px 28px 56px;
+
+		:is(h1, h2, h3, h4, h5, h6) {
+			margin: 24px 0 8px;
+			font-weight: 600;
+			text-wrap: balance;
+		}
+		[data-level="1"] {
+			margin-top: 32px;
+			font-size: 24px;
+			line-height: 32px;
+			letter-spacing: -0.01em;
+		}
+		[data-level="2"] {
+			margin-top: 32px;
+			font-size: 19px;
+			line-height: 26px;
+		}
+		[data-level="3"] {
+			font-size: 16px;
+		}
+		:is(p, ul, ol) {
+			margin-block: 10px;
+		}
+		:is(blockquote, .prose-code, .prose-table) {
+			margin-block: 16px;
+		}
+		/* Words are read in lines of this length. A table that needs more takes what is free beside them before it scrolls. */
+		> .prose-table {
+			width: max-content;
+			min-width: 100%;
+			max-width: calc(100% + max(0px, (100cqi - var(--measure)) / 2));
+		}
+		.prose-note p {
+			margin-block: 0;
+		}
+		.prose-alert {
+			margin-bottom: 2px;
+		}
+		.prose-alert + p {
+			margin-top: 2px;
+		}
+		[data-tight] > li > p,
+		:is(ul, ol) :is(ul, ol) {
+			margin-block: 2px;
+		}
+		> :first-child {
+			margin-top: 0;
+		}
+		/* Numbers end where the words of the next column would begin. */
+		[style*="right"] + :is(th, td):not([style*="right"]) {
+			padding-left: 12px;
+		}
+		/* A name of a sample is seen whole where there is room for it. */
+		:is(th, td):first-child {
+			max-width: min(240px, 40cqi);
+		}
+		/* What a program is told of the document: it is there, and nobody has to read it before the title. */
+		&[data-front] > .prose-code:first-child {
+			padding-bottom: 12px;
+			border-bottom: 1px solid var(--line);
+			border-radius: 0;
+			background: none;
+			color: var(--quiet);
+
+			pre {
+				padding: 0;
+			}
+		}
+		[data-slot="document-picture"] {
+			display: inline-block;
+			max-width: 100%;
+			vertical-align: top;
+
+			/* Words among the others. */
+			&[data-missing] {
+				display: inline;
+			}
+			/* Until it is known how high it is. */
+			&[data-waits] {
+				width: 100%;
+			}
+			> [data-slot="document-picture-place"] {
+				display: block;
+				height: 200px;
+				border-radius: 6px;
+				background: var(--fill);
+				animation: document-picture-waits 0.2s 0.3s backwards;
+			}
+			> button:has(> img) {
+				display: block;
+				max-width: 100%;
+				overflow: clip;
+				cursor: zoom-in;
+				border-radius: 4px;
+				/* Black axes need the paper under them. */
+				background: var(--paper);
+				forced-color-adjust: none;
+			}
+			img {
+				width: auto;
+				max-width: 100%;
+				height: auto;
+				/* All of it is seen at once. */
+				max-height: min(640px, 75vh);
+			}
+		}
+		[data-slot="document-caption"] {
+			display: block;
+			margin-top: 6px;
+			color: var(--quiet);
+			font-size: 13px;
+			line-height: 20px;
+		}
+		/* Columns that go on behind the edge: what fades there can be the room between two of them. The system shows its bar only while
+		   something scrolls, and where the colour of that is set the one below is not drawn. */
+		.prose-table .prose-wide {
+			scrollbar-width: auto;
+			scrollbar-color: auto;
+			&::-webkit-scrollbar {
+				height: 6px;
+			}
+			&::-webkit-scrollbar-thumb {
+				border-radius: 3px;
+				background: var(--line-2);
+			}
+		}
+		/* A list of what there is to do, and no plan that goes on: a circle is one of several to choose from. */
+		.task-box {
+			border-radius: 4px;
+		}
+		.task-box:has(svg) {
+			background: var(--quiet);
+			color: var(--ground);
+		}
+		/* In the middle of the heading's line, which is higher here. */
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table {
+			margin-top: 0;
+		}
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table .prose-bar {
+			margin-top: -37px;
+			margin-bottom: 3px;
+		}
+		&[data-front] > .prose-code:first-child .prose-bar {
+			display: none;
+		}
+	}
+	@keyframes document-picture-waits {
+		from {
+			background: transparent;
+		}
+	}
+	::highlight(document-new) {
+		background-color: var(--added);
+	}
+	::highlight(document-gone) {
+		background-color: var(--danger);
+		color: var(--ink);
+	}
+	::highlight(document-found) {
+		background-color: var(--found);
+	}
+	::highlight(document-on) {
+		background-color: var(--found-on);
+	}
+	@media (forced-colors: active) {
+		::highlight(document-new) {
+			text-decoration: underline 2px;
+		}
+		/* Mark and Highlight can be one colour. */
+		::highlight(document-found) {
+			background-color: Canvas;
+			color: Highlight;
+			text-decoration: underline 2px;
+		}
+		::highlight(document-on) {
+			background-color: Highlight;
+			color: HighlightText;
 		}
 	}
 }

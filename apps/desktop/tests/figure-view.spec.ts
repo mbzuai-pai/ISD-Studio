@@ -678,8 +678,9 @@ test.describe("with the pointer", () => {
 		await page.keyboard.down("Control");
 		await page.mouse.wheel(0, -200);
 		await page.keyboard.up("Control");
+		// The wheel has turned before the page has heard of it.
+		await expect.poll(async () => (await boxOf(page))[0]).toBeLessThan(0);
 		const [x, y] = await boxOf(page);
-		expect(x).toBeLessThan(0);
 		await page.keyboard.down(" ");
 		await expect(figure(page)).toHaveCSS("cursor", "grab");
 		await drags(page, [300, 200], [340, 180]);
@@ -810,7 +811,9 @@ test.describe("with the keyboard", () => {
 		await page.mouse.up();
 		for (let i = 0; i < 6; i++) await page.keyboard.press("+");
 		await page.mouse.move(...(await at(page, 300, 200)));
+		const [was] = await boxOf(page);
 		await page.mouse.wheel(3000, 3000);
+		await expect.poll(async () => (await boxOf(page))[0]).not.toBe(was);
 		const [x, y, width, height] = await boxOf(page);
 		const corner = [x + (width * 2000) / 2400, y + (height * 1400) / 1600];
 		expect(Math.abs(corner[0] - 300)).toBeLessThan(310);

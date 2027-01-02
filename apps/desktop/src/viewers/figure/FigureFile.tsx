@@ -25,7 +25,10 @@ export async function pictureOf({
 	width,
 	height,
 	data,
-}: FigureAnswer): Promise<Picture> {
+}: Pick<
+	FigureAnswer,
+	"media_type" | "width" | "height" | "data"
+>): Promise<Picture> {
 	const bytes = Uint8Array.from(atob(data), (one) => one.charCodeAt(0));
 	const isDrawn = type === "image/svg+xml";
 	const src = URL.createObjectURL(

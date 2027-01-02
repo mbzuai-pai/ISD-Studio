@@ -692,3 +692,37 @@ for (const theme of THEMES) {
 		expect(seen).toEqual(["1px", "1px", "none"]);
 	});
 }
+
+test("formulas, notes, warnings and comments are drawn, each as what it is", async ({
+	page,
+}) => {
+	await open(page, { says: "signs" });
+	const said = prose(page);
+	await expect(said.locator("code.prose-math")).toHaveText(
+		"y = \\beta_0 + \\beta_1 x_i",
+	);
+	await expect(said).toContainText("at $5 to $10 a run");
+	await expect(said.locator("sub")).toHaveText("2");
+	await expect(said.locator("sup")).toHaveText(["-3", "1"]);
+	await expect(
+		said.locator("blockquote[data-alert=warning] > p.prose-alert"),
+	).toHaveText("Warning");
+	await expect(said.locator(".prose-comment")).toHaveText(
+		"<!-- The table is not for the paper. -->",
+	);
+	await expect(said.locator(".prose-note")).toContainText(
+		"Patro et al., 2017.",
+	);
+	// A formula as wide as this goes on in the next line: what comes at its end counts too.
+	const formula = said.getByRole("group", { name: "Formula" });
+	await expect(formula).toContainText("\\mathrm{FDR}_{(i)}");
+	await expect(formula).not.toHaveAttribute("data-more");
+	// Hebrew stands as it is read, and the marker of its item with it; the next one goes its own way.
+	const items = said.locator("li");
+	await expect(items.first()).toHaveCSS("direction", "rtl");
+	await expect(items.first().locator("p, span").first()).toHaveCSS(
+		"direction",
+		"rtl",
+	);
+	await expect(items.last()).toHaveCSS("direction", "ltr");
+});

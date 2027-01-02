@@ -44,6 +44,8 @@ export function useAnnouncer(): [
 			role="status"
 			aria-live="polite"
 			aria-relevant="additions"
+			// A status is read as one thing by itself: with each sentence all that still stand there.
+			aria-atomic="false"
 			data-slot="announcer"
 			className="sr-only"
 		>

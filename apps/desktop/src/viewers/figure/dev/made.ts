@@ -4,6 +4,14 @@
 /** A file, and its sides where the service can tell them. */
 export type Made = { blob: Blob; width: number | null; height: number | null };
 
+/** As the service sends it. */
+export const base64 = async (blob: Blob) => {
+	let text = "";
+	for (const one of new Uint8Array(await blob.arrayBuffer()))
+		text += String.fromCharCode(one);
+	return btoa(text);
+};
+
 /** The same numbers every time. */
 function numbers(seed: number) {
 	let at = seed;

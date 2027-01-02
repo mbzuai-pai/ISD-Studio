@@ -29,6 +29,7 @@ import { SWITCH, Tool } from "../structure/Tool";
 import { count } from "../table/table";
 import { barOf } from "../thumb";
 import { useWheel } from "../wheel";
+import { AsText } from "./AsText";
 import {
 	beside,
 	Layout,
@@ -118,7 +119,12 @@ export type Look = {
 	top: Top | "end";
 	left: number;
 	words: string;
-	isWrapped: boolean;
+	/** Undefined: as its name says. */
+	isWrapped?: boolean;
+	/** The line with the one that somebody was on, of those that have the words. */
+	hit?: number;
+	/** What they changed to the text with: the keys stay on the button, and after the pointer they are in the text. */
+	by?: "keys" | "pointer";
 };
 type Unit = "letter" | "word" | "line";
 const knownHits = new WeakMap<
@@ -138,6 +144,7 @@ export function TextView({
 	isLive = false,
 	onOther,
 	onMore,
+	onDocument,
 	onTell,
 	onSay,
 }: {
@@ -155,6 +162,13 @@ export function TextView({
 	onOther: (first: TextPage) => void;
 	/** It was read on, and there can be something else to know of it. */
 	onMore: (page: TextPage) => void;
+	/** It can be shown as a document too, and is to be. */
+	onDocument?: (now: {
+		line: number;
+		words: string;
+		hit?: number;
+		by: "keys" | "pointer";
+	}) => void;
 	/** For who listens: what came of a key or a button. */
 	onTell: (what: string) => void;
 	/** And for who looks too. */
@@ -163,6 +177,13 @@ export function TextView({
 	const frame = useRef<HTMLDivElement>(null);
 	const area = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLInputElement>(null);
+	const switches = useRef<HTMLButtonElement>(null);
+	// Who changed from the document to this goes on here.
+	const comes = useEffectEvent(() => {
+		if (start?.by === "keys") switches.current?.focus();
+		else if (start?.by) area.current?.focus({ preventScroll: true });
+	});
+	useEffect(() => comes(), []);
 	const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(rests.current), []);
 	/** What was to be told of a key is old news by then. */
@@ -592,6 +613,8 @@ export function TextView({
 	const [asked, setAsked] = useState<string>();
 	const [failed, setFailed] = useState<{ why: string; find: string }>();
 	const isLast = useRef<string>(undefined);
+	/** The line of what somebody was on in the document, until it is looked for here. */
+	const wasOn = useRef(start?.hit);
 	/** So many times something was looked for. */
 	const searches = useRef(0);
 	const isLate = useDelayedFlag(asked !== undefined, SOON);
@@ -812,7 +835,9 @@ export function TextView({
 			return false;
 		}
 		const from = begins();
-		const near = from === "end" ? numberOf(top.line) : from.line;
+		const near =
+			wasOn.current ?? (from === "end" ? numberOf(top.line) : from.line);
+		wasOn.current = undefined;
 		void asksFor(find, near, (found) => landed(found, near));
 		return true;
 	};
@@ -1333,6 +1358,24 @@ export function TextView({
 						>
 							<WrapText aria-hidden />
 						</Tool>
+					)}
+					{/* Beside the field, so that it is in the same place in the document. */}
+					{onDocument && (
+						<AsText
+							ref={switches}
+							isOn
+							onPress={(by) =>
+								onDocument({
+									line: numberOf(top.line),
+									words,
+									hit:
+										found && held && nth >= 0 && isInSight
+											? numberOf(held.to.line)
+											: undefined,
+									by,
+								})
+							}
+						/>
 					)}
 					{lines.total > 0 && (
 						<Finder

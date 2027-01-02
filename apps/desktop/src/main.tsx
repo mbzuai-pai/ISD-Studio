@@ -53,6 +53,9 @@ if (import.meta.env.DEV && dev.has("kit")) {
 } else if (import.meta.env.DEV && dev.has("table")) {
 	const { TablePage } = await import("./viewers/table/dev/TablePage");
 	createRoot(root).render(<TablePage />);
+} else if (import.meta.env.DEV && dev.has("document")) {
+	const { DocumentPage } = await import("./viewers/document/dev/DocumentPage");
+	createRoot(root).render(<DocumentPage />);
 } else if (import.meta.env.DEV && dev.has("text")) {
 	const { TextPage } = await import("./viewers/text/dev/TextPage");
 	createRoot(root).render(<TextPage />);
