@@ -3,9 +3,11 @@
 
 ``GET /workspace/projects/{project}/arrays?ref=<reference>`` lists what is in the ``.npy``,
 ``.npz`` or ``.safetensors`` file of an artifact, and
-``GET …/array?ref=<reference>&name=&at=&from=&limit=&left=&across=&summary=`` answers
-with one of the arrays: its summary, and a window of its values. They are reads like the
-figure route (``figures_api``), with its way to the file and two places of their own.
+``GET …/array?ref=<reference>&name=&at=&from=&limit=&left=&across=&down=&along=&summary=``
+answers with one of the arrays: its summary, and a window of its values, or, where
+``down`` or ``along`` is more than 1, the same window in cells, each with the least and
+the greatest of its values. They are reads like the figure route (``figures_api``), with
+its way to the file and two places of their own.
 
 The first read of a file reads all of it, a piece at a time, for its hash. What was found
 is kept of the last few files (``workspace.remembered``): the entries and the hash. A
@@ -17,6 +19,9 @@ one at a time. With ``summary=0`` the answer does not wait for one: it has the s
 where it is made already, and else says with ``summarized`` that there is more to ask
 for. One that cannot be made is not tried again for that version of the file. Why there
 can be none is said in ``why_no_summary``, and not among the notes.
+
+Cells are made anew for each request. Those of many values have a place of their own as
+well, one at a time, so that they never wait for a summary, nor a window for them.
 
 A request that is cancelled, as those under way are when the service ends, ends its
 thread at what it reads next.
@@ -53,6 +58,7 @@ from isd_studio.structures_api import (
 from isd_studio.workspace import arrayfiles, remembered
 from isd_studio.workspace.projects import Projects
 from isd_workspace_protocol.arrays import (
+    ArrayCells,
     ArrayEntry,
     ArrayFile,
     ArraySummary,
@@ -66,9 +72,13 @@ ROWS: Final = 200
 MOST_ROWS: Final = 1_000
 COLUMNS: Final = 50
 MOST_COLUMNS: Final = 200
+"""Of a window of values; of one in cells the cells are counted instead."""
+_MOST_ASKED: Final = 1 << 53
 _AT: Final = re.compile(r"[0-9]{1,18}(?:,[0-9]{1,18}){0,63}")
 _MOST_KEPT: Final = 100_000
 """Arrays that are remembered, of the last files together."""
+DRAWN_AT_ONCE: Final = 1
+"""Cells of many values made at a time in one service."""
 SUMMED_AT_ONCE: Final = 1
 """Large summaries made at a time in one service. They share Python's lock, so two at once
 take as long as one after the other, and hold up everything else the more."""
@@ -78,7 +88,9 @@ of a second for the slowest kinds on a laptop. Waiting for a place of its own, t
 values could wait behind two gigabytes."""
 _SMALL_MEMBER: Final = 16 << 20
 """Nor is one small whose member of a ``.npz`` has more bytes than this, all of which are
-read for its checksum."""
+read for its checksum. Cells are small by the same two numbers: of the values that are
+read for them, and of a packed member, which is unpacked as far as they stand, or else of
+the bytes gone through, since a few values can lie all over the file."""
 _MOST_SUMMARIES: Final = 1_000
 """Summaries that are remembered, of the arrays asked of last."""
 _STEP: Final = 1 << 20
@@ -98,6 +110,12 @@ class _Window:
     across: int
     wait: bool
     """Whether the answer waits for a summary that is not made yet."""
+    down: int = 1
+    along: int = 1
+
+    @property
+    def in_cells(self) -> bool:
+        return self.down > 1 or self.along > 1
 
 
 @dataclass
@@ -111,6 +129,11 @@ class _Shown:
     columns: int
     values: list[list[str]]
     texts_cut_at: int | None
+    cells: arrayfiles.Cells | None
+
+
+class _ToBeDrawn(Exception):
+    """The cells that the answer is to have are of many values."""
 
 
 class _ToBeSummed(Exception):
@@ -198,6 +221,7 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
     Reading = Annotated[Reader, Depends(reader)]
     turns = asyncio.Semaphore(AT_ONCE)
     summing = asyncio.Semaphore(SUMMED_AT_ONCE)
+    drawing = asyncio.Semaphore(DRAWN_AT_ONCE)
     # one lock for each summary that is asked for, while it is
     making: weakref.WeakValueDictionary[_Key, asyncio.Lock] = (
         weakref.WeakValueDictionary()
@@ -228,12 +252,17 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
         name: Annotated[str, Query(max_length=arrayfiles.LONGEST_NAME)] = "",
         at: Annotated[str, Query(max_length=LONGEST_QUERY)] = "",
         first: Annotated[int, Query(alias="from", ge=0)] = 0,
-        limit: Annotated[int, Query(ge=1, le=MOST_ROWS)] = ROWS,
+        limit: Annotated[int, Query(ge=1, le=_MOST_ASKED)] = ROWS,
         left: Annotated[int, Query(ge=0)] = 0,
-        across: Annotated[int, Query(ge=1, le=MOST_COLUMNS)] = COLUMNS,
+        across: Annotated[int, Query(ge=1, le=_MOST_ASKED)] = COLUMNS,
+        down: Annotated[int, Query(ge=1, le=_MOST_ASKED)] = 1,
+        along: Annotated[int, Query(ge=1, le=_MOST_ASKED)] = 1,
         summary: bool = True,
     ) -> Response:
-        window = _Window(name, _places(at), first, limit, left, across, summary)
+        window = _Window(
+            name, _places(at), first, limit, left, across, summary, down, along
+        )
+        _of_the_window(window)
         with _stopped_when_cancelled(under_way) as stop:
             answer = partial(
                 _answer,
@@ -246,18 +275,41 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
                 window,
                 stop,
             )
+            large = partial(answer, make=True)
             try:
                 return await in_turn(turns, request, answer)
+            except _ToBeDrawn:
+                return await in_turn(drawing, request, large)
             except _ToBeSummed as wanted:
                 lock = making.setdefault(wanted.key, asyncio.Lock())
             async with lock:  # a large one asked for twice at once is made once
                 try:  # another may have made it while this one waited
                     return await in_turn(turns, request, answer)
                 except _ToBeSummed:
-                    large = partial(answer, make=True)
                     return await in_turn(summing, request, large)
+                except _ToBeDrawn:
+                    pass
+            return await in_turn(drawing, request, large)
 
     return router
+
+
+def _of_the_window(window: _Window) -> None:
+    """Refuse a window that no array could have."""
+    if window.in_cells:
+        if window.first % window.down or window.left % window.along:
+            raise HTTPException(
+                422,
+                "Cells begin after a whole number of them: “from” takes a multiple of "
+                "“down”, and “left” one of “along”.",
+            )
+    elif window.limit > MOST_ROWS or window.across > MOST_COLUMNS:
+        raise HTTPException(
+            422,
+            f"A window of values has at most {MOST_ROWS:,} rows (“limit”) and "
+            f"{MOST_COLUMNS} columns (“across”). More are had in cells, with “down” "
+            "or “along” above 1.",
+        )
 
 
 def _places(at: str) -> list[int] | None:
@@ -283,8 +335,9 @@ def _answer(
     stop: threading.Event,
     make: bool = False,
 ) -> Response:
-    """The answer to one of the two routes; where it waits for a large summary that is
-    not made, it makes it if ``make`` and raises :class:`_ToBeSummed` if not."""
+    """The answer to one of the two routes. Where it waits for a large summary that is
+    not made, or is to have the cells of many values, it makes them if ``make`` and
+    raises :class:`_ToBeSummed` or :class:`_ToBeDrawn` if not."""
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
@@ -352,6 +405,9 @@ def _answer(
                 "left": window.left,
                 "values": shown.values,
                 "texts_cut_at": shown.texts_cut_at,
+                "cells": None
+                if shown.cells is None
+                else ArrayCells.model_validate(shown.cells, from_attributes=True),
             }
         )
     )
@@ -437,13 +493,17 @@ def _shown(
     if one is None:
         raise HTTPException(404, "There is no array of that name in the file.")
     why = arrayfiles.unsummed(one)  # which refuses what is not shown at all
+    if window.in_cells and (refused := arrayfiles.uncelled(one)):
+        raise HTTPException(422, refused)
     shape = one.shape
     at = _at(shape, window.at)
     rows = shape[-2] if len(shape) > 1 else shape[0] if shape else 1
     columns = shape[-1] if len(shape) > 1 else 1
     down = range(min(window.first, rows), min(window.first + window.limit, rows))
     across = range(min(window.left, columns), min(window.left + window.across, columns))
-    if len(down) * len(across) > arrayfiles.MOST_VALUES:
+    if window.in_cells:
+        _within(window, down, across)
+    elif len(down) * len(across) > arrayfiles.MOST_VALUES:
         down = down[: arrayfiles.MOST_VALUES // len(across)]
     made = None
     if why is None:
@@ -462,14 +522,52 @@ def _shown(
             raise arrayfiles.ArrayError(made)
         why, made = made, None  # said beside the values
     summarized = why is not None or made is not None
-    # asked for by itself, as whoever wants the whole of a long text asks
-    alone = window.limit == 1 and len(across) == 1
-    values, cut = arrayfiles.window(stream, size, one, at, down, across, alone)
-    return _Shown(one, made, summarized, why, at, rows, columns, values, cut)
+    cells, cut = None, None
+    values: list[list[str]] = []
+    if window.in_cells:
+        if not make and not _few(one, down, across):
+            raise _ToBeDrawn
+        cells = arrayfiles.cells(
+            stream, size, one, at, down, across, window.down, window.along
+        )
+    else:
+        # asked for by itself, as whoever wants the whole of a long text asks
+        alone = window.limit == 1 and len(across) == 1
+        values, cut = arrayfiles.window(stream, size, one, at, down, across, alone)
+    return _Shown(one, made, summarized, why, at, rows, columns, values, cut, cells)
+
+
+def _within(window: _Window, rows: range, columns: range) -> None:
+    """Refuse cells that are too many, or of too many values."""
+    high = len(range(0, len(rows), window.down))
+    wide = len(range(0, len(columns), window.along))
+    if high * max(wide, 1) > arrayfiles.MOST_VALUES:  # a row of no cells is sent too
+        raise HTTPException(
+            422,
+            f"That is {high * max(wide, 1):,} cells, and one answer has at most "
+            f"{arrayfiles.MOST_VALUES:,}. Take a larger “down” or “along”, or a "
+            "smaller “limit” or “across”.",
+        )
+    if len(rows) * len(columns) > arrayfiles.MOST_READ:
+        raise HTTPException(
+            422,
+            f"That is {len(rows) * len(columns):,} values to go through, and for one "
+            f"answer at most {arrayfiles.MOST_READ:,} are. Take a smaller “limit” or "
+            "“across”, and ask for the rest after.",
+        )
 
 
 def _small(one: arrayfiles.Entry) -> bool:
     return one.size <= _SMALL and one.held <= _SMALL_MEMBER
+
+
+def _few(one: arrayfiles.Entry, rows: range, columns: range) -> bool:
+    """Whether the cells of these values of ``one`` are soon made."""
+    if len(rows) * len(columns) > _SMALL:
+        return False
+    if one.member is not None:
+        return one.held <= _SMALL_MEMBER
+    return arrayfiles.passes_over(one, rows, columns) <= _SMALL_MEMBER
 
 
 def _at(shape: tuple[int, ...], asked: list[int] | None) -> list[int]:

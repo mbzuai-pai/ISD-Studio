@@ -31,24 +31,29 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, Context, Decimal
 from functools import lru_cache, partial
-from typing import IO, Any, Final
+from typing import IO, Any, Final, Literal
 
 __all__ = [
     "BINS",
     "MAX_BYTES",
     "MOST_LISTED",
+    "MOST_READ",
     "MOST_SUMMED",
     "MOST_VALUES",
     "SUFFIXES",
     "ArrayError",
+    "Cells",
     "Entry",
     "Index",
     "Summary",
+    "cells",
     "entry",
     "index",
+    "passes_over",
     "shortest",
     "summary",
     "too_large",
+    "uncelled",
     "unsummed",
     "window",
 ]
@@ -57,7 +62,9 @@ MAX_BYTES: Final = 4 << 30
 SUFFIXES: Final = (".npy", ".npz", ".safetensors")
 MOST_LISTED: Final = 10_000
 MOST_VALUES: Final = 20_000
-"""Values of one window."""
+"""Values of one window, and cells of one."""
+MOST_READ: Final = 1 << 24
+"""Values that are gone through for the cells of one answer."""
 MOST_SUMMED: Final = 250_000_000
 """An array of more values has no summary."""
 BINS: Final = 40
@@ -93,6 +100,10 @@ _STEP: Final = 1 << 20
 _NULS: Final = bytes(_STEP)
 _GAP: Final = 1 << 12
 """Values of a window that lie closer than this many bytes are read at once."""
+_SPAN: Final = 1 << 20
+"""Bytes that are read at a time for cells; four times as many where a line has at least
+``_MANY`` cells, each of which has a few values in every span."""
+_MANY: Final = 1_000
 _MOST_NOTED: Final = 3
 _LONGEST_TEXT: Final = 2_000
 _ALL_TEXT: Final = 2_000_000
@@ -288,6 +299,9 @@ class Summary:
     """Where the first value that is no number stands, in C order: the place on each
     axis."""
     first_infinite: list[int] | None = None
+    first_least: list[int] | None = None
+    """The same of the first value that is ``least``; of zeros, whatever their sign."""
+    first_greatest: list[int] | None = None
 
 
 @dataclass
@@ -916,14 +930,7 @@ def window(
     text is given as far as that of a whole window goes."""
     if one.kind.name == "record" or not one.size:
         return [], None
-    strides = [0] * len(one.shape)
-    step = 1
-    axes = range(len(one.shape))
-    for axis in axes if one.fortran else reversed(axes):
-        strides[axis], step = step, step * one.shape[axis]
-    first = sum(map(operator.mul, at, strides))
-    down = strides[-2] if len(strides) > 1 else strides[-1] if strides else 0
-    across = strides[-1] if len(strides) > 1 else 0
+    first, down, across = _frame(one, at)
     places = [first + r * down + c * across for r in rows for c in columns]
     item = one.kind.size
     assert item is not None  # every kind that is read has one
@@ -945,6 +952,20 @@ def window(
         cut = longest
     width = len(columns)
     return [texts[r * width : (r + 1) * width] for r in range(len(rows))], cut
+
+
+def _frame(one: Entry, at: Sequence[int]) -> tuple[int, int, int]:
+    """In values from the beginning: where the first one of the two last axes stands at
+    the places ``at`` of those before, what lies between two rows, and what between two
+    columns."""
+    strides = [0] * len(one.shape)
+    step = 1
+    axes = range(len(one.shape))
+    for axis in axes if one.fortran else reversed(axes):
+        strides[axis], step = step, step * one.shape[axis]
+    first = sum(map(operator.mul, at, strides))
+    down = strides[-2] if len(strides) > 1 else strides[-1] if strides else 0
+    return first, down, strides[-1] if len(strides) > 1 else 0
 
 
 def _gathered(
@@ -1047,6 +1068,310 @@ def _texts(
 def _complex(real: str, imaginary: str) -> str:
     sign = "" if imaginary.startswith("-") else "+"
     return f"{real}{sign}{imaginary}j"
+
+
+# Cells ------------------------------------------------------------------------------
+# A window of more values than can be shown, in cells: of each the least and the greatest
+# finite value, so that no peak is lost, the mean, since noise would look like peaks
+# without it, and how many values are not finite.
+
+
+@dataclass
+class Cells:
+    down: int
+    """Rows of a cell; the last row of cells may be of fewer."""
+    along: int
+    """Columns of a cell; the last column of cells may be of fewer."""
+    least: list[list[str | None]]
+    """Row by row, written as values are; null where a cell has no finite one."""
+    greatest: list[list[str | None]]
+    mean: list[list[float | None]]
+    """Of the finite values; of booleans the share of those that are true."""
+    odd: list[list[int]]
+    """How many values of each cell are nan or infinite."""
+
+
+def uncelled(one: Entry) -> str | None:
+    """Why the array is not shown in cells; None where it has numbers."""
+    what = {"S": "text", "U": "text", "c": "complex numbers"}.get(one.kind.code[:1])
+    if one.kind.name == "record":
+        what = "records"
+    if what is None:
+        return None
+    return (
+        f"There are no cells of {what}, which have no least and no greatest value. "
+        "Ask with “down” and “along” of 1."
+    )
+
+
+def passes_over(one: Entry, rows: range, columns: range) -> int:
+    """About how many bytes of the file :func:`cells` goes through for the values at
+    ``rows`` and ``columns``, a read of its own counted as the ``_GAP`` that it takes as
+    long as: a few values can lie all over the file."""
+    item = one.kind.size
+    assert item is not None
+    _, down, across = _frame(one, [0] * len(one.shape[:-2]))
+    lines = sorted(((down, len(rows)), (across, len(columns))))  # the nearest first
+    cost = whole = item  # of what is taken so far, and from its first byte to its last
+    together = True
+    for step, count in lines:
+        if count < 2:
+            cost *= count
+            continue
+        together = together and step * item - whole <= _GAP
+        whole += (count - 1) * step * item
+        cost = whole if together else count * max(cost, _GAP)
+    return cost
+
+
+# The bytes of a value, by how many they are, as one number that is moved and not read.
+_UNSIGNED: Final[dict[int, Literal["B", "H", "I", "Q"]]] = {
+    1: "B",
+    2: "H",
+    4: "I",
+    8: "Q",
+}
+# The bits of the exponent in the upper byte of a float, all set where it may not be
+# finite.
+_EXPONENT: Final = {"f2": 0x7C, "bf16": 0x7F, "f4": 0x7F, "f8": 0x7F}
+
+
+def cells(
+    stream: IO[bytes],
+    size: int,
+    one: Entry,
+    at: Sequence[int],
+    rows: range,
+    columns: range,
+    down: int,
+    along: int,
+) -> Cells:
+    """The values at ``rows`` and ``columns``, as :func:`window` takes them, in cells of
+    ``down`` rows and ``along`` columns, of an array of which :func:`uncelled` says
+    nothing. Read in the order of the file, a span at a time."""
+    high = len(range(0, len(rows), down))
+    if not one.size:
+        return Cells(down, along, [], [], [], [])
+    if not rows or not columns:
+        empty: list[list[Any]] = [[] for _ in range(high)]
+        return Cells(down, along, empty, empty, empty, empty)
+    first, between_rows, between_columns = _frame(one, at)
+    origin = first + rows.start * between_rows + columns.start * between_columns
+    # The values stand in lines along the axis on which they lie nearer to one another,
+    # and the lines follow one another along the other.
+    downward = (len(rows), between_rows or 1, down)
+    sideways = (len(columns), between_columns or 1, along)
+    by_rows = len(columns) > 1 and (len(rows) == 1 or between_columns < between_rows)
+    inside, outside = (sideways, downward) if by_rows else (downward, sideways)
+    found = _reduced(stream, size, one, origin, inside, outside)
+    if not by_rows:  # the lines were the columns
+        found = tuple([list(row) for row in zip(*each)] for each in found)
+    least, greatest, mean, odd = found
+    written = partial(_written, one)
+    return Cells(
+        down,
+        along,
+        [[None if x is None else written(x) for x in row] for row in least],
+        [[None if x is None else written(x) for x in row] for row in greatest],
+        mean,
+        odd,
+    )
+
+
+def _reduced(
+    stream: IO[bytes],
+    size: int,
+    one: Entry,
+    origin: int,
+    inside: tuple[int, int, int],
+    outside: tuple[int, int, int],
+) -> tuple[list[list[Any]], ...]:
+    """The least, greatest, mean and odd of the cells, by the cells along ``outside`` and
+    within them along ``inside``; each of the two is the values of the window along its
+    axis, what lies between two of them in the file, and how many make a cell. ``origin``
+    is where the first value of the window stands."""
+    length, step, wide = inside
+    lines, stride, deep = outside
+    item, code = one.kind.size, one.kind.code
+    assert item is not None
+    decode = _decoder(one)
+    exponent = _EXPONENT.get(code)
+    endless = bytes(b & exponent == exponent for b in range(256)) if exponent else b""
+    upper = 0 if one.big else item - 1
+    many = len(range(0, length, wide)) >= _MANY
+    most = (4 * _SPAN if many else _SPAN) // item  # values that are held at a time
+    # What lies between the values that are wanted is read with them where it is short,
+    # and passed over where it is long; of a packed member all of it is unpacked anyway.
+    one_by_one = one.member is None and (step - 1) * item > _GAP
+    kept = 1 if one_by_one else step  # from one value of a line to the next, as held
+    width = min(
+        length, (most - 1) // kept + 1
+    )  # values of a line that are held at once
+    line = (width - 1) * kept + 1
+    by_line = one.member is None and (stride - (width - 1) * step - 1) * item > _GAP
+    apart = line if by_line else stride  # from one line to the next, as held
+    shape = range(0, lines, deep), range(0, length, wide)
+    least: list[list[Any]] = [[None] * len(shape[1]) for _ in shape[0]]
+    greatest: list[list[Any]] = [[None] * len(shape[1]) for _ in shape[0]]
+    mean: list[list[Any]] = [[None] * len(shape[1]) for _ in shape[0]]
+    counted = [[0] * len(shape[1]) for _ in shape[0]]  # that the mean is of
+    odd = [[0] * len(shape[1]) for _ in shape[0]]
+    since = time.monotonic()
+    with _data(stream, size, one) as source:
+        for group, start in enumerate(shape[0]):
+            end = min(start + deep, lines)
+            together = 1
+            if width == length:  # whole lines, as many as are held at once
+                together = max((most - line) // apart + 1, 1)
+            for top in range(start, end, together):
+                here = min(together, end - top)
+                for left in range(0, length, width):
+                    right = min(left + width, length)
+                    first = origin + top * stride + left * step
+                    count = right - left
+                    if one_by_one:
+                        raw = b"".join(
+                            [
+                                source.at((first + j * stride + i * step) * item, item)
+                                for j in range(here)
+                                for i in range(count)
+                            ]
+                        )
+                    elif by_line:
+                        run = ((count - 1) * step + 1) * item
+                        raw = b"".join(
+                            [
+                                source.at((first + j * stride) * item, run)
+                                for j in range(here)
+                            ]
+                        )
+                    else:
+                        run = (here - 1) * stride + (count - 1) * step + 1
+                        raw = source.at(first * item, run * item)
+                    unsure = signed = False
+                    if exponent:
+                        bytes_of_signs = raw[upper::item]
+                        unsure = 1 in bytes_of_signs.translate(endless)
+                        signed = 0x80 in bytes_of_signs  # as that of -0.0 is
+                    view = memoryview(raw).cast(_UNSIGNED[item])
+                    for cell in range(left // wide, (right - 1) // wide + 1):
+                        low = max(cell * wide, left) - left
+                        past = min((cell + 1) * wide, right) - left
+                        # the fewer of the lines of a cell and of its values in one
+                        if here <= past - low:
+                            parts = [
+                                view[n + low * kept : n + (past - 1) * kept + 1 : kept]
+                                for n in range(0, here * apart, apart)
+                            ]
+                        else:
+                            parts = [
+                                view[n : n + (here - 1) * apart + 1 : apart]
+                                for n in range(low * kept, past * kept, kept)
+                            ]
+                        numbers = decode(b"".join([part.tobytes() for part in parts]))
+                        if unsure and not math.isfinite(sum(numbers)):
+                            finite = list(filter(math.isfinite, numbers))
+                            odd[group][cell] += len(numbers) - len(finite)
+                            numbers = finite
+                        if numbers:
+                            smallest, largest = min(numbers), max(numbers)
+                            if signed and not (smallest and largest):
+                                smallest, largest = _of_zeros(
+                                    numbers, smallest, largest
+                                )
+                            held = least[group][cell]
+                            if held is None or _below(smallest, held):
+                                least[group][cell] = smallest
+                            held = greatest[group][cell]
+                            if held is None or _below(held, largest):
+                                greatest[group][cell] = largest
+                            before = counted[group][cell]
+                            counted[group][cell] = before + len(numbers)
+                            if not exponent:  # the sum as yet, which is exact
+                                own = numbers
+                                if code == "b1":  # bytes: any but 0 is true
+                                    own = (len(numbers) - bytes(numbers).count(0),)
+                                mean[group][cell] = sum(own, mean[group][cell] or 0)
+                            else:
+                                part = _mean(numbers, smallest, largest)
+                                if before:  # by their shares, as a sum may have no end
+                                    share = len(numbers) / counted[group][cell]
+                                    part = (
+                                        mean[group][cell] * (1 - share) + part * share
+                                    )
+                                mean[group][cell] = min(
+                                    max(part, least[group][cell]), greatest[group][cell]
+                                )
+                        if time.monotonic() - since >= _WORKING:
+                            time.sleep(_PAUSE)
+                            since = time.monotonic()
+    if not exponent:
+        mean = [list(map(operator.truediv, *each)) for each in zip(mean, counted)]
+    return least, greatest, mean, odd
+
+
+def _mean(numbers: Sequence[float], least: float, greatest: float) -> float:
+    """Of finite floats, also where their sum is more than one holds. Rounding can take it
+    past their ends, and those of the largest floats past any."""
+    mean = sum(numbers) / len(numbers)
+    if not math.isfinite(mean):
+        mean = sum(number / len(numbers) for number in numbers)
+    return min(max(mean, least), greatest)
+
+
+def _below(one: float, other: float) -> bool:
+    """Whether ``one`` is less than ``other``, where -0.0 is less than 0.0."""
+    if one or other:
+        return one < other
+    return math.copysign(1.0, one) < math.copysign(1.0, other)
+
+
+def _of_zeros(
+    numbers: Sequence[float], smallest: float, largest: float
+) -> tuple[float, float]:
+    """The ends of ``numbers``, of which at least one is a zero, as :func:`_below`
+    orders them: ``min`` and ``max`` take whichever zero comes first."""
+    signs = {math.copysign(1.0, number) for number in numbers if not number}
+    if not smallest:
+        smallest = -0.0 if -1.0 in signs else 0.0
+    if not largest:
+        largest = 0.0 if 1.0 in signs else -0.0
+    return smallest, largest
+
+
+def _decoder(one: Entry) -> Callable[[bytes], Sequence[Any]]:
+    """What reads the numbers of the bytes of values of ``one``."""
+    code, big = one.kind.code, one.big
+    if code == "b1":  # any byte but 0 is true, as the least and greatest of them say
+        return lambda data: data
+    if code == "f2":
+        order = ">" if big else "<"
+        return lambda data: struct.unpack(f"{order}{len(data) // 2}e", data)
+    if code == "bf16":
+        return partial(_widened, big=big)
+    letter = _LETTERS[code]
+    return lambda data: _read_as(data, letter, big).tolist()
+
+
+def _widened(data: bytes, big: bool) -> list[float]:
+    """The bfloat16 numbers of ``data``, each the upper half of a float32."""
+    wide = bytearray(2 * len(data))
+    wide[2::4] = data[1 if big else 0 :: 2]
+    wide[3::4] = data[0 if big else 1 :: 2]
+    numbers: list[float] = _read_as(bytes(wide), "f", False).tolist()
+    return numbers
+
+
+def _written(one: Entry, number: Any) -> str:
+    """The text of ``number`` as :func:`window` writes a value of ``one``."""
+    code = one.kind.code
+    if code == "b1":
+        return "true" if number else "false"
+    if code in ("f2", "bf16"):
+        return _half_of(code, number)
+    if code == "f4":
+        return _single(number)
+    return repr(number)
 
 
 # The shortest text ------------------------------------------------------------------
@@ -1175,8 +1500,10 @@ def _pieces(stream: IO[bytes], size: int, one: Entry) -> Iterator[bytes]:
 
 
 def _settled(best: list[int] | None, one: Entry) -> bool:
-    """Whether no value that is read later can stand before ``best``."""
-    return best is not None and (not one.fortran or not any(best))
+    """Whether no value that is read later can stand before ``best``. In Fortran order
+    what comes later has a greater place on a later axis, so it stands before only by a
+    smaller one on an earlier axis, of which there is none where all those are 0."""
+    return best is not None and (not one.fortran or not any(best[:-1]))
 
 
 def _earlier(
@@ -1194,6 +1521,59 @@ def _earlier(
     else:
         found = _place(start + at, one.shape)
     return found if best is None else min(best, found)
+
+
+def _first_of(
+    best: list[int] | None,
+    value: float,
+    numbers: list[Any],
+    start: int,
+    one: Entry,
+) -> list[int] | None:
+    """``best``, or the place of one of ``numbers``, which are read from ``start`` on,
+    that is ``value`` and comes before it in C order."""
+    if _settled(best, one):
+        return best
+    if not one.fortran:  # the first that is read stands first
+        return _place(start + numbers.index(value), one.shape)
+    return _earlier(best, bytes(map(value.__eq__, numbers)), start, one)
+
+
+def _first_places(
+    stream: IO[bytes], size: int, one: Entry, wanted: list[set[int]]
+) -> list[list[int] | None]:
+    """Of each of ``wanted``, the bits of numbers of one or two bytes that stand in the
+    array, where one of them comes first in C order: it is read once more, as far as that
+    takes."""
+    item = one.kind.size
+    assert item is not None
+    found: list[list[int] | None] = [None] * len(wanted)
+    for number, piece in enumerate(_pieces(stream, size, one)):
+        for which, bits in enumerate(wanted):
+            if not _settled(found[which], one):
+                marks = _having(piece, bits, item, one.big)
+                found[which] = _earlier(found[which], marks, number * _PIECE, one)
+        if all(_settled(best, one) for best in found):
+            break
+    return found
+
+
+def _having(piece: bytes, wanted: set[int], item: int, big: bool) -> bytes:
+    """A byte 1 for each value of ``piece`` whose bits are among ``wanted``."""
+    if item == 1:
+        return piece.translate(bytes(byte in wanted for byte in range(256)))
+    upper, lower = piece[0 if big else 1 :: 2], piece[1 if big else 0 :: 2]
+    marks = 0
+    for bits in wanted:  # both bytes of one of them, all values at once
+        marks |= int.from_bytes(upper.translate(_only(bits >> 8)), "little") & (
+            int.from_bytes(lower.translate(_only(bits & 0xFF)), "little")
+        )
+    return marks.to_bytes(len(upper), "little")
+
+
+@lru_cache
+def _only(byte: int) -> bytes:
+    return bytes(other == byte for other in range(256))
 
 
 def _place(number: int, shape: tuple[int, ...]) -> list[int]:
@@ -1268,20 +1648,26 @@ def _counted(stream: IO[bytes], size: int, one: Entry) -> Summary:
         if not _settled(first_infinite, one):
             marks = bytes(map(endless.__getitem__, numbers))
             first_infinite = _earlier(first_infinite, marks, start, one)
+    numbers_of: dict[int, float]  # by the bits that stand in the array
     if code in _BITS:
         decode = _float16 if code == "f2" else _bfloat16
-        found = _of_counts([(decode(bits), n) for bits, n in tally.items()], code)
-        found.first_nan, found.first_infinite = first_nan, first_infinite
-        return found
-    if code == "b1":
-        values = [(int(bits != 0), n) for bits, n in tally.items()]
+        numbers_of = {bits: decode(bits) for bits in tally}
+    elif code == "b1":
+        numbers_of = {bits: int(bits != 0) for bits in tally}
     else:
         over = 1 << (8 * (one.kind.size or 0))
         half = over // 2 if code[0] == "i" else over
-        values = [
-            (bits - over if bits >= half else bits, n) for bits, n in tally.items()
-        ]
-    return _of_counts(values, code)
+        numbers_of = {bits: bits - over if bits >= half else bits for bits in tally}
+    found = _of_counts([(numbers_of[bits], n) for bits, n in tally.items()], code)
+    found.first_nan, found.first_infinite = first_nan, first_infinite
+    finite = [number for number in numbers_of.values() if math.isfinite(number)]
+    if finite:
+        ends = min(finite), max(finite)
+        wanted = [{b for b, number in numbers_of.items() if number == e} for e in ends]
+        found.first_least, found.first_greatest = _first_places(
+            stream, size, one, wanted
+        )
+    return found
 
 
 def _of_counts(values: Iterable[tuple[float, int]], code: str) -> Summary:
@@ -1352,15 +1738,24 @@ def _whole_numbers(stream: IO[bytes], size: int, one: Entry) -> Summary:
     found = Summary()
     low = high = None
     total = added = squared = 0
-    for piece in _pieces(stream, size, one):
+    for number, piece in enumerate(_pieces(stream, size, one)):
         numbers = _read_as(piece, letter, one.big).tolist()
         found.zero += numbers.count(0)
         total += len(numbers)
         added += sum(numbers)
         squared += sum(map(operator.mul, numbers, numbers))
         least, greatest = min(numbers), max(numbers)
-        low = least if low is None else min(low, least)
-        high = greatest if high is None else max(high, greatest)
+        start = number * _PIECE
+        if low is None or least < low:
+            low, found.first_least = least, None
+        if least == low:
+            args = (least, numbers, start, one)
+            found.first_least = _first_of(found.first_least, *args)
+        if high is None or greatest > high:
+            high, found.first_greatest = greatest, None
+        if greatest == high:
+            args = (greatest, numbers, start, one)
+            found.first_greatest = _first_of(found.first_greatest, *args)
     if low is None or high is None:
         return found
     found.least, found.greatest = str(low), str(high)
@@ -1397,6 +1792,7 @@ def _floating(stream: IO[bytes], size: int, one: Entry) -> Summary:
     low, high, total, about = math.inf, -math.inf, 0, 0.0
     for number, piece in enumerate(_pieces(stream, size, one)):
         numbers = _read_as(piece, letter, one.big).tolist()
+        stands, start = numbers, number * _PIECE  # with what is not finite
         added = sum(numbers)
         if not math.isfinite(added):  # something is not, or the sum itself is too large
             kept = _finite(numbers)
@@ -1405,14 +1801,23 @@ def _floating(stream: IO[bytes], size: int, one: Entry) -> Summary:
             ended = len(numbers) - len(kept) - not_numbers
             found.nan += not_numbers
             found.infinite += ended
-            start = number * _PIECE
             found.first_nan = _earlier(found.first_nan, marks, start, one)
             if ended and not _settled(found.first_infinite, one):
                 marks = bytes(map(math.isinf, numbers))
                 found.first_infinite = _earlier(found.first_infinite, marks, start, one)
             numbers, added = kept, sum(kept)
         if numbers:
-            low, high = min(low, min(numbers)), max(high, max(numbers))
+            least, greatest = min(numbers), max(numbers)
+            if least < low:
+                low, found.first_least = least, None
+            if least == low:
+                args = (least, stands, start, one)
+                found.first_least = _first_of(found.first_least, *args)
+            if greatest > high:
+                high, found.first_greatest = greatest, None
+            if greatest == high:
+                args = (greatest, stands, start, one)
+                found.first_greatest = _first_of(found.first_greatest, *args)
             total += len(numbers)
             about += added
             found.zero += numbers.count(0.0)

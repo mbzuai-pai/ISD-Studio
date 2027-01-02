@@ -19,6 +19,30 @@ export type ApplyRequest = {
 	records: SequenceInput[];
 };
 
+/**
+ * A window of an array in cells of `down` rows and `along` columns, the last
+ * row and the last column of cells of fewer where the window ends within them.
+ */
+export type ArrayCells = {
+	down: number;
+	along: number;
+	/**
+	 * Rows of cells: of each the smallest finite value, written as `values` are; null
+	 * where it has none. Of zeros, -0.0 is the smaller.
+	 */
+	least: ((string | null)[])[];
+	/** The same of the greatest; of zeros, 0.0 is the greater. */
+	greatest: ((string | null)[])[];
+	/**
+	 * The mean of the finite values, and of booleans the share that is true; null where
+	 * there is none. Rounded as a float64, so it can pass the texts of the ends by as much
+	 * as those are shortened.
+	 */
+	mean: ((number | null)[])[];
+	/** How many values of each cell are nan or infinite. */
+	odd: number[][];
+};
+
 export type ArrayEntry = {
 	/** As the file names it: empty for the one array of a `.npy`. */
 	name: string;
@@ -92,6 +116,10 @@ export type ArraySummary = {
 	first_nan: number[] | null;
 	/** The same of the first value without end. */
 	first_infinite: number[] | null;
+	/** The same of the first value that is `least`, where -0.0 is the same as 0.0. */
+	first_least: number[] | null;
+	/** The same of the first value that is `greatest`. */
+	first_greatest: number[] | null;
 };
 
 /** One array of a file: its entry, its summary and a window of its values. */
@@ -152,6 +180,11 @@ export type ArrayValues = {
 	 * whole.
 	 */
 	texts_cut_at: number | null;
+	/**
+	 * The window in cells, where `down` or `along` of the request is more than 1;
+	 * `values` is then empty. Null otherwise.
+	 */
+	cells: ArrayCells | null;
 };
 
 export type Artifact = {

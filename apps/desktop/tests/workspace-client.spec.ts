@@ -343,6 +343,13 @@ test("the arrays of a file and one of them are asked as the routes take them", a
 				}),
 				await readArray(3, { ref: "a", summary: false }),
 				await readArray(3, { ref: "a", summary: true }),
+				await readArray(3, {
+					ref: "a",
+					limit: 1280,
+					across: 5120,
+					down: 10,
+					along: 40,
+				}),
 			);
 		},
 	);
@@ -365,8 +372,15 @@ test("the arrays of a file and one of them are asked as the routes take them", a
 		// values at once is asked for as 0; to wait for the summary is what goes unsaid
 		call("array", { ref: "a", summary: 0 }),
 		call("array", { ref: "a" }),
+		call("array", {
+			ref: "a",
+			limit: 1280,
+			across: 5120,
+			down: 10,
+			along: 40,
+		}),
 	]);
-	expect(got).toEqual(Array(5).fill(answer));
+	expect(got).toEqual(Array(6).fill(answer));
 	for (const read of [
 		(signal: AbortSignal) => readArrays(3, "a", signal),
 		(signal: AbortSignal) => readArray(3, { ref: "a" }, signal),

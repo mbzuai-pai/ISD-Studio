@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from isd_workspace_protocol.arrays import (
+    ArrayCells,
     ArrayEntry,
     ArrayFile,
     ArraySummary,
@@ -143,6 +144,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     Table,
     TextLine,
     TextFile,
+    ArrayCells,
     ArrayEntry,
     ArrayFile,
     ArraySummary,
