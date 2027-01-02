@@ -164,11 +164,11 @@ export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 	return useMemo(
 		() => [
 			...rows.map((row) => ({
-				// It is searched too.
 				id: row.agent,
 				group: "Sessions",
 				label: titleOf(row),
 				also: row.before,
+				unseen: row.agent,
 				icon: Sparkles,
 				value: row.state === "needs you" ? "Needs you" : row.told,
 				onSelect: () => shows(sessions, row),

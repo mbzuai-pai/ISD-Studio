@@ -5,6 +5,7 @@ import {
 	type KeyboardEvent,
 	type MouseEvent,
 	type PointerEvent,
+	type DragEvent as ReactDragEvent,
 	type RefObject,
 	useEffect,
 	useId,
@@ -79,8 +80,36 @@ const TOLD_AT_ONCE = 3;
 const GATHERED = 200;
 /** Whoever writes a name has paused already when it is looked for. So much longer, and they have stopped. */
 const PAUSED = 350;
-/** What "Attach" asks the field for: an "@", with its list. */
+/** What "Attach" asks the field for: an "@", with its list; or for the name of what was chosen elsewhere. */
 export const REFER = "isd:refer";
+/**
+ * Writes the name of what was chosen elsewhere in the window into the message, where its caret is. Comes back with whether there is a
+ * message box that takes it.
+ */
+export function addToMessage(one: Referable): boolean {
+	const field = [
+		...document.querySelectorAll<HTMLElement>(
+			'[data-slot="composer"] [data-initial-focus]',
+		),
+	].find((el) => el.checkVisibility());
+	const asks = new CustomEvent(REFER, { detail: one, cancelable: true });
+	return !!field && !field.dispatchEvent(asks);
+}
+/** What is dragged to a message from elsewhere in the window. Of what comes from outside of it nobody knows what it is. */
+let dragged: Referable | undefined;
+/** For a row that stands for something: it can be dragged into the message that is being written. */
+export const dragsToMessage = (one: Referable | undefined) =>
+	one && {
+		draggable: true,
+		onDragStart: ({ dataTransfer }: ReactDragEvent) => {
+			dragged = one;
+			dataTransfer.effectAllowed = "copy";
+			dataTransfer.setData("text/plain", one.name);
+		},
+		onDragEnd: () => {
+			dragged = undefined;
+		},
+	};
 /** A sign that belongs to the word before it. */
 const CLOSES = /^[.,;:!?)\]}”’»，。、；：！？）」』】]$/;
 
@@ -693,6 +722,29 @@ export function useReferring(
 		document.execCommand("insertText", false, text);
 		if (typed) document.execCommand("insertText", false, typed);
 	};
+	/** What was chosen elsewhere stands where the caret is, apart from the words around it. */
+	const put = (one: Referable) => {
+		const el = field.current;
+		if (!el || !refers) return false;
+		close();
+		const words = wordsFor(one, spokenOf(el.value, known()));
+		add({ ...one, words });
+		setSaid(words);
+		el.focus();
+		// What is selected stays: it was not to be replaced.
+		const from = el.selectionEnd;
+		el.setSelectionRange(from, from);
+		const before = /(^|\s)$/.test(el.value.slice(0, from)) ? "" : " ";
+		const space = isApart(el.value.slice(from)) ? "" : " ";
+		closed.current = { from: from + before.length, typed: words.slice(1) };
+		document.execCommand("insertText", false, before + words + space);
+		spaced.current = space ? el.selectionEnd - 1 : undefined;
+		// They write on behind the space that stands there already.
+		const end = el.selectionEnd;
+		if (!space && /\s/.test(el.value[end] ?? ""))
+			el.setSelectionRange(end + 1, end + 1);
+		return true;
+	};
 	const takeBack = () => {
 		const el = field.current;
 		const written = offered.current;
@@ -732,8 +784,9 @@ export function useReferring(
 		takeBack();
 		leave();
 	}, [isReferring]);
-	const heard = useRef({ closesUp, offer, changes, hasChanged });
-	heard.current = { closesUp, offer, changes, hasChanged };
+	const takes = refers !== undefined;
+	const heard = useRef({ closesUp, offer, put, takes, changes, hasChanged });
+	heard.current = { closesUp, offer, put, takes, changes, hasChanged };
 	useEffect(() => {
 		const el = field.current;
 		const before = (event: InputEvent) => {
@@ -741,12 +794,52 @@ export function useReferring(
 			heard.current.closesUp(event);
 		};
 		const after = () => heard.current.hasChanged();
-		const refer = (event: Event) =>
-			heard.current.offer((event as CustomEvent<string>).detail ?? "");
+		const refer = (event: Event) => {
+			const { detail } = event as CustomEvent<string | Referable | null>;
+			if (!detail || typeof detail === "string")
+				heard.current.offer(detail ?? "");
+			else if (heard.current.put(detail)) event.preventDefault();
+		};
 		el?.addEventListener("beforeinput", before);
 		el?.addEventListener("input", after);
 		el?.addEventListener(REFER, refer);
+		// It can be let go anywhere on the card: in the words it stands where it was let go, and else where the caret is.
+		const card = el?.closest<HTMLElement>('[data-slot="composer"]');
+		const over = (event: DragEvent) => {
+			if (!card || !dragged || !heard.current.takes) return;
+			event.preventDefault();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+			card.dataset.over = "";
+		};
+		// From one thing on the card to the next one it is still over it.
+		const out = ({ clientX, clientY }: DragEvent) => {
+			const box = card?.getBoundingClientRect();
+			const isIn =
+				box &&
+				clientX > box.left &&
+				clientX < box.right &&
+				clientY > box.top &&
+				clientY < box.bottom;
+			if (!isIn) delete card?.dataset.over;
+		};
+		const drop = (event: DragEvent) => {
+			if (!el || !card || !dragged || !heard.current.takes) return;
+			event.preventDefault();
+			delete card.dataset.over;
+			const at = document.caretPositionFromPoint?.(
+				event.clientX,
+				event.clientY,
+			);
+			if (at?.offsetNode === el) el.setSelectionRange(at.offset, at.offset);
+			heard.current.put(dragged);
+		};
+		card?.addEventListener("dragover", over);
+		card?.addEventListener("dragleave", out);
+		card?.addEventListener("drop", drop);
 		return () => {
+			card?.removeEventListener("dragover", over);
+			card?.removeEventListener("dragleave", out);
+			card?.removeEventListener("drop", drop);
 			el?.removeEventListener("beforeinput", before);
 			el?.removeEventListener("input", after);
 			el?.removeEventListener(REFER, refer);

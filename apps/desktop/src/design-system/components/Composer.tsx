@@ -765,6 +765,8 @@ export function Composer({
 				"group/composer @container/composer floating rounded-3xl shadow-card outline-none",
 				// The caret says where the person writes; the card's edge says so from further away.
 				"focus-within:shadow-[0_0_0_1.5px_var(--outline),0_6px_20px_rgb(15_20_30/0.06)] forced-colors:focus-within:outline-2 forced-colors:focus-within:outline-solid",
+				// What is dragged over it can be let go here.
+				"data-over:shadow-[0_0_0_2px_var(--chalk)] forced-colors:data-over:outline-4 forced-colors:data-over:outline-solid",
 				"low:flex low:flex-wrap low:items-end low:pr-1.5 low:pb-1.5",
 				className,
 			)}

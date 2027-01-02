@@ -19,6 +19,7 @@ export {
 	actorLabel,
 	actorTextClass,
 	agentName,
+	glyphOf,
 	isAgentTone,
 	type ShownActor,
 	type ShownSession,
@@ -199,4 +200,9 @@ export {
 	turnTime,
 } from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";
-export type { Found, Refers } from "./useReferring";
+export {
+	addToMessage,
+	dragsToMessage,
+	type Found,
+	type Refers,
+} from "./useReferring";

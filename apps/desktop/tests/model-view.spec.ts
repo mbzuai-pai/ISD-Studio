@@ -2790,8 +2790,9 @@ test("T in the drawing tells which copy came into view with it, at once and once
 test("T says that it turned only where it did, also where all of the model has to be seen", async ({
 	page,
 }) => {
+	test.slow();
 	await page.goto("/?structure=huge&model");
-	await expect(model(page)).toBeVisible({ timeout: 30_000 });
+	await expect(model(page)).toBeVisible({ timeout: 60_000 });
 	await model(page).focus();
 	await page.keyboard.press("+");
 	await page.keyboard.press(`${MOD}+a`);

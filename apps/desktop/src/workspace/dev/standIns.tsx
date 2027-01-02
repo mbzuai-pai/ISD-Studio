@@ -636,9 +636,11 @@ const standIns: View[] = [
 export function registerStandIns(
 	registry: ViewRegistry,
 	regions: readonly ViewRegion[],
+	/** Those of which the page has the real ones. */
+	but: readonly string[] = [],
 ) {
 	const undo = standIns
-		.filter((view) => regions.includes(view.region))
+		.filter((view) => regions.includes(view.region) && !but.includes(view.id))
 		.map((view) => registry.register(view));
 	return () => {
 		for (const f of undo) f();

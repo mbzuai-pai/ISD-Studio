@@ -6,6 +6,8 @@ const form = (options: Intl.DateTimeFormatOptions) =>
 const FORMS = {
 	/** "07:05" */
 	time: form({ hour: "2-digit", minute: "2-digit" }),
+	/** "07:05:31" */
+	timeInFull: form({ hour: "2-digit", minute: "2-digit", second: "2-digit" }),
 	/** "4 Jul" */
 	day: form({ day: "numeric", month: "short" }),
 	/** "4 Jul 2026" */

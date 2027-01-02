@@ -17,7 +17,7 @@ import {
 	shownLayout,
 	sizeOf,
 } from "../src/workspace/layout";
-import { matchOf } from "../src/workspace/matching";
+import { hasWords, matchOf } from "../src/workspace/matching";
 import {
 	layoutKey,
 	readLayout,
@@ -763,6 +763,17 @@ test.describe("what the palette finds", () => {
 		expect(found("rna7")).toEqual(["Fold"]);
 		expect(found("001")).toEqual(["RNA-001"]);
 		expect(found("spect")).toEqual(["Show"]);
+	});
+
+	test("however large its letters are, and however they are put together", () => {
+		const path = "data/Größe Ångström.csv";
+		for (const typed of ["größe", "GRÖSSE", "grösse", "ÅNGSTRÖM data"]) {
+			expect(hasWords(path, typed)).toBe(true);
+			expect(hasWords(path.normalize("NFD"), typed)).toBe(true);
+			expect(hasWords(path, typed.normalize("NFD"))).toBe(true);
+			expect(matchOf(path.normalize("NFD"), typed)).toBeGreaterThan(0);
+		}
+		expect(hasWords(path, "grosse")).toBe(false);
 	});
 
 	test("never by letters that only stand in a row somewhere", () => {

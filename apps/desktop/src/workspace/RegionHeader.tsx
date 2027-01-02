@@ -1,11 +1,11 @@
 // The first row of a region: its title, or what its view puts there (the session's name), or, for the lower panel, its tabs; its
 // one menu; and a close button where the region has one: a sheet, the inspector and the lower panel. The menu holds what the
 // hosted view adds to it, then Hide where the row has no close button, and then a "Resize" group of three commands, Minimum,
-// Default and Maximum, each with its size, for people who do not drag (docs/design/design-system.md, section 4). They are
-// commands and not a choice that stays marked: the one that is the size now is unavailable and says so.
+// Default and Maximum, for people who do not drag (docs/design/design-system.md, section 4). They are commands and not a choice
+// that stays marked: the one that is the size now is not there.
 import { Ellipsis, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Tooltip } from "@/components/ui/tooltip";
+import { isCut, Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
 import { movesWindow } from "./context";
@@ -28,7 +28,7 @@ export type RegionHeaderProps = {
 	views?: readonly View[];
 	current?: string | null;
 	onView?: (id: string) => void;
-	/** The size shown and the column's height, for the entries that say what each choice gives. */
+	/** The size shown and the column's height: what the region can be made. */
 	shown: number;
 	column: number;
 	limitsMax: number;
@@ -70,6 +70,9 @@ export function RegionHeader({
 	// The minimum and the default are the region's own; the maximum is what this window lets it reach.
 	const size = (which: "min" | "default" | "max") =>
 		which === "max" ? limitsMax : sizeOf(region, which, column);
+	const sizes = (["min", "default", "max"] as const).filter(
+		(which) => Math.round(shown) !== size(which),
+	);
 	const groups: MenuEntry[][] = [
 		[...viewEntries],
 		onHide
@@ -82,23 +85,18 @@ export function RegionHeader({
 					},
 				]
 			: [],
-		resizable
+		resizable && sizes.length > 0
 			? [
 					{ type: "heading", id: "resize", label: "Resize" },
-					...(["min", "default", "max"] as const).map((which): MenuEntry => {
-						const px = size(which);
-						return {
+					...sizes.map(
+						(which): MenuEntry => ({
 							id: which,
 							label: { min: "Minimum", default: "Default", max: "Maximum" }[
 								which
 							],
-							trailing: <span className="text-quiet">{px} px</span>,
-							// A size is a number and not a mode: the one the region has now is not offered again, and says why.
-							unavailable:
-								Math.round(shown) === px ? "Already this size" : undefined,
-							onSelect: () => onResize(px),
-						};
-					}),
+							onSelect: () => onResize(size(which)),
+						}),
+					),
 				]
 			: [],
 	];
@@ -164,9 +162,14 @@ export function RegionHeader({
 			) : (
 				<div className="flex min-w-0 flex-1 items-center">
 					{typeof head === "string" ? (
-						<h2 className="min-w-0 truncate pl-[calc(var(--region-inset)-var(--row-inset))] text-base font-semibold">
-							{head}
-						</h2>
+						<Tooltip content={head} side="bottom" when={isCut}>
+							<h2
+								data-name
+								className="min-w-0 truncate pl-[calc(var(--region-inset)-var(--row-inset))] text-base font-semibold"
+							>
+								{head}
+							</h2>
+						</Tooltip>
 					) : (
 						<>
 							{/* The control that stands here names what the view shows, and not the region. The sidebar has none: its sections are its headings. */}

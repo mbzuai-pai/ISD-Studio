@@ -4,6 +4,7 @@
 import {
 	Cog,
 	FileQuestion,
+	type LucideIcon,
 	Sparkles,
 	SquareTerminal,
 	User,
@@ -92,15 +93,9 @@ export function actorTextClass(actor: ShownActor): string {
 	return "text-quiet";
 }
 
-/** The actor's Lucide glyph, 16 px by default; `aria-hidden`, because the words always sit beside it. */
-export function ActorGlyph({
-	actor,
-	className,
-}: {
-	actor: ShownActor;
-	className?: string;
-}) {
-	const Glyph = {
+/** The actor's Lucide glyph. */
+export const glyphOf = (actor: ShownActor): LucideIcon =>
+	({
 		user: User,
 		agent: Sparkles,
 		tool: SquareTerminal,
@@ -108,7 +103,17 @@ export function ActorGlyph({
 		outside:
 			actor.kind === "outside" && actor.reportedBy ? Sparkles : FileQuestion,
 		unknown: FileQuestion,
-	}[actor.kind];
+	})[actor.kind];
+
+/** The same as it is drawn, 16 px by default; `aria-hidden`, because the words always sit beside it. */
+export function ActorGlyph({
+	actor,
+	className,
+}: {
+	actor: ShownActor;
+	className?: string;
+}) {
+	const Glyph = glyphOf(actor);
 	return (
 		<Glyph
 			aria-hidden

@@ -53,7 +53,7 @@ import {
 	shownLayout,
 	sizeField,
 } from "./layout";
-import { COMMANDS, Palette, type PaletteEntry } from "./Palette";
+import { COMMANDS, type Found, Palette, type PaletteEntry } from "./Palette";
 import {
 	activeControl,
 	createPlaces,
@@ -90,6 +90,8 @@ export type ShellProps = {
 	onSettings?: () => void;
 	/** What the palette offers beside the frame's own commands: resources, tools, commands, sessions. */
 	palette?: readonly PaletteEntry[];
+	/** And what it looks for while somebody types: the files of the project. */
+	onFind?: (words: string) => Promise<Found>;
 	/** The canvas: tab groups, or a viewer. Its first row is a `CanvasTitleRow`, and its viewer body a `ViewerBody`. */
 	canvas: ReactNode;
 	/** The composer's card in one row, which floats at the canvas's foot below 868 px (B04). */
@@ -300,6 +302,7 @@ export function Shell({
 	onNewSession,
 	onSettings,
 	palette = NO_ENTRIES,
+	onFind,
 	canvas,
 	composerStrip,
 	agentStatus = null,
@@ -673,6 +676,12 @@ export function Shell({
 		onAgentStatus?.();
 		openAgentAt(AGENT_SPOT[agentStatus]);
 	};
+	const resourceOpened = () => {
+		if (shown.band === "narrow" && shown.main === "agent")
+			update({ main: "canvas" });
+		setSheet(null);
+		if (sheet || !byPointer()) setLand({ how: "opened", region: "canvas" });
+	};
 	/** The palette lies over the workspace: a sheet that is open goes, and the person goes back to where they were before it. */
 	const openPalette = () => {
 		const at = activeControl();
@@ -705,6 +714,7 @@ export function Shell({
 			else focusCanvas();
 		}
 		chosen?.onSelect();
+		if (chosen?.opens) resourceOpened();
 		if (chosen?.leadsTo) openAgentAt(chosen.leadsTo);
 	};
 	const newSession =
@@ -927,12 +937,7 @@ export function Shell({
 		projectKey,
 		sheet,
 		closeSheet,
-		resourceOpened: () => {
-			if (shown.band === "narrow" && shown.main === "agent")
-				update({ main: "canvas" });
-			setSheet(null);
-			if (sheet || !byPointer()) setLand({ how: "opened", region: "canvas" });
-		},
+		resourceOpened,
 		toggle: (region, by = "key") => toggle(region, by),
 		toggles,
 		setMain: (main) => showMain(main, "key"),
@@ -1229,6 +1234,7 @@ export function Shell({
 				id: `toggle-${region}`,
 				group: COMMANDS,
 				label: `${toggles[region].pressed ? "Hide" : "Show"} ${name}`,
+				unseen: region === "dock" ? "toggle dock" : "toggle",
 				shortcut: TOGGLE_KEYS[region],
 				onSelect: () => toggle(region, "key"),
 			})),
@@ -1372,6 +1378,7 @@ export function Shell({
 						...palette.filter((entry) => entry.group === COMMANDS),
 						...own,
 					]}
+					find={onFind}
 					onClosed={paletteClosed}
 				/>
 			</div>

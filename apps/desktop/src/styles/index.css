@@ -343,9 +343,9 @@
 	color: var(--chalk);
 	font-weight: 500;
 	@media (forced-colors: active) {
-		outline: 2px solid Highlight;
-		outline-offset: -2px;
-		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		/* Thinner than focus, which may be on the row beside it, and wider where it has both. */
+		outline: 1px solid Highlight;
+		outline-offset: -1px;
 		:root:not([data-pointer])
 			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
 			outline-width: 4px;

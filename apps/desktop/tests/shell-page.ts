@@ -1,7 +1,13 @@
 // What the workspace shell's tests share: the development-only frame at /?shell (it is not in the production build, so these
 // tests run against the bundle of such pages that playwright.config.ts serves), and the five windows of
 // docs/design/design-system.md, section 4.
-import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import {
+	expect,
+	type Locator,
+	type Page,
+	type Route,
+	test,
+} from "@playwright/test";
 import { DEV, MODULES } from "./components-page";
 
 export { DEV };
@@ -678,4 +684,17 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 		}
 		return out;
 	});
+}
+
+/**
+ * For the tests of a whole file: a page that threw something fails them. React takes all of it away then, and a test that looks for
+ * nothing would find that.
+ */
+export function noticesErrors() {
+	const thrown: string[] = [];
+	test.beforeEach(({ page }) => {
+		thrown.length = 0;
+		page.on("pageerror", ({ message }) => thrown.push(message));
+	});
+	test.afterEach(() => expect(thrown).toEqual([]));
 }

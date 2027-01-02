@@ -366,7 +366,8 @@ test.describe("with the keyboard", () => {
 				await page.keyboard.press("0");
 				await button(page, "Drawn as: Drawing").click();
 				await page.getByRole("menuitemradio", { name: form }).click();
-				await drawing(page).focus();
+				// Once the menu is closed the drawing is given the focus: a key before that is not counted as the use of the keyboard.
+				await expect(drawing(page)).toBeFocused();
 			}
 			await page.keyboard.press("Home");
 			const there = await placeOf(page, 1);

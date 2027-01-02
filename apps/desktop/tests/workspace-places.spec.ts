@@ -8,6 +8,7 @@ import {
 	layoutKey,
 	MOD,
 	messageField,
+	noticesErrors,
 	openShell,
 	region,
 	resizeTo,
@@ -16,6 +17,8 @@ import {
 	toggle,
 } from "./shell-page";
 
+noticesErrors();
+
 test.use({ baseURL: DEV });
 
 const WIDE = { width: 1360, height: 860 };
@@ -23,7 +26,7 @@ const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const field = (page: Page) => page.getByLabel("Stand-in sidebar field");
 const palette = (page: Page) =>
-	page.getByLabel("Search commands, data and sessions");
+	page.getByLabel("Search data, files, sessions and commands");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const resource = (page: Page, n: number) =>

@@ -188,7 +188,7 @@ export function probe(root: Locator): Promise<Probes> {
 			const wash = getComputedStyle(swatch).backgroundColor;
 			swatch.remove();
 			const drawn = forced
-				? s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 2
+				? s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 1
 				: s.backgroundColor === wash && Number(s.fontWeight) >= 500;
 			graphics.push({
 				what: `selection of ${name(el)}${drawn ? "" : " (not drawn)"}`,

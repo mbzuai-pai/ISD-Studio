@@ -7,6 +7,7 @@ import {
 	layoutKey,
 	MOD,
 	messageField,
+	noticesErrors,
 	openShell,
 	region,
 	resizeTo,
@@ -15,12 +16,14 @@ import {
 	toggle,
 } from "./shell-page";
 
+noticesErrors();
+
 test.use({ baseURL: DEV });
 
 const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const palette = (page: Page) =>
-	page.getByLabel("Search commands, data and sessions");
+	page.getByLabel("Search data, files, sessions and commands");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const safe = (page: Page) => page.getByRole("button", { name: "Keep it" });
