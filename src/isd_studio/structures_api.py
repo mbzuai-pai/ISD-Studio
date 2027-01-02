@@ -14,12 +14,15 @@ held, and no more than :data:`AT_ONCE` of them at a time: the others wait their 
 import asyncio
 import contextlib
 import hashlib
+import io
 import os
 import stat
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path, PurePath
-from typing import Annotated, Final, TypeVar
+from typing import Annotated, Any, Final, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -49,6 +52,9 @@ from isd_workspace_protocol.structures import (
 __all__ = [
     "AT_ONCE",
     "MISSING",
+    "StoppableFile",
+    "Stopped",
+    "UnderWay",
     "answered",
     "as_content",
     "as_read",
@@ -57,6 +63,7 @@ __all__ = [
     "in_turn",
     "opened_file",
     "read_unchanged",
+    "stopped_when_cancelled",
     "structures_router",
 ]
 
@@ -155,6 +162,53 @@ def _answer(
     except (structurefiles.StructureError, modelfiles.ModelFileError) as exc:
         raise HTTPException(422, str(exc)) from exc
     return answered(answer)
+
+
+class Stopped(Exception):
+    """The request of an answer is cancelled: its thread ends here."""
+
+
+class StoppableFile(io.BufferedReader):
+    """The file that one answer reads. Once ``stop`` is set no more of it is read, and
+    :class:`Stopped` ends whoever asks, also for no bytes."""
+
+    def __init__(self, descriptor: int, stop: threading.Event) -> None:
+        super().__init__(io.FileIO(descriptor, closefd=False))
+        self._stop = stop
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self._stop.is_set():
+            raise Stopped
+        return super().read(size)
+
+
+UnderWay = set[tuple["asyncio.Task[Any]", threading.Event]]
+
+
+@contextmanager
+def stopped_when_cancelled(under_way: UnderWay) -> Iterator[threading.Event]:
+    """The event that ends the threads of one request, set where the request is
+    cancelled: uvicorn cancels those still under way when the service ends and its time
+    of grace is over, and no thread ends by that.
+
+    They are cancelled in one go, but each learns of it only after the one before has
+    been logged, which is slow beside a thread that still works. So the first ends the
+    threads of all of ``under_way`` that are cancelled too."""
+    stop = threading.Event()
+    task = asyncio.current_task()
+    assert task is not None
+    mine = (task, stop)
+    under_way.add(mine)
+    try:
+        yield stop
+    except asyncio.CancelledError:
+        stop.set()
+        for other, its_stop in under_way:
+            if other.cancelling():
+                its_stop.set()
+        raise
+    finally:
+        under_way.discard(mine)
 
 
 def answered(answer: ProtocolModel, *, exclude_unset: bool = False) -> Response:

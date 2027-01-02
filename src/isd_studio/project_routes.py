@@ -30,6 +30,7 @@ from isd_studio.job_commands import ProjectJobs
 from isd_studio.job_reads import JobReads
 from isd_studio.policy.state import VIEW, SettingsStore
 from isd_studio.reads_api import reads_router
+from isd_studio.sequences_api import sequences_router
 from isd_studio.structures_api import structures_router
 from isd_studio.tables_api import tables_router
 from isd_studio.text_api import text_router
@@ -90,6 +91,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         )
         app.include_router(structures_router(projects, caller.reader))
         app.include_router(arrays_router(projects, caller.reader))
+        app.include_router(sequences_router(projects, caller.reader))
         app.include_router(figures_router(projects, caller.reader))
         app.include_router(tables_router(projects, caller.reader))
         app.include_router(text_router(projects, caller.reader))

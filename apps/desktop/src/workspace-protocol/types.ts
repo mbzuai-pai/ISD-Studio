@@ -914,6 +914,97 @@ export type SelectionShape = {
 	coords: (number | number[])[];
 };
 
+/** Some records of a FASTA file. */
+export type SequenceFile = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that were read. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	/**
+	 * What most of the file is. A reader treats one that it does not know as
+	 * `other`.
+	 */
+	letters: "rna" | "dna" | "protein" | "other" | (string & Record<never, never>);
+	/**
+	 * More than one record, all of the same length, and at least one gap (`-` or
+	 * `.`) in the file.
+	 */
+	aligned: boolean;
+	/** The records of the file. */
+	records: number;
+	/**
+	 * Those that `find` leaves: those whose line of a name has all its words. All of
+	 * them without one.
+	 */
+	total: number;
+	/**
+	 * How many of `total` have all the words of `find` in the name itself; null
+	 * without `find`.
+	 */
+	named: number | null;
+	/** Of the lengths in letters, of all records; 0 where there are none. */
+	shortest: number;
+	longest: number;
+	sum: number;
+	/** The place, from 0, of the first row among the records that `find` leaves. */
+	from: number;
+	/**
+	 * Fewer than were asked for where their letters would be more than an answer has,
+	 * and never none while `from` is below `total`.
+	 */
+	rows: SequenceRow[];
+};
+
+/** One place where the motif stands. */
+export type SequenceHit = {
+	/** The record, from 1. */
+	nth: number;
+	name: string;
+	/**
+	 * The first letter and the last, from 1, both in it, counted in the letters of the
+	 * record as they stand in the file; in an alignment, its columns.
+	 */
+	from: number;
+	to: number;
+	/**
+	 * `-` where the reverse complement of the motif stands here, on the strand of the
+	 * file.
+	 */
+	strand: "+" | "-" | (string & Record<never, never>);
+	/** `name` is longer than this; absent where it is not. */
+	cut?: boolean;
+};
+
+/** Where a motif stands, some places at a time. */
+export type SequenceHits = {
+	lineage: string;
+	rev: number;
+	ref: ResourceRef;
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	notes: string[];
+	/** In the order of the records, then by `from`, and of one place `+` first. */
+	hits: SequenceHit[];
+	/** How many there are from where this answer began, as far as it was looked. */
+	counted: number;
+	/**
+	 * Whether it was looked to the end of the file, or of the record of `nth`; false
+	 * where `until` is before that end.
+	 */
+	whole: boolean;
+	/**
+	 * What `after` takes to go on from here; null where there is nothing more before
+	 * the end, or before `until`.
+	 */
+	next: string | null;
+};
+
 export type SequenceInput = {
 	id: string;
 	sequence: string;
@@ -922,6 +1013,42 @@ export type SequenceInput = {
 export type SequenceRecord = {
 	id: string;
 	sequence: string;
+};
+
+/** One record of the file, with the letters that were asked for. */
+export type SequenceRow = {
+	/** Which record of the file it is, from 1, whatever `find` says. */
+	nth: number;
+	/**
+	 * The line of its name up to the first blank or tab, without the `>`; empty where
+	 * the line has none, and for a file without such a line.
+	 */
+	name: string;
+	/** The rest of that line. */
+	about: string;
+	/** The letters of the record. */
+	length: number;
+	/**
+	 * How many of them are G or C, small ones too; null for proteins and other
+	 * letters.
+	 */
+	gc: number | null;
+	/** How many are A, C, G, T or U; null for proteins and other letters. */
+	known: number | null;
+	/** A structure in brackets follows the sequence. */
+	folded: boolean;
+	/**
+	 * The letters from `left` on, `across` of them at most, as they are written; one
+	 * that is not printable ASCII is `?`.
+	 */
+	sequence: string;
+	/**
+	 * The signs of the brackets under those letters; null where `folded` is false, and
+	 * where `across` is 0.
+	 */
+	structure: string | null;
+	/** `name` or `about` is longer than this; absent where neither is. */
+	cut?: boolean;
 };
 
 /**

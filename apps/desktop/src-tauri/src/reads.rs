@@ -1,5 +1,6 @@
 //! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`,
-//! `tables_api.py`, `text_api.py`, `arrays_api.py`), which the window names from the list
+//! `tables_api.py`, `text_api.py`, `arrays_api.py`, `sequences_api.py`), which the window
+//! names from the list
 //! here: it gives the project's number and the query's values, and the path is made in the
 //! shell. Nothing is written or asked twice. An answer is handed on as the service wrote it,
 //! and a refusal reaches the window as data, as the agent's does.
@@ -11,8 +12,8 @@ use serde_json::{json, value::RawValue, Value};
 use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
-/// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 10] = [
+/// Each read, which is also the end of its path, and what its query may hold.
+const READS: [(&str, &[&str]); 12] = [
     (
         "array",
         &[
@@ -28,6 +29,14 @@ const READS: [(&str, &[&str]); 10] = [
         "resources",
         &["kind", "after", "limit", "dataset", "experiment"],
     ),
+    (
+        "sequences",
+        &["ref", "from", "limit", "left", "across", "find"],
+    ),
+    (
+        "sequences/find",
+        &["ref", "what", "nth", "both", "after", "until", "limit"],
+    ),
     ("structure", &["ref", "of"]),
     (
         "table",
@@ -41,10 +50,10 @@ const READS: [(&str, &[&str]); 10] = [
     ),
 ];
 
-/// The time of a structure or of arrays, instead of the usual three minutes: the service
-/// makes such answers two at a time, and large summaries of arrays one at a time, so this
-/// also covers the wait behind the others. The largest model files take long to read, align
-/// and write, and the largest arrays to sum.
+/// The time of a structure, of arrays or of sequences, instead of the usual three minutes:
+/// the service makes such answers two at a time, and large summaries of arrays one at a time,
+/// so this also covers the wait behind the others. The largest model files take long to read,
+/// align and write, the largest arrays to sum, and the largest sequence files to look through.
 const LONG_LIMIT: Duration = Duration::from_secs(600);
 
 /// The request that a read is. The project is its number here, though the routes take its
@@ -89,7 +98,10 @@ fn operation(
 }
 
 fn limited(read: &str, request: RequestBuilder) -> RequestBuilder {
-    if matches!(read, "structure" | "array" | "arrays") {
+    if matches!(
+        read,
+        "structure" | "array" | "arrays" | "sequences" | "sequences/find"
+    ) {
         request.timeout(LONG_LIMIT)
     } else {
         request
@@ -265,6 +277,16 @@ mod tests {
                 json!({"only": 1, "near": 2000000, "find": "loss", "ref": "x"}),
                 "text?ref=x&find=loss&near=2000000&only=1",
             ),
+            (
+                "sequences",
+                json!({"find": "RNA 1", "across": 60, "left": 1000000, "limit": 200, "from": 5, "ref": "x"}),
+                "sequences?ref=x&from=5&limit=200&left=1000000&across=60&find=RNA%201",
+            ),
+            (
+                "sequences/find",
+                json!({"limit": 1000, "until": "3:400", "after": "3:120", "both": 1, "nth": 3, "what": "GGNNYA*", "ref": "x"}),
+                "sequences/find?ref=x&what=GGNNYA%2A&nth=3&both=1&after=3%3A120&until=3%3A400&limit=1000",
+            ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (
                 "structure",
@@ -336,6 +358,20 @@ mod tests {
         ] {
             assert!(asked("array", query.clone()).is_err(), "{query}");
         }
+        for query in [
+            json!({"ref": "x", "both": 1}), // a search's
+            json!({"ref": "x", "until": "1:2"}),
+            json!({"ref": "x", "across": -1}),
+        ] {
+            assert!(asked("sequences", query.clone()).is_err(), "{query}");
+        }
+        for query in [
+            json!({"ref": "x", "find": "a"}), // the other's
+            json!({"ref": "x", "both": true}),
+        ] {
+            assert!(asked("sequences/find", query.clone()).is_err(), "{query}");
+        }
+        assert!(asked("sequences/../changes", json!({})).is_err());
         assert!(asked("figure", json!({"ref": "x", "path": "y"})).is_err()); // a picture's
         assert!(asked("picture", json!({"ref": "x", "path": 1.5})).is_err());
         for query in [
@@ -414,13 +450,19 @@ mod tests {
     }
 
     #[test]
-    fn a_structure_and_arrays_are_given_longer() {
+    fn the_large_reads_are_given_longer() {
         let shell = Stand("http://127.0.0.1:1".into());
         let given = |read| {
             let request = prepared(&shell, read, Some(&json!(7)), None).unwrap();
             request.build().unwrap().timeout().copied()
         };
-        for read in ["structure", "array", "arrays"] {
+        for read in [
+            "structure",
+            "array",
+            "arrays",
+            "sequences",
+            "sequences/find",
+        ] {
             assert_eq!(given(read), Some(LONG_LIMIT), "{read}");
         }
         assert_eq!(given("resource"), None); // the client's own

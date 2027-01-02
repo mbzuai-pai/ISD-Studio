@@ -9,6 +9,8 @@ import type {
 	Resolution,
 	Resource,
 	SecondaryStructure,
+	SequenceFile,
+	SequenceHits,
 	Table,
 	TextFile,
 } from "./types";
@@ -16,7 +18,8 @@ import type {
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
 // keeps an answer or asks a second time: who no longer wants one drops it. That does not
 // cancel the request: the service has two places for structures, two for figures, two for
-// pictures and two for arrays, and a request holds one of its kind's until it is answered.
+// pictures, two for arrays and two for sequences, and a request holds one of its kind's until
+// it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
@@ -224,6 +227,72 @@ export const readArray = async (
 		...query,
 		at: at?.join(","),
 		summary: summary === false ? 0 : undefined, // the shell takes no boolean
+	});
+
+/** Which records of a FASTA file, and which of their letters. */
+export type SequenceQuery = {
+	ref: string;
+	/** The first record, from 0, among those that `find` leaves. */
+	from?: number;
+	/** Records: 200 where left out, at most 1,000. */
+	limit?: number;
+	/** The first letter of each, from 0. */
+	left?: number;
+	/** Letters of each, 0 where left out: names and lengths, and no letters. */
+	across?: number;
+	/** Only the records whose line of a name has all these words, in any order. */
+	find?: string;
+};
+
+/**
+ * Some records of the FASTA file of an artifact, with their letters as they stand. A
+ * `signal` does not stop the service: the first read of a file looks through all of it.
+ */
+export const readSequences = async (
+	projectId: number,
+	query: SequenceQuery,
+	signal?: AbortSignal,
+) => wanted<SequenceFile>(signal, "sequences", projectId, query);
+
+/** Letters of a motif that the service takes. */
+const LONGEST_WHAT = 5000;
+
+/** Which motif to look for, and where. */
+export type SequenceFindQuery = {
+	ref: string;
+	/**
+	 * 2 to 5,000 letters: for nucleotides with the codes of IUPAC, for proteins X for any.
+	 * Nothing but N, or but X for proteins, looks for runs of that letter as the file writes
+	 * it, at least so long, and may be one letter.
+	 */
+	what: string;
+	/** One record only, from 1. */
+	nth?: number;
+	/** The other strand too. */
+	both?: boolean;
+	/** The `next` of an answer, to go on from where it ended. */
+	after?: string;
+	/** `record:column`: no hit that begins there or behind, and nothing read for one. */
+	until?: string;
+	/** Hits: 200 where left out, at most 1,000. */
+	limit?: number;
+};
+
+/**
+ * Where a motif stands in a FASTA file, some places at a time. One answer goes only so far
+ * into a large file: `whole` says whether it was all, and `next` where to go on.
+ */
+export const findInSequences = async (
+	projectId: number,
+	{ both, what, ...query }: SequenceFindQuery,
+	signal?: AbortSignal,
+) =>
+	wanted<SequenceHits>(signal, "sequences/find", projectId, {
+		...query,
+		// One letter more than the service takes is enough for it to say that there are too
+		// many. Much more would not fit the request line, and be refused with no sentence.
+		what: what.slice(0, LONGEST_WHAT + 1),
+		both: one(both),
 	});
 
 export const readResource = (projectId: number, ref: string) =>

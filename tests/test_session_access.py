@@ -51,6 +51,7 @@ from isd_studio.policy.model import Grant, SessionRecord, Snapshot
 from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
 from isd_studio.policy.state import VIEW
 from isd_studio.reads_api import reads_router
+from isd_studio.sequences_api import sequences_router
 from isd_studio.session_tokens import LIFETIME, holder_proof
 from isd_studio.structures_api import structures_router
 from isd_studio.tables_api import tables_router
@@ -124,6 +125,7 @@ class Studio:
         app.include_router(reads_router(self.projects, caller.reader))
         app.include_router(structures_router(self.projects, caller.reader))
         app.include_router(arrays_router(self.projects, caller.reader))
+        app.include_router(sequences_router(self.projects, caller.reader))
         app.include_router(figures_router(self.projects, caller.reader))
         app.include_router(tables_router(self.projects, caller.reader))
         app.include_router(text_router(self.projects, caller.reader))
@@ -471,6 +473,7 @@ def version_2_routers() -> list[APIRouter]:
         reads_router(nothing, lambda: nothing),
         structures_router(nothing, lambda: nothing),
         arrays_router(nothing, lambda: nothing),
+        sequences_router(nothing, lambda: nothing),
         figures_router(nothing, lambda: nothing),
         tables_router(nothing, lambda: nothing),
         text_router(nothing, lambda: nothing),
@@ -520,6 +523,8 @@ CLOSED = frozenset(
         ("GET", "/workspace/projects/{project}/arrays"),
         ("GET", "/workspace/projects/{project}/figure"),
         ("GET", "/workspace/projects/{project}/picture"),
+        ("GET", "/workspace/projects/{project}/sequences"),
+        ("GET", "/workspace/projects/{project}/sequences/find"),
         ("GET", "/workspace/projects/{project}/structure"),
         ("GET", "/workspace/projects/{project}/table"),
         ("GET", "/workspace/projects/{project}/text"),
