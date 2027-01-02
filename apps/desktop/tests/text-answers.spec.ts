@@ -426,7 +426,7 @@ test.describe("who goes elsewhere before the answer", () => {
 		await field(page).fill("warn");
 		await expect(count(page)).toContainText("1/46", { timeout: 9000 });
 		await page.waitForTimeout(1500);
-		const marks = page.locator("[data-slot=text-found]");
+		const marks = page.locator("[data-slot=bar-mark]");
 		const box = await marks.nth(24).boundingBox();
 		if (!box) throw new Error("there is no mark");
 		for (let i = 0; i < 20; i++) await field(page).press("Enter");

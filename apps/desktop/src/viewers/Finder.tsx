@@ -1,8 +1,10 @@
 // The field over a viewer that finds rows or lines by what is in them.
 import { ArrowRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
+export type Offer = { label: string; onPress: () => void };
 
 export function Finder({
 	field,
@@ -12,8 +14,10 @@ export function Finder({
 	count,
 	isNothing = false,
 	more,
-	offer,
+	offers = [],
+	isLong = false,
 	most,
+	pastes,
 	clears,
 	onStep,
 	onEscape,
@@ -31,10 +35,14 @@ export function Finder({
 	isNothing?: boolean;
 	/** What else can be done with what was found: it stands behind the steps. */
 	more?: ReactNode;
-	/** Something else that the words can mean. */
-	offer?: { label: string; onPress: () => void };
+	/** What the words can mean, or what else. */
+	offers?: readonly Offer[];
+	/** What is looked for here can be long: there is more room for it. */
+	isLong?: boolean;
 	/** So many letters can be looked for. */
 	most?: number;
+	/** What is meant by what somebody pastes, where that is something else. */
+	pastes?: (text: string) => string | undefined;
 	/** What the button does that empties it. */
 	clears: string;
 	/** To what was found next, or before: where all stays in sight, and what was found stands somewhere in it. */
@@ -46,11 +54,21 @@ export function Finder({
 	/** Into what is under it. */
 	onDown: () => void;
 }) {
+	// What stands in the field behind the words never lies on them, however long it is.
+	const behind = useRef<HTMLSpanElement>(null);
+	useLayoutEffect(() => {
+		if (!field.current) return;
+		const room = behind.current?.offsetWidth;
+		field.current.style.paddingRight = room ? `${room + 8}px` : "";
+	});
 	return (
 		<div
 			className={cn(
-				"group/finder @container/finder relative flex min-w-40 flex-1 items-center",
-				onStep ? "max-w-80" : "max-w-60",
+				"group/finder @container/finder relative flex min-w-40 items-center",
+				// One that is long has its room from the beginning: what stands before it never moves.
+				isLong
+					? "w-60 shrink-0 @3xl:w-72 @5xl:w-120"
+					: ["flex-1", onStep ? "max-w-80" : "max-w-60"],
 			)}
 		>
 			<Search
@@ -66,6 +84,13 @@ export function Finder({
 				maxLength={most}
 				value={words}
 				onChange={({ target }) => onWords(target.value)}
+				onPaste={(event) => {
+					const meant = pastes?.(event.clipboardData.getData("text/plain"));
+					if (meant === undefined) return;
+					event.preventDefault();
+					// The browser's own way to write, so that an undo takes it back.
+					document.execCommand("insertText", false, meant);
+				}}
 				onKeyDown={(event) => {
 					if (event.nativeEvent.isComposing) {
 						// Enter takes what is being written then, and Escape does not.
@@ -83,15 +108,17 @@ export function Finder({
 					"h-7 w-full min-w-0 text-ellipsis rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:border",
 					// As the message box has it: the caret says where one is, and a bright ring would be the loudest thing here.
 					"outline-none focus:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus:border-2 forced-colors:focus:border-[Highlight]",
-					words &&
-						(onStep ? "pr-17 @[200px]/finder:pr-34 @xs/finder:pr-42" : "pr-17"),
 				)}
 			/>
 			{words && (
-				<span className="absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums">
+				// A press on what is only told there is one of the field under it.
+				<span
+					ref={behind}
+					className="pointer-events-none absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums *:[button]:pointer-events-auto"
+				>
 					{count}
 					{onStep && (
-						<span className="hidden @[200px]/finder:flex">
+						<span className="pointer-events-auto hidden @[200px]/finder:flex">
 							<Step
 								label="Previous"
 								isOff={isNothing}
@@ -119,18 +146,26 @@ export function Finder({
 					</Button>
 				</span>
 			)}
-			{offer && (
-				<div className="floating absolute top-full right-0 z-30 mt-1 hidden rounded-lg p-1 shadow-card group-focus-within/finder:block">
-					<Button
-						variant="ghost"
-						size="sm"
-						className="font-normal"
-						onMouseDown={(event) => event.preventDefault()}
-						onClick={offer.onPress}
-					>
-						<ArrowRight aria-hidden />
-						{offer.label}
-					</Button>
+			{offers.length > 0 && (
+				<div className="floating absolute top-full right-0 z-30 mt-1 hidden rounded-lg p-1 shadow-card group-focus-within/finder:grid">
+					{offers.map(({ label, onPress }) => (
+						<Button
+							key={label}
+							variant="ghost"
+							size="sm"
+							className="justify-start font-normal"
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={({ currentTarget }) => {
+								// It is gone once it is taken: who came to it with the keys is in the field then, and not nowhere.
+								if (currentTarget === document.activeElement)
+									field.current?.focus();
+								onPress();
+							}}
+						>
+							<ArrowRight aria-hidden />
+							{label}
+						</Button>
+					))}
 				</div>
 			)}
 		</div>

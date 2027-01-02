@@ -124,6 +124,15 @@ function Bar({
 			onPointerUp={lets}
 			onPointerCancel={lets}
 		>
+			{marks?.map(({ y, height }) => (
+				<i
+					key={y}
+					aria-hidden
+					data-slot="bar-mark"
+					className="absolute right-0.5 w-2.5 bg-warning/55 forced-colors:bg-[Mark]"
+					style={{ top: y, height }}
+				/>
+			))}
 			<i
 				data-slot="bar-thumb"
 				className={cn(

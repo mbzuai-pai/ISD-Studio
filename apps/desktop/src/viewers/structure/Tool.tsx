@@ -11,6 +11,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 export const SWITCH =
 	"text-quiet aria-pressed:bg-fill-hover aria-pressed:text-chalk not-aria-pressed:hover:bg-transparent not-aria-pressed:hover:text-chalk forced-colors:aria-pressed:outline-1";
 
+const never = () => false;
+
 export function Tool({
 	label,
 	shortcut,
@@ -29,7 +31,9 @@ export function Tool({
 			content={label}
 			shortcut={shortcut && <Kbd>{shortcut}</Kbd>}
 			// A button that is its name says it already.
-			disabled={isTold || (children === label && !shortcut)}
+			disabled={children === label && !shortcut}
+			// It stays the same button when that changes, or whoever is on it would be nowhere.
+			when={isTold ? never : undefined}
 		>
 			<Button
 				variant="ghost"
