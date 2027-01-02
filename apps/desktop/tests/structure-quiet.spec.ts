@@ -570,16 +570,19 @@ test("nor where the edge of the pane cuts the number, and it goes along its line
 		)?.y ?? Number.NaN;
 	// The first of the two above the other: only then the number's next place on the line is higher than the one that is cut.
 	const isTurned = async () => {
-		// On a slow machine the names follow a while after the model.
+		// On a slow machine the names follow a while after the model, and one that has no room there does not come at all.
 		const heights = async () => [await heightOf("G3"), await heightOf("C60")];
 		let [before, now] = [[Number.NaN], await heights()];
-		for (let n = 0; n < 20 && `${before}` !== `${now}`; n++) {
+		const isStill = (n: number) =>
+			`${before}` === `${now}` && (n > 10 || !now.some(Number.isNaN));
+		for (let n = 0; n < 20 && !isStill(n); n++) {
 			await page.waitForTimeout(150);
 			[before, now] = [now, await heights()];
 		}
 		return now[0] < now[1] - 120;
 	};
-	for (let i = 0; i < 14 && !(await isTurned()); i++) {
+	// Twice round at the most.
+	for (let i = 0; i < 28 && !(await isTurned()); i++) {
 		await page.mouse.move(x, y - 60);
 		await page.mouse.down();
 		await page.mouse.move(x, y + 20, { steps: 5 });

@@ -375,8 +375,7 @@ test("a dataset or a result goes into the message from its row", async ({
 	await opens(page);
 	const box = page.locator("[data-region=agent]").getByRole("textbox");
 	await box.fill("Compare with the others");
-	await box.press("Home");
-	await box.press("Alt+ArrowRight");
+	await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
 	const adds = async (name: string, within: string) => {
 		await row(page, name, within).click({ button: "right" });
 		await page.getByRole("menuitem", { name: "Add to message" }).click();
@@ -430,8 +429,7 @@ test("a row that is dragged to the message is named where it is let go", async (
 	await expect(box).toHaveValue("Compare  with the others @tRNA controls ");
 	await expect(box).toBeFocused();
 	// On the card beside the words it goes to the caret, and one that is let go elsewhere goes nowhere.
-	await box.press("Home");
-	await box.press("Alt+ArrowRight");
+	await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
 	const { height } = (await card.boundingBox()) ?? { height: 0 };
 	await row(page, "rep1.csv", "Results").dragTo(card, {
 		targetPosition: { x: 200, y: height - 8 },
