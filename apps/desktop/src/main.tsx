@@ -59,6 +59,9 @@ if (import.meta.env.DEV && dev.has("kit")) {
 } else if (import.meta.env.DEV && dev.has("array")) {
 	const { ArrayPage } = await import("./viewers/array/dev/ArrayPage");
 	createRoot(root).render(<ArrayPage />);
+} else if (import.meta.env.DEV && dev.has("sequence")) {
+	const { SequencePage } = await import("./viewers/sequence/dev/SequencePage");
+	createRoot(root).render(<SequencePage />);
 } else if (import.meta.env.DEV && dev.has("text")) {
 	const { TextPage } = await import("./viewers/text/dev/TextPage");
 	createRoot(root).render(<TextPage />);

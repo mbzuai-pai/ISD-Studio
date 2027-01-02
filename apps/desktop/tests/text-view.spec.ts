@@ -696,7 +696,7 @@ test.describe("finding in it", () => {
 		await finds(page, "warn", `${many}/${many}`);
 		await expect(field(page)).toBeFocused();
 		// Each place where one is has its mark beside the bar.
-		const marks = await page.locator("[data-slot=text-found]").count();
+		const marks = await page.locator("[data-slot=bar-mark]").count();
 		expect(marks).toBeGreaterThan(many / 2);
 		expect(marks).toBeLessThanOrEqual(many);
 		await keys(page, "ArrowDown");
@@ -867,7 +867,7 @@ test.describe("finding in it", () => {
 		await field(page).press("Enter");
 		await expect.poll(nth).toBe(was + 1);
 		// Marks say nothing where it is nearly everywhere.
-		await expect(page.locator("[data-slot=text-found]")).toHaveCount(0);
+		await expect(page.locator("[data-slot=bar-mark]")).toHaveCount(0);
 		await field(page).fill(":1");
 		await begins(page, 1);
 		// Who has said so is there, and the field is free.
@@ -1115,7 +1115,7 @@ test.describe("finding in it", () => {
 	}) => {
 		await opens(page);
 		await finds(page, "warn", `1/${WARNS.length}`);
-		const marks = page.locator("[data-slot=text-found]");
+		const marks = page.locator("[data-slot=bar-mark]");
 		// Each has its own place: where two lay over each other one would look brighter.
 		const edges = await marks.evaluateAll((all) =>
 			all.map((mark) => {

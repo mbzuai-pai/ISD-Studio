@@ -44,6 +44,12 @@ const PAGES = [
 	"array=genes",
 	"array=odd",
 	"array&file=refused",
+	"sequence",
+	"sequence=aligned",
+	"sequence=folded",
+	"sequence=proteins",
+	"sequence=one",
+	"sequence&file=refused",
 ];
 /** What the browser itself says of how it draws the model, which depends on the machine. */
 const OF_THE_BROWSER = /WebGL/;

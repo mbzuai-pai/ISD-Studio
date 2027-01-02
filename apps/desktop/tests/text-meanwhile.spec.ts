@@ -603,7 +603,7 @@ test.describe("the bar", () => {
 	}) => {
 		await opens(page, "=huge");
 		await field(page).fill("epoch 1");
-		const marks = page.locator("[data-slot=text-found]");
+		const marks = page.locator("[data-slot=bar-mark]");
 		await expect(marks).not.toHaveCount(0);
 		const highest = await marks.evaluateAll((all) =>
 			Math.max(...all.map((mark) => mark.getBoundingClientRect().height)),

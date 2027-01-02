@@ -1410,16 +1410,18 @@ export function TextView({
 									</Tool>
 								)
 							}
-							offer={
+							offers={
 								offered === undefined
 									? undefined
-									: {
-											label: `Go to line ${(offered + 1).toLocaleString("en-US")}`,
-											onPress: () => {
-												goesToLine(offered);
-												area.current?.focus({ preventScroll: true });
+									: [
+											{
+												label: `Go to line ${(offered + 1).toLocaleString("en-US")}`,
+												onPress: () => {
+													goesToLine(offered);
+													area.current?.focus({ preventScroll: true });
+												},
 											},
-										}
+										]
 							}
 							onStep={steps}
 							onEnter={steps}
@@ -1512,15 +1514,6 @@ export function TextView({
 					/>
 				)}
 				<div className="pointer-events-none absolute inset-0 [--bar:var(--outline)]">
-					{marks.map(({ y, height }) => (
-						<i
-							key={y}
-							aria-hidden
-							data-slot="text-found"
-							className="absolute right-0.5 w-2.5 bg-warning/55 forced-colors:bg-[Mark]"
-							style={{ top: 4 + y, height }}
-						/>
-					))}
 					<div className="absolute inset-y-0 right-0" style={{ left: gutter }}>
 						<Bars
 							across={{
