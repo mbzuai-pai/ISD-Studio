@@ -14,9 +14,11 @@
 // the start, and `offers` what is there to start one with: ready, api-key, signed-out, not-installed,
 // other-version, asks-first (no limits of the project) or unreachable (the service does not say);
 // `window.shellDev.sessions` is that service),
+// `explorer=some|nothing|many` (Data, Results and Files list a made-up project, which `projectStandIn.ts` keeps, and
+// `window.shellDev.files` changes it from outside),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -31,6 +33,15 @@ import { setThemePreference } from "@/design-system/theme";
 import { AgentStrip } from "../agent/AgentPanel";
 import { newSessionIn, SessionsStrip } from "../agent/SessionViews";
 import { CanvasTitleRow } from "../context";
+import {
+	ExplorerSections,
+	type Opened,
+	useExplorerSearch,
+} from "../explorer/ExplorerViews";
+import { Explorer } from "../explorer/explorer";
+import { InspectorSection } from "../inspector/Inspector";
+import { Inspections } from "../inspector/inspections";
+import { inShort } from "../inspector/words";
 import { Shell } from "../Shell";
 import { createViewRegistry, type ViewRegion } from "../views";
 import {
@@ -44,6 +55,7 @@ import {
 	useAgentStandIn,
 } from "./agentStandIn";
 import { draws, lookFor, lookUp } from "./names";
+import { type ProjectStandIn, projectStandIn, THINGS } from "./projectStandIn";
 import type { ServiceStandIn } from "./serviceStandIn";
 import { OFFERS, type SessionsStandIn } from "./sessionsStandIn";
 import {
@@ -80,6 +92,10 @@ declare global {
 			service: ServiceStandIn;
 			/** The one with several sessions, with `service=sessions`. */
 			sessions: SessionsStandIn;
+			/** The project that the explorer lists, with `explorer=…`. */
+			files?: ProjectStandIn;
+			/** Something of that project that no list has: a record, an experiment, a job. */
+			opens: (kind: "record" | "experiment" | "job") => void;
 		};
 	}
 }
@@ -126,6 +142,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	service: ["steer", "queue", "none", "sessions"],
 	offers: [...Object.keys(OFFERS), "unreachable"],
 	has: null,
+	explorer: ["some", "nothing", "many"],
 	theme: ["light", "dark"],
 };
 
@@ -193,12 +210,31 @@ export function ShellPage() {
 			>
 		>(null);
 	const serving = useRef<ServiceStandIn>(null);
+	const opener = useRef<(kind: "record" | "experiment" | "job") => void>(null);
 	const serves = useRef<SessionsStandIn>(null);
+	const [listed] = useState(() => {
+		const has = query.get("explorer") as "some" | null;
+		if (!has) return undefined;
+		const files = projectStandIn(has);
+		const explorer = new Explorer(files.routes, 1);
+		return {
+			files,
+			explorer,
+			inspections: new Inspections(files.routes, 1, explorer),
+		};
+	});
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
 			if (!undo.has(region))
-				undo.set(region, registerStandIns(registry, [region]));
+				undo.set(
+					region,
+					registerStandIns(
+						registry,
+						[region],
+						listed ? ["data", "artifacts", "files", "inspector"] : [],
+					),
+				);
 		};
 		const hide = (region: ViewRegion) => {
 			undo.get(region)?.();
@@ -215,6 +251,8 @@ export function ShellPage() {
 			referred: () =>
 				(dev.current?.held ?? dev.current?.turns.at(-1)?.words)?.mentions,
 			draws,
+			files: listed?.files,
+			opens: (kind) => opener.current?.(kind),
 			get service() {
 				return serving.current as ServiceStandIn;
 			},
@@ -226,10 +264,22 @@ export function ShellPage() {
 			for (const region of [...undo.keys()]) hide(region);
 			delete window.shellDev;
 		};
-	}, [registry, hosted]);
+	}, [registry, hosted, listed]);
 
 	const tabs = useCanvasTabs();
+	opener.current = (kind) =>
+		tabs.open(THINGS[kind], kind === "record" ? "UTR00012" : kind);
 	const names = tabs.tabs.map((tab) => tab.name);
+	const host = useMemo(
+		() => ({
+			front: tabs.front ?? undefined,
+			root: "/projects/utr-study",
+			say,
+			onOpen: ({ ref, name, at }: Opened) =>
+				tabs.open(ref, at ? `${name} · ${inShort(at)}` : name),
+		}),
+		[tabs, say],
+	);
 	const session = useAgentStandIn({
 		state: agent,
 		onState: setAgent,
@@ -342,6 +392,32 @@ export function ShellPage() {
 	];
 
 	const buttons = query.get("buttons") !== "none";
+	const search = useExplorerSearch(listed?.explorer, host);
+	const inFront = useMemo(() => {
+		const tab = tabs.tabs.find(({ id }) => id === tabs.front);
+		return tab?.id.startsWith("isd:")
+			? { ref: tab.id, name: tab.name }
+			: undefined;
+	}, [tabs]);
+	const inside = (shell: ReactNode) =>
+		listed ? (
+			<ExplorerSections
+				registry={registry}
+				explorer={listed.explorer}
+				host={host}
+			>
+				<InspectorSection
+					registry={registry}
+					inspections={listed.inspections}
+					front={inFront}
+					host={host}
+				>
+					{shell}
+				</InspectorSection>
+			</ExplorerSections>
+		) : (
+			shell
+		);
 	return (
 		<TooltipProvider delayDuration={300}>
 			<StandInState
@@ -349,77 +425,82 @@ export function ShellPage() {
 			>
 				{several.hosts}
 				<LooksUpContext value={LOOKS_UP}>
-					<Shell
-						projectKey={project}
-						registry={registry}
-						project={{ name: `Stand-in ${project}`, menu: projectMenu }}
-						onNewSession={
-							several.sessions
-								? newSessionIn(several.sessions)
-								: leadsOut("New session", "a new session opens here")
-						}
-						onSettings={leadsOut("Settings", "Settings open here")}
-						palette={[
-							...several.entries,
-							...RESOURCES.map((item) => ({
-								id: item.id,
-								group: "Data",
-								label: item.name,
-								icon: item.icon,
-								value: item.value,
-								onSelect: () => tabs.open(item.id, item.name),
-							})),
-						]}
-						canvas={
-							query.get("canvas") === "start" ? (
-								<>
-									<CanvasTitleRow>{null}</CanvasTitleRow>
-									<p className="px-(--region-inset) py-3 text-base text-quiet">
-										Stand-in Start: no viewer
-									</p>
-								</>
-							) : (
-								<CanvasStandIn />
-							)
-						}
-						composerStrip={
-							several.sessions ? (
-								<SessionsStrip sessions={several.sessions} />
-							) : (
-								<AgentStrip session={shown} />
-							)
-						}
-						agentStatus={
-							several.sessions
-								? several.status
-								: agent === "idle"
-									? null
-									: agent
-						}
-						onAgentStatus={() => {
-							const waits = several.sessions?.waitsElsewhere();
-							if (waits) flushSync(() => several.sessions?.showOpened(waits));
-						}}
-						noLimits={
-							noLimits
-								? { session: session.name, onOpen: trace("no limits") }
-								: null
-						}
-						runningJobs={jobs}
-						notice={
-							stopped
-								? {
-										text: "Studio's service stopped. You can read what is open; nothing can run or be saved.",
-										action: {
-											label: "Restart",
-											onSelect: () => setStopped(false),
-										},
-									}
-								: null
-						}
-						attention={attention ? { agent: attention } : undefined}
-						windowButtons={buttons}
-					/>
+					{inside(
+						<Shell
+							projectKey={project}
+							registry={registry}
+							project={{ name: `Stand-in ${project}`, menu: projectMenu }}
+							onNewSession={
+								several.sessions
+									? newSessionIn(several.sessions)
+									: leadsOut("New session", "a new session opens here")
+							}
+							onSettings={leadsOut("Settings", "Settings open here")}
+							palette={[
+								...several.entries,
+								...(listed
+									? search.palette
+									: RESOURCES.map((item) => ({
+											id: item.id,
+											group: "Data",
+											label: item.name,
+											icon: item.icon,
+											value: item.value,
+											onSelect: () => tabs.open(item.id, item.name),
+										}))),
+							]}
+							onFind={search.onFind}
+							canvas={
+								query.get("canvas") === "start" ? (
+									<>
+										<CanvasTitleRow>{null}</CanvasTitleRow>
+										<p className="px-(--region-inset) py-3 text-base text-quiet">
+											Stand-in Start: no viewer
+										</p>
+									</>
+								) : (
+									<CanvasStandIn />
+								)
+							}
+							composerStrip={
+								several.sessions ? (
+									<SessionsStrip sessions={several.sessions} />
+								) : (
+									<AgentStrip session={shown} />
+								)
+							}
+							agentStatus={
+								several.sessions
+									? several.status
+									: agent === "idle"
+										? null
+										: agent
+							}
+							onAgentStatus={() => {
+								const waits = several.sessions?.waitsElsewhere();
+								if (waits) flushSync(() => several.sessions?.showOpened(waits));
+							}}
+							noLimits={
+								noLimits
+									? { session: session.name, onOpen: trace("no limits") }
+									: null
+							}
+							runningJobs={jobs}
+							notice={
+								stopped
+									? {
+											text: "Studio's service stopped. You can read what is open; nothing can run or be saved.",
+											action: {
+												label: "Restart",
+												onSelect: () => setStopped(false),
+											},
+										}
+									: null
+							}
+							attention={attention ? { agent: attention } : undefined}
+							windowButtons={buttons}
+						/>,
+					)}
 				</LooksUpContext>
 				{buttons && <WindowButtons />}
 				{announcer}

@@ -3,14 +3,27 @@
 // appears on hover and focus. The frame draws the head, the headings and the foot; what registers a section draws its list.
 //
 // Each list is one tab stop, on the row in front or the one used last, with that row's menu after it. The up and down arrows go
-// through the rows of all the sections that are open, Home and End to the first and the last, and the right and left arrows
-// unfold and fold a folder.
-import { ChevronRight, Ellipsis, type LucideIcon, Pencil } from "lucide-react";
+// through the rows of all the sections that are open, Home and End to the first and the last, and letters to the next row that
+// begins with them. The right and left arrows unfold and fold a folder, and then go into it, and from what is in it to it.
+import {
+	AtSign,
+	ChevronRight,
+	Ellipsis,
+	LoaderCircle,
+	type LucideIcon,
+	Pencil,
+	Sparkles,
+} from "lucide-react";
 import {
 	type ComponentProps,
 	type KeyboardEvent,
+	memo,
 	type ReactNode,
+	type RefObject,
+	useCallback,
+	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -20,12 +33,16 @@ import { isCut, Tooltip } from "@/components/ui/tooltip";
 import {
 	ContextMenu,
 	DropdownMenu,
+	dragsToMessage,
 	type MenuEntry,
+	type Referable,
 } from "@/design-system/components";
 import { platformKeys } from "@/design-system/components/Menu";
+import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { focusWithRing } from "@/design-system/focus";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
+import { FileName } from "./FileName";
 import { NAME_KEY } from "./keys";
 import { NameField, type Naming } from "./NameField";
 
@@ -146,14 +163,22 @@ export type SidebarItem = {
 	/** More of it, for the tip of a name that is cut: "Agent 2 · Is this stem conserved?" */
 	whole?: string;
 	icon: LucideIcon;
+	/** It is a file's name: where it is cut, its end stays. */
+	isFile?: boolean;
 	/** Its sign steps back: a session that is closed. */
 	isDim?: boolean;
+	/** It is no thing of the list: what shows the rest of it. */
+	isQuiet?: boolean;
+	/** Why it cannot be opened: it stands there, and says so. */
+	unavailable?: string;
 	/** One quiet value at the row's end: "412 records", "72 nt", "1 d". It gives way to the name. */
 	value?: string;
 	/** The value says what became of it, so the name gives way to it: "removed". */
 	stays?: boolean;
 	/** The value is a state, as "failed" is: it does not give way to the menu's button either. */
 	isState?: boolean;
+	/** Whether an agent did that, or somebody outside of Studio. */
+	byAgent?: boolean;
 	/** What a short value stands for, for the row's description: "Last used on 24 December 2026". */
 	description?: string;
 	/**
@@ -165,90 +190,265 @@ export type SidebarItem = {
 	current?: "in view" | "in the panel";
 	/** A folder: whether it is open. Pressing it opens and closes it. */
 	expanded?: boolean;
+	/** What is in it is on its way. */
+	isBusy?: boolean;
 	/** How far in it stands: 1 for what is in a folder. */
 	level?: number;
 	/** The row's menu: from its "···" button and from a right click. */
 	menu?: readonly MenuEntry[];
 	/** The person can give it another name: "Rename" is the first of its menu, and F2 does the same. */
 	naming?: Naming;
+	/** It can be named in a message: "Add to message" is in its menu, and leads to the message box. */
+	onRefer?: () => void;
+	/** And it can be dragged there. */
+	referable?: Referable;
 	onSelect: () => void;
 };
 
-const rowsAround = (el: Element) => [
-	...(el
-		.closest("[data-region]")
-		?.querySelectorAll<HTMLElement>("[data-sidebar-row]") ?? []),
-];
+/** The rows of a list, drawn or not, and the way to one of them. */
+type Listed = { items: readonly SidebarItem[]; goTo: (at: number) => void };
+const LISTS = new WeakMap<Element, Listed>();
+type Place = Listed & { item: SidebarItem; at: number };
+/** The rows of all the lists of a region: one that is folded away is passed by. */
+const placesAround = (el: Element): Place[] =>
+	[
+		...(el.closest("[data-region]")?.querySelectorAll("[data-sidebar-list]") ??
+			[]),
+	]
+		.filter((list) => list.getClientRects().length > 0)
+		.flatMap((list) => LISTS.get(list) ?? [])
+		.flatMap((list) => list.items.map((item, at) => ({ ...list, item, at })));
 
-/** The arrow keys of the rows, over all the sections: a row that is folded away is not drawn and is passed by. */
+/** What was typed without a pause longer than this, in ms, is the beginning of one name. */
+const TYPES = 700;
+let typed = { words: "", at: 0 };
+/** The next row whose name begins with what is typed; the same letter again goes from one to the next. */
+function typedTo(key: string, rows: readonly Place[], at: number) {
+	const now = Date.now();
+	const words = now - typed.at < TYPES ? typed.words + key : key;
+	typed = { words, at: now };
+	const isOne = [...words].every((one) => one === words[0]);
+	const wanted = (isOne ? words[0] : words).toLowerCase();
+	// With a second letter it can be the one that somebody is at.
+	const from = isOne ? at + 1 : at;
+	return [...rows.slice(from), ...rows.slice(0, from)].find(({ item }) =>
+		item.name.toLowerCase().startsWith(wanted),
+	);
+}
+
+/** The arrow keys of the rows, over all the sections. */
 function onRowKey(
 	event: KeyboardEvent<HTMLButtonElement>,
 	item: SidebarItem,
 	onName: () => void,
 ) {
-	if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+	if (event.ctrlKey || event.metaKey || event.altKey) return;
+	// A capital and "_" are letters of a name too.
+	if (event.shiftKey && event.key.length > 1) return;
 	if (event.key === NAME_KEY && item.naming) {
 		event.preventDefault();
 		return onName();
 	}
-	const here = event.currentTarget;
+	// Whoever goes on with another key has done with the name.
+	if (event.key.length > 1) typed = { words: "", at: 0 };
+	const rows = placesAround(event.currentTarget);
+	const at = rows.findIndex((row) => row.item === item);
+	const goes = (to?: Place) => to?.goTo(to.at);
+	const levelOf = (row?: Place) => row?.item.level ?? 0;
+	const level = item.level ?? 0;
 	if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-		if (item.expanded === (event.key === "ArrowLeft")) {
-			event.preventDefault();
-			item.onSelect();
-		}
-		return;
+		event.preventDefault();
+		if (item.expanded === (event.key === "ArrowLeft")) return item.onSelect();
+		// Into the folder that is open, and out to the one that this is in.
+		if (event.key === "ArrowLeft")
+			return level > 0
+				? goes(
+						rows
+							.slice(0, at)
+							.filter((row) => levelOf(row) < level)
+							.at(-1),
+					)
+				: undefined;
+		return item.expanded && levelOf(rows[at + 1]) > level
+			? goes(rows[at + 1])
+			: undefined;
 	}
-	const rows = rowsAround(here).filter((row) => row.getClientRects().length);
-	const at = rows.indexOf(here);
-	const to = {
-		ArrowDown: rows[at + 1],
-		ArrowUp: rows[at - 1],
-		Home: rows[0],
-		End: rows[rows.length - 1],
-	}[event.key as "Home"];
+	// A blank belongs to the name that is being typed, and presses the row only by itself.
+	const isTyping = typed.words !== "" && Date.now() - typed.at < TYPES;
+	if (event.key.length === 1 && (event.key !== " " || isTyping)) {
+		event.preventDefault();
+		return goes(typedTo(event.key, rows, at));
+	}
 	if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
 	event.preventDefault();
-	if (to) focusWithRing(to);
+	goes(
+		{
+			ArrowDown: rows[at + 1],
+			ArrowUp: rows[at - 1],
+			Home: rows[0],
+			End: rows[rows.length - 1],
+		}[event.key as "Home"],
+	);
+}
+
+/** Of a list with more rows than this only those near the sight are drawn: a folder can have thousands of files. */
+const LONG = 300;
+/** They come and go by so many at once. */
+const STEP = 40;
+type Sight = { from: number; to: number; height: number };
+/** Which rows are in sight or near it, and how high one is. */
+function useSight(list: RefObject<HTMLElement | null>, isLong: boolean) {
+	const [sight, setSight] = useState<Sight>({ from: 0, to: LONG, height: 32 });
+	useLayoutEffect(() => {
+		const el = list.current;
+		if (!isLong || !el) return;
+		let scroller = el.parentElement;
+		while (
+			scroller?.parentElement &&
+			!/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+		)
+			scroller = scroller.parentElement;
+		if (!scroller) return;
+		const around = scroller;
+		const looks = () => {
+			const height =
+				el.querySelector("[data-slot=sidebar-row]")?.getBoundingClientRect()
+					.height || 32;
+			const { top, bottom } = around.getBoundingClientRect();
+			const start = el.getBoundingClientRect().top;
+			const stepAt = (y: number) => Math.floor((y - start) / height / STEP);
+			const from = Math.max(0, stepAt(top) - 1) * STEP;
+			const to = Math.max(0, stepAt(bottom) + 2) * STEP;
+			setSight((had) =>
+				had.from === from && had.to === to && had.height === height
+					? had
+					: { from, to, height },
+			);
+		};
+		looks();
+		around.addEventListener("scroll", looks, { passive: true });
+		// What stands over it can unfold as well.
+		const observer = new ResizeObserver(looks);
+		for (const one of [around, ...around.children]) observer.observe(one);
+		return () => {
+			around.removeEventListener("scroll", looks);
+			observer.disconnect();
+		};
+	}, [list, isLong]);
+	return sight;
 }
 
 /** The rows of a section. */
 export function SidebarList({
 	label,
 	items,
+	shows,
+	onShown,
 }: {
 	/** The list's name for assistive technology: the section's. */
 	label: string;
 	items: readonly SidebarItem[];
+	/** The row that is to come into sight, as soon as it is there. */
+	shows?: string;
+	onShown?: () => void;
 }) {
-	const [used, setUsed] = useState<string | null>(null);
+	// What was used can go, as a file does that an agent deletes: what stands there now is in its place.
+	const [used, setUsed] = useState<{ id: string; at: number }>();
+	const last = items.length - 1;
 	const stop =
-		items.find((item) => item.id === used) ??
+		items.find((item) => item.id === used?.id) ??
+		(used && items[Math.min(used.at, last)]) ??
 		items.find((item) => item.current) ??
 		items[0];
+	const list = useRef<HTMLUListElement>(null);
+	const rowAt = (at: number) =>
+		list.current?.querySelector<HTMLElement>(`[data-at="${at}"]`);
+	const goTo = useCallback(
+		(at: number) => {
+			// It is the one that Tab comes to, which is drawn wherever it is.
+			flushSync(() => setUsed({ id: items[at].id, at }));
+			const row = list.current?.querySelector<HTMLElement>(`[data-at="${at}"]`);
+			if (row) focusWithRing(row);
+		},
+		[items],
+	);
+	const held = useRef<string>(undefined);
+	useLayoutEffect(() => {
+		if (list.current) LISTS.set(list.current, { items, goTo });
+		// The keyboard goes with it to what stands there now, and stays at a row that is drawn anew.
+		if (!held.current || document.activeElement !== document.body) return;
+		const at = items.findIndex(({ id }) => id === held.current);
+		rowAt(at < 0 ? items.indexOf(stop) : at)?.focus();
+	});
+	const onUse = useCallback((id: string, at: number) => {
+		setUsed({ id, at });
+		held.current = id;
+	}, []);
+	const onLeave = useCallback(() => {
+		held.current = undefined;
+	}, []);
+	const isLong = items.length > LONG;
+	const sight = useSight(list, isLong);
+	useEffect(() => {
+		const at = shows ? items.findIndex(({ id }) => id === shows) : -1;
+		if (at < 0) return;
+		const row = rowAt(at);
+		if (!row) return setUsed({ id: items[at].id, at });
+		row.scrollIntoView({ block: "nearest" });
+		onShown?.();
+	});
 	if (items.length === 0) return null;
+	const rows: ReactNode[] = [];
+	/** So many rows that are not drawn are before the next one. */
+	let missing = 0;
+	const fills = (at: number) => {
+		if (missing > 0)
+			rows.push(
+				<li
+					key={`before ${at}`}
+					aria-hidden
+					style={{ height: missing * sight.height }}
+				/>,
+			);
+		missing = 0;
+	};
+	for (const [at, item] of items.entries()) {
+		if (isLong && item !== stop && (at < sight.from || at >= sight.to)) {
+			missing++;
+			continue;
+		}
+		fills(at);
+		rows.push(
+			<SidebarRow
+				key={item.id}
+				item={item}
+				at={at}
+				tabStop={item === stop}
+				onUse={onUse}
+				onLeave={onLeave}
+			/>,
+		);
+	}
+	fills(items.length);
 	return (
-		<ul aria-label={label}>
-			{items.map((item) => (
-				<SidebarRow
-					key={item.id}
-					item={item}
-					tabStop={item === stop}
-					onUse={() => setUsed(item.id)}
-				/>
-			))}
+		<ul ref={list} data-sidebar-list aria-label={label}>
+			{rows}
 		</ul>
 	);
 }
 
-function SidebarRow({
+const SidebarRow = memo(function SidebarRow({
 	item,
+	at,
 	tabStop,
 	onUse,
+	onLeave,
 }: {
 	item: SidebarItem;
+	at: number;
 	tabStop: boolean;
-	onUse: () => void;
+	onUse: (id: string, at: number) => void;
+	onLeave: () => void;
 }) {
 	const {
 		icon: Icon,
@@ -257,6 +457,8 @@ function SidebarRow({
 		current,
 		description,
 		naming,
+		onRefer,
+		referable,
 		level = 0,
 	} = item;
 	const row = useRef<HTMLButtonElement>(null);
@@ -264,13 +466,13 @@ function SidebarRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 	// What it is in has it no more, and with it goes the field.
 	if (isNaming && !naming) setNaming(false);
-	/** The field takes the row's place when the menu has gone, which would take the person back to its button. */
-	const wantsName = useRef(false);
+	/** What leads elsewhere does so when the menu has gone, which would take the person back to its button. */
+	const leads = useRef<() => void>(undefined);
 	const onMenuGone = (event: Event) => {
-		if (!wantsName.current) return;
-		wantsName.current = false;
+		if (!leads.current) return;
 		event.preventDefault();
-		setNaming(true);
+		leads.current();
+		leads.current = undefined;
 	};
 	const menu: readonly MenuEntry[] = [
 		...(naming
@@ -281,33 +483,68 @@ function SidebarRow({
 						icon: Pencil,
 						shortcut: NAME_KEY,
 						onSelect: () => {
-							wantsName.current = true;
+							leads.current = () => setNaming(true);
+						},
+					},
+				]
+			: []),
+		...(onRefer
+			? [
+					{
+						id: "refer",
+						label: "Add to message",
+						icon: AtSign,
+						onSelect: () => {
+							leads.current = onRefer;
 						},
 					},
 				]
 			: []),
 		...(item.menu ?? []),
 	];
+	const isSlow = useDelayedFlag(!!item.isBusy);
+	const Sign = isSlow ? LoaderCircle : Icon;
 	const describedBy = useId();
+	const said = item.unavailable ?? description;
 	const { value } = item;
 	const button = (
 		// The name is whole here where the row cuts it.
-		<Tooltip content={item.whole ?? name} side="right" when={isCut}>
+		<Tooltip
+			content={item.unavailable ?? item.whole ?? name}
+			side="right"
+			when={item.unavailable ? undefined : isCut}
+		>
 			<button
 				ref={row}
 				type="button"
 				data-sidebar-row
+				data-at={at}
+				data-level={level || undefined}
 				// Whoever goes to the sidebar comes to its first list, and not to a heading.
 				data-initial-focus={tabStop || undefined}
 				aria-current={current ? "true" : undefined}
 				aria-expanded={item.expanded}
-				aria-label={[name, item.value, current === "in view" && current, state]
+				aria-busy={isSlow || undefined}
+				aria-label={[
+					name,
+					item.value &&
+						item.value +
+							(item.byAgent === undefined
+								? ""
+								: item.byAgent
+									? " by an agent"
+									: " outside Studio"),
+					current === "in view" && current,
+					state,
+				]
 					.filter(Boolean)
 					.join(", ")}
-				aria-describedby={description && describedBy}
+				aria-describedby={said && describedBy}
+				aria-disabled={item.unavailable ? true : undefined}
 				tabIndex={tabStop ? 0 : -1}
-				onClick={item.onSelect}
-				onFocus={onUse}
+				onClick={item.unavailable ? undefined : item.onSelect}
+				onFocus={() => onUse(item.id, at)}
+				onBlur={onLeave}
 				aria-keyshortcuts={naming && NAME_KEY}
 				onKeyDown={(event) => onRowKey(event, item, () => setNaming(true))}
 				// The whole row is the button and its ring runs round the whole of it; the menu's button lies on its end.
@@ -320,12 +557,13 @@ function SidebarRow({
 				)}
 				style={level > 0 ? { paddingLeft: 8 + 26 * level } : undefined}
 			>
-				<Icon
+				<Sign
 					aria-hidden
 					className={cn(
 						"size-4 shrink-0",
 						current ? "text-chalk" : "text-word-2",
 						item.isDim && "opacity-60",
+						isSlow && "motion-safe:animate-spin",
 					)}
 				/>
 				{/* One line: a value that does not fit beside the name goes to a second one, which is not seen. */}
@@ -335,19 +573,28 @@ function SidebarRow({
 						!item.stays && "flex-wrap",
 					)}
 				>
-					<span data-name className="min-w-0 max-w-full truncate">
-						{name}
+					<span
+						data-name
+						className={cn(
+							"min-w-0 max-w-full truncate",
+							(item.isQuiet || item.unavailable) && "text-quiet",
+						)}
+					>
+						{item.isFile ? <FileName name={name} /> : name}
 					</span>
 					{value && (
 						<span
 							data-slot="row-value"
 							className={cn(
-								"shrink-0 text-sm font-normal text-quiet",
+								"flex shrink-0 items-center gap-1 text-sm font-normal text-quiet",
 								menu.length > 0 &&
 									!item.isState &&
 									"group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:opacity-0 pointer-coarse:opacity-0",
 							)}
 						>
+							{item.byAgent && (
+								<Sparkles aria-hidden className="size-3.5 text-agent" />
+							)}
 							{value}
 						</span>
 					)}
@@ -372,9 +619,9 @@ function SidebarRow({
 						{state !== "working" && state[0].toUpperCase() + state.slice(1)}
 					</span>
 				)}
-				{description && (
+				{said && (
 					<span id={describedBy} className="sr-only">
-						{description}
+						{said}
 					</span>
 				)}
 			</button>
@@ -400,6 +647,7 @@ function SidebarRow({
 		);
 	return (
 		<li
+			{...dragsToMessage(referable)}
 			data-slot="sidebar-row"
 			className={cn(
 				"group/row relative rounded-md",
@@ -442,4 +690,4 @@ function SidebarRow({
 			)}
 		</li>
 	);
-}
+});

@@ -1108,11 +1108,11 @@ for (const { name } of themes) {
 			])
 				expect(await outline(list), list).toEqual({
 					style: "solid",
-					width: 2,
-					offset: -2,
+					width: 1,
+					offset: -1,
 					highlight: true,
 				});
-			// Focus is told apart from selection by the width: a row that is both shows both.
+			// Focus is told apart from selection by the width, 2 px, and a row that is both shows both.
 			await rows
 				.getByRole("listbox", { name: "Selected only", exact: true })
 				.getByRole("option")

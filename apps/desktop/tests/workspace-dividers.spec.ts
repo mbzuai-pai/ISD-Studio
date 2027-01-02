@@ -454,7 +454,7 @@ test.describe("the Resize menu of a region's header", () => {
 		},
 	] as const;
 	for (const m of menus) {
-		test(`${m.region}: the one menu holds what the view adds, then Hide where the row has no close button, then Resize: three commands, each with its size`, async ({
+		test(`${m.region}: the one menu holds what the view adds, then Hide where the row has no close button, then Resize: a command for each size that it does not have`, async ({
 			page,
 		}) => {
 			await openAll(page);
@@ -477,30 +477,19 @@ test.describe("the Resize menu of a region's header", () => {
 			await page.keyboard.press("Enter");
 			const menu = page.getByRole("menu", { name: m.name });
 			await expect(menu).toBeVisible();
-			// What the view adds, a separator, the heading, and three commands: plain items, none of them a marked choice.
+			// What the view adds, a separator, the heading, and two commands: plain items, none of them a marked choice.
 			const items = menu.getByRole("menuitem");
 			await expect(menu.getByRole("menuitemradio")).toHaveCount(0);
 			const n = m.before.length;
-			await expect(items).toHaveCount(n + 3);
+			await expect(items).toHaveCount(n + 2);
 			for (const [i, words] of m.before.entries())
 				await expect(items.nth(i)).toContainText(words);
 			await expect(menu.getByRole("separator")).toHaveCount(n);
 			await expect(menu.getByText("Resize", { exact: true })).toBeVisible();
 			await expect(menu.getByText("Resize…")).toHaveCount(0);
-			await expect(items.nth(n)).toContainText("Minimum");
-			await expect(items.nth(n + 1)).toContainText("Default");
-			await expect(items.nth(n + 2)).toContainText("Maximum");
-			await expect(items.nth(n)).toContainText(`${limits.min} px`);
-			await expect(items.nth(n + 1)).toContainText(`${m.def} px`);
-			await expect(items.nth(n + 2)).toContainText(`${limits.max} px`);
-			// The region is at its default: that command is unavailable and says why; the others are not.
-			await expect(items.nth(n + 1)).toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(n + 1)).toContainText("Already this size");
-			await expect(items.nth(n)).not.toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(n + 2)).not.toHaveAttribute(
-				"aria-disabled",
-				"true",
-			);
+			// The region is at its default, which is not offered.
+			await expect(items.nth(n)).toHaveText("Minimum");
+			await expect(items.nth(n + 1)).toHaveText("Maximum");
 			// Opened with the keyboard, focus is on the first item; past what stands before Resize is Minimum.
 			await expect(items.nth(0)).toBeFocused();
 			for (const [i] of m.before.entries()) {
@@ -514,18 +503,11 @@ test.describe("the Resize menu of a region's header", () => {
 			await expect(button).toBeFocused();
 			// Now Minimum is the size, and Default is offered again.
 			await button.click();
-			await expect(items.nth(n)).toHaveAttribute("aria-disabled", "true");
-			await expect(items.nth(n + 1)).not.toHaveAttribute(
-				"aria-disabled",
-				"true",
-			);
-			// An unavailable command can be reached and does nothing.
-			await items.nth(n).click({ force: true });
-			await expect(menu).toBeVisible();
-			expect(await sizeOf(page, d)).toBe(m.min);
-			await items.nth(n + 2).click();
+			await expect(items.nth(n)).toHaveText("Default");
+			await items.nth(n + 1).click();
 			expect(await sizeOf(page, d)).toBe(limits.max);
 			await button.click();
+			await expect(items.nth(n)).toHaveText("Minimum");
 			await items.nth(n + 1).click();
 			expect(await sizeOf(page, d)).toBe(m.def);
 			expect(await storedSize(page, d)).toBe(m.def);

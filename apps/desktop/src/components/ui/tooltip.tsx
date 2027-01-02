@@ -70,11 +70,12 @@ export type TooltipProps = {
 
 /** Whether the name in a control is cut short. The part that is cut has `data-name`, or is the control itself. */
 export const isCut = (trigger: HTMLElement) =>
-	[trigger, ...trigger.querySelectorAll<HTMLElement>("[data-name]")].some(
-		(el) =>
-			(el !== trigger || el.matches("[data-name]")) &&
-			el.scrollWidth > el.clientWidth,
-	);
+	[
+		trigger,
+		...trigger.querySelectorAll<HTMLElement>("[data-name], [data-name] *"),
+	]
+		.filter((el) => el !== trigger || el.matches("[data-name]"))
+		.some((el) => el.scrollWidth > el.clientWidth && el.clientWidth > 0);
 
 /** Shows or hides the tooltip that is open. */
 let current: ((open: boolean) => void) | null = null;
@@ -194,7 +195,8 @@ export function Tooltip({
 				align={align}
 				collisionPadding={{ top: 8, right: clearRight, bottom: 8, left: 8 }}
 			>
-				<span>{content}</span>
+				{/* A name without a blank is as long as it likes. */}
+				<span className="min-w-0 [overflow-wrap:anywhere]">{content}</span>
 				{shortcut}
 			</TooltipContent>
 		</TooltipRoot>

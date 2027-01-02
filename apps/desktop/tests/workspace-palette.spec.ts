@@ -1,11 +1,23 @@
 import { expect, type Page, test } from "@playwright/test";
-import { DEV, MOD, openShell, region, settle, toggle } from "./shell-page";
+import {
+	DEV,
+	MOD,
+	noticesErrors,
+	openShell,
+	region,
+	settle,
+	toggle,
+} from "./shell-page";
+
+noticesErrors();
 
 // The palette (docs/design/design-system.md, section 4; docs/design/workspace-interaction.md, section 11): the frame's own
 // commands and what the host gives it, in one field over the workspace.
 
 const field = (page: Page) =>
-	page.getByRole("combobox", { name: "Search commands, data and sessions" });
+	page.getByRole("combobox", {
+		name: "Search data, files, sessions and commands",
+	});
 const entry = (page: Page, name: string | RegExp) =>
 	page.getByRole("option", { name });
 const tool = (page: Page) =>
@@ -48,6 +60,30 @@ test("every part of the frame that a key shows has a command here, with that key
 	await expect(entry(page, /^Hide agent panel/i)).toContainText(/A$/);
 	await expect(entry(page, /^Reset layout/i)).toBeVisible();
 	await expect(entry(page, /^Settings/i)).toContainText(/,$/);
+});
+
+test("what shows and hides a region is found as other programs call it", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	await openPalette(page);
+	await field(page).fill("toggle");
+	await expect(page.getByRole("option")).toHaveText([
+		/Sidebar/,
+		/Terminal/,
+		/Inspector/,
+		/Agent panel/,
+	]);
+	for (const [words, name] of [
+		["toggle sidebar", /^Hide Sidebar/],
+		["dock", /^Show Terminal, Jobs, History/],
+	] as const) {
+		await field(page).fill(words);
+		await expect(page.getByRole("option")).toHaveCount(1);
+		await expect(entry(page, name)).toBeVisible();
+	}
+	// Nobody sees or hears the words.
+	await expect(page.getByRole("option")).not.toContainText(/toggle|dock/i);
 });
 
 test("a command runs after focus is back, so that the region it opens has it", async ({

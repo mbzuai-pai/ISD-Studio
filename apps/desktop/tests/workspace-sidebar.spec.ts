@@ -3,11 +3,14 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	noticesErrors,
 	openShell,
 	region,
 	settle,
 	storedLayout,
 } from "./shell-page";
+
+noticesErrors();
 
 // The sidebar (docs/design/design-system.md, section 4): the project and the commands at its head, sections that fold, rows with
 // one quiet value and a menu, and Settings and the theme at its foot.
@@ -153,7 +156,7 @@ test.describe("rows", () => {
 		).toBeFocused();
 	});
 
-	test("the right arrow opens a folder and the left one closes it; a row that is no folder does nothing with them", async ({
+	test("the right arrow opens a folder and goes into it, and the left one goes back and closes it; a row that is no folder does nothing with them", async ({
 		page,
 	}) => {
 		const folder = row(page, "A folder");
@@ -162,6 +165,10 @@ test.describe("rows", () => {
 		await expect(folder).toHaveAttribute("aria-expanded", "true");
 		await expect(row(page, "In the folder 1")).toBeVisible();
 		await page.keyboard.press("ArrowRight");
+		await expect(row(page, "In the folder 1")).toBeFocused();
+		await expect(folder).toHaveAttribute("aria-expanded", "true");
+		await page.keyboard.press("ArrowLeft");
+		await expect(folder).toBeFocused();
 		await expect(folder).toHaveAttribute("aria-expanded", "true");
 		// What is in it starts under the folder's name.
 		const [outer, inner] = [
