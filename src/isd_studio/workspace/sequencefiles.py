@@ -407,8 +407,8 @@ def _chunks(read: Read, at: int, end: int) -> Iterator[bytes]:
 
 
 # What a line under the letters of a record can be: with a bracket and no letters; with a
-# bracket and letters, as of pseudoknots; dots alone; other signs alone; or the words that
-# RNAfold writes last.
+# bracket and letters, as of pseudoknots; dots alone, or with the ``&`` between strands;
+# other signs alone; or the words that RNAfold writes last.
 _PURE, _KNOT, _DOTS, _GAPS, _WORDS = range(5)
 
 
@@ -461,7 +461,8 @@ def _kind(sign: bytes, line: bytes) -> int | None:
         return None
     if _QUADRUPLEX in sign:
         return _PURE
-    return _GAPS if sign.strip(b".") else _DOTS
+    # dots, also with the ``&`` between two strands
+    return _GAPS if sign.strip(b".&") or b"." not in sign else _DOTS
 
 
 def _line_under(line: bytes, at: int, last: _Line, bracketed: bool) -> _Line | None:
