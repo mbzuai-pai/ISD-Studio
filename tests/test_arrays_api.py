@@ -339,6 +339,8 @@ def test_the_whole_array(lab: Lab) -> None:
             "bins": bins,
             "first_nan": None,
             "first_infinite": None,
+            "first_least": [0, 0],
+            "first_greatest": [1, 2],
         },
         "summarized": True,
         "why_no_summary": None,
@@ -349,6 +351,7 @@ def test_the_whole_array(lab: Lab) -> None:
         "from": 0,
         "left": 0,
         "values": [["0.0", "1.0", "2.0"], ["3.0", "5.0", "40.0"]],
+        "cells": None,
     }
 
 
@@ -884,6 +887,8 @@ def test_empty_arrays(
         bins=[],
         first_nan=None,
         first_infinite=None,
+        first_least=None,
+        first_greatest=None,
     )
 
 
@@ -2125,7 +2130,9 @@ class _Clock:
 
 
 @pytest.mark.parametrize(
-    ("code", "letter", "passes"), [("f4", "f", 2), ("i4", "i", 2), ("u1", "B", 1)]
+    # of one byte: once to count, and once for where the ends stand
+    ("code", "letter", "passes"),
+    [("f4", "f", 2), ("i4", "i", 2), ("u1", "B", 2)],
 )
 def test_a_summary_stands_still_as_it_goes(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, code: str, letter: str, passes: int
@@ -2387,7 +2394,11 @@ def asgi_request(
     return asyncio.ensure_future(app(scope, receive, send))
 
 
-@pytest.mark.parametrize("where", ["summing", "a large one", "hashing", "unpacking"])
+WHERE = ["summing", "a large one", "hashing", "unpacking"]
+WHERE += ["cells", "large cells", "cells of a packed member"]
+
+
+@pytest.mark.parametrize("where", WHERE)
 def test_a_thread_ends_with_its_cancelled_request(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
@@ -2417,7 +2428,7 @@ def test_a_thread_ends_with_its_cancelled_request(
     def noted(*args: Any) -> Any:
         try:
             found = real_read(*args)
-        except arrays_api._ToBeSummed:
+        except (arrays_api._ToBeSummed, arrays_api._ToBeDrawn):
             raise  # which goes on in another thread
         except BaseException as exc:
             ended.append(type(exc))
@@ -2445,11 +2456,21 @@ def test_a_thread_ends_with_its_cancelled_request(
 
         monkeypatch.setattr(arrays_api, "hashlib", SimpleNamespace(sha256=Slowly))
         ref, _ = lab.add("a.npy", f4(range(100)))
-    elif where == "unpacking":  # on the way to a window far in a packed member
+    elif where in ("unpacking", "cells of a packed member"):
+        # on the way to a window far in a packed member
         monkeypatch.setattr(arrayfiles, "_STEP", 64)
         stepping(arrayfiles._Unpacked, "_read")
         ref, _ = lab.add("a.npz", npz(("a.npy", f4(range(100))), packed=True))
         query = {"name": "a", "from": 90, "summary": 0}
+        if where != "unpacking":
+            query["down"] = 10
+    elif where in ("cells", "large cells"):
+        if where == "large cells":
+            monkeypatch.setattr(arrays_api, "_SMALL", 0)
+        monkeypatch.setattr(arrayfiles, "_SPAN", 40)  # ten values at a time
+        stepping(arrayfiles._Stored, "at")
+        ref, _ = lab.add("a.npy", f4(range(100)))
+        query = {"down": 10, "summary": 0}
     else:
         if where == "a large one":
             all_large(monkeypatch)
@@ -3026,3 +3047,793 @@ def test_a_large_file_is_never_whole_in_memory(tmp_path: Path, suffix: str) -> N
     grown, mean, rows = done.stdout.split()
     assert (float(mean), rows) == (499_999.5, "1000")
     assert int(grown) < 100_000_000, f"{int(grown):,} bytes more"
+
+
+# Cells -----------------------------------------------------------------------------
+# Invented arrays of every kind of number, against the plainest way there is to make
+# cells: the values one by one, and of each cell those that are its.
+
+_INTEGERS = {"i1": "b", "u1": "B", "i2": "h", "u2": "H", "i4": "i", "u4": "I"}
+_INTEGERS |= {"i8": "q", "u8": "Q"}
+_FLOATS = {"f2": "e", "f4": "f", "f8": "d"}
+NUMBERS = ["b1", *_INTEGERS, *_FLOATS, "bf16"]
+_LARGEST = {"f2": 65504.0, "f4": 3.4028234663852886e38, "f8": 1.7976931348623157e308}
+
+
+def a_number(pick: random.Random, kind: str, sorts: str) -> tuple[float, bytes]:
+    """A number of ``kind`` and its bytes, the smallest first. ``sorts``: "any",
+    "finite" or "zeros", of which most are a zero of one sign or the other."""
+    if kind == "b1":
+        byte = pick.choice((0, 1))
+        return byte, bytes([byte])
+    if kind in _INTEGERS:
+        size = struct.calcsize(_INTEGERS[kind])
+        over, signed = 1 << 8 * size, kind[0] == "i"
+        low = -over // 2 if signed else 0
+        high = low + over - 1
+        number = pick.choice((low, high, 0, 1, pick.randrange(low, high + 1)))
+        if sorts == "zeros" or (kind[1] == "8" and pick.random() < 0.3):
+            number = pick.choice((0, 1, high - 1, high) if size == 8 else (0, 1))
+        return number, struct.pack("<" + _INTEGERS[kind], number)
+    largest = _LARGEST.get(kind, 3e38)
+    some: list[float] = [0.0, -0.0, 1.0, -1.0, pick.uniform(-9, 9), largest, -largest]
+    some += [pick.uniform(-1e-5, 1e-5), float(pick.randrange(-3, 4))]
+    if sorts == "any":
+        some += [math.nan, math.inf, -math.inf] * 2
+    if sorts == "zeros":
+        some = [0.0, -0.0, 0.0, -0.0, 1.0, -1.0, math.nan]
+    value = pick.choice(some)
+    if kind == "bf16":  # the upper half of a float32
+        raw = struct.pack("<f", value)[2:]
+        return struct.unpack("<f", bytes(2) + raw)[0], raw
+    raw = struct.pack("<" + _FLOATS[kind], value)
+    return struct.unpack("<" + _FLOATS[kind], raw)[0], raw
+
+
+def an_array(
+    pick: random.Random,
+    kind: str,
+    shape: tuple[int, ...],
+    container: str,
+    *,
+    big: bool = False,
+    fortran: bool = False,
+    sorts: str = "any",
+) -> tuple[bytes, str, str, dict[tuple[int, ...], float]]:
+    """A file of one array: its bytes, its suffix, the array's name in it, and what
+    stands at each place."""
+    places = in_c_order(shape)
+    numbers: dict[tuple[int, ...], float] = {}
+    raw: dict[tuple[int, ...], bytes] = {}
+    for place in places:
+        numbers[place], raw[place] = a_number(pick, kind, sorts)
+    written = sorted(places, key=lambda place: place[::-1]) if fortran else places
+    data = b"".join(raw[place][:: -1 if big else 1] for place in written)
+    if container == "safetensors":
+        spelt = {"b1": "BOOL", "f2": "F16", "f4": "F32", "f8": "F64"}.get(kind, "BF16")
+        if kind in _INTEGERS:
+            spelt = f"{kind[0].upper()}{8 * int(kind[1])}"
+        return tensors(("w", spelt, list(shape), data)), ".safetensors", "w", numbers
+    descr = (">" if big else "|" if kind in ("b1", "i1", "u1") else "<") + kind
+    one = npy(descr, shape, data, fortran=fortran)
+    if container == "npy":
+        return one, ".npy", "", numbers
+    return npz(("a.npy", one), packed=container == "packed"), ".npz", "a", numbers
+
+
+def opened(data: bytes, suffix: str, name: str) -> tuple[io.BytesIO, arrayfiles.Entry]:
+    stream = io.BytesIO(data)
+    index = arrayfiles.index(stream, len(data), suffix, "sha256:0")
+    one = arrayfiles.entry(stream, len(data), index, name)
+    assert one is not None
+    return stream, one
+
+
+def in_order(number: float) -> tuple[float, float]:
+    return number, math.copysign(1.0, number)  # -0.0 before 0.0
+
+
+def slow_cells(
+    numbers: dict[tuple[int, ...], float],
+    texts: list[list[str]],
+    shape: tuple[int, ...],
+    at: list[int],
+    rows: range,
+    columns: range,
+    down: int,
+    along: int,
+) -> tuple[
+    list[list[str | None]],
+    list[list[str | None]],
+    list[list[Any]],
+    list[list[int]],
+]:
+    """``texts`` are the values of the window as they are written."""
+    least: list[list[str | None]] = []
+    greatest: list[list[str | None]] = []
+    mean: list[list[Any]] = []
+    odd: list[list[int]] = []
+    for top in range(rows.start, rows.stop, down):
+        least.append([])
+        greatest.append([])
+        mean.append([])
+        odd.append([])
+        for left in range(columns.start, columns.stop, along):
+            cell = []
+            for r in range(top, min(top + down, rows.stop)):
+                for c in range(left, min(left + along, columns.stop)):
+                    place = (*at, r, c) if len(shape) > 1 else (r,) if shape else ()
+                    text = texts[r - rows.start][c - columns.start]
+                    cell.append((numbers[place], text))
+            finite = [one for one in cell if math.isfinite(one[0])]
+            ends = sorted(finite, key=lambda one: in_order(one[0]))
+            least[-1].append(ends[0][1] if ends else None)
+            greatest[-1].append(ends[-1][1] if ends else None)
+            total = sum(Fraction(number) for number, _ in finite)
+            mean[-1].append(
+                # a number beside the largest of them, or beside nothing
+                pytest.approx(
+                    float(total / len(finite)),
+                    rel=1e-12,
+                    abs=1e-12 * max(abs(number) for number, _ in finite),
+                )
+                if finite
+                else None
+            )
+            odd[-1].append(len(cell) - len(finite))
+    return least, greatest, mean, odd
+
+
+def containers(kind: str, fortran: bool, big: bool) -> list[str]:
+    if kind == "bf16":
+        return ["safetensors"]
+    plain = not fortran and not big
+    return ["npy", "stored", "packed", *(["safetensors"] if plain else [])]
+
+
+@pytest.mark.parametrize("kind", NUMBERS)
+def test_cells_are_those_of_the_plain_way(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    pick = random.Random(kind)
+    for turn in range(400):
+        # a few bytes at a time, so that lines, cells and spans end in every way
+        monkeypatch.setattr(arrayfiles, "_SPAN", pick.choice((8, 24, 64, 200, 4 << 20)))
+        monkeypatch.setattr(arrayfiles, "_STEP", pick.choice((7, 1 << 20)))
+        # what lies between is passed over: always, where it is long, or never
+        monkeypatch.setattr(arrayfiles, "_GAP", pick.choice((0, 8, 40, 1 << 12)))
+        shape = tuple(
+            pick.choice((1, 2, 3, 5, 8, 13, 21))
+            for _ in range(pick.choice((0, 1, 2, 2, 2, 3, 4)))
+        )
+        if len(shape) > 2:
+            shape = (*(min(n, 3) for n in shape[:-2]), *shape[-2:])
+        big = kind not in ("b1", "i1", "u1", "bf16") and pick.random() < 0.3
+        fortran = kind != "bf16" and pick.random() < 0.4
+        container = pick.choice(containers(kind, fortran, big))
+        sorts = pick.choice(("any", "any", "finite", "zeros"))
+        data, suffix, name, numbers = an_array(
+            pick, kind, shape, container, big=big, fortran=fortran, sorts=sorts
+        )
+        stream, one = opened(data, suffix, name)
+        at = [pick.randrange(length) for length in shape[:-2]]
+        high = shape[-2] if len(shape) > 1 else shape[0] if shape else 1
+        wide = shape[-1] if len(shape) > 1 else 1
+        down, along = (pick.choice((1, 2, 3, 4, 7, 100)) for _ in range(2))
+        first = down * pick.randrange(-(-high // down))
+        left = along * pick.randrange(-(-wide // along))
+        rows = range(first, min(first + pick.choice((1, 4, 9, 100)), high))
+        columns = range(left, min(left + pick.choice((1, 4, 9, 100)), wide))
+        texts, _ = arrayfiles.window(stream, len(data), one, at, rows, columns)
+        found = arrayfiles.cells(stream, len(data), one, at, rows, columns, down, along)
+        wanted = slow_cells(numbers, texts, shape, at, rows, columns, down, along)
+        said = (turn, shape, at, rows, columns, down, along, container, big, fortran)
+        assert (found.least, found.greatest, found.mean, found.odd) == wanted, said
+        assert (found.down, found.along) == (down, along)
+
+
+def test_cells_of_long_lines_and_many_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    pick = random.Random(7)
+    for shape, down, along in [
+        ((3000,), 7, 1),
+        ((2, 700, 90), 4, 4),
+        ((2000, 3), 512, 1),
+        ((5, 4000), 2, 1000),
+    ]:
+        for fortran in (False, True):
+            monkeypatch.setattr(arrayfiles, "_SPAN", pick.choice((1000, 4 << 20)))
+            data, suffix, name, numbers = an_array(
+                pick, "f4", shape, "npy", fortran=fortran
+            )
+            stream, one = opened(data, suffix, name)
+            at = [1] * len(shape[:-2])
+            rows = range(shape[-2] if len(shape) > 1 else shape[0])
+            columns = range(shape[-1] if len(shape) > 1 else 1)
+            texts, _ = arrayfiles.window(stream, len(data), one, at, rows, columns)
+            found = arrayfiles.cells(
+                stream, len(data), one, at, rows, columns, down, along
+            )
+            wanted = slow_cells(numbers, texts, shape, at, rows, columns, down, along)
+            assert (found.least, found.greatest, found.mean, found.odd) == wanted, (
+                shape,
+                fortran,
+            )
+
+
+@pytest.mark.parametrize(
+    ("shape", "at", "fortran", "columns", "read"),
+    [
+        # of 12,000 bytes to a row, the values alone and not what lies between
+        ((100, 3000), [], False, range(1), 100),
+        ((100, 3000), [], False, range(7, 9), 200),
+        ((100, 3000), [], False, range(3000), 300_000),
+        ((3000, 100), [], True, range(1), 3000),
+        ((3000, 2, 2), [1], True, range(2), 4),
+    ],
+)
+def test_no_more_is_read_for_cells_than_lies_close(
+    monkeypatch: pytest.MonkeyPatch,
+    shape: tuple[int, ...],
+    at: list[int],
+    fortran: bool,
+    columns: range,
+    read: int,
+) -> None:
+    pick = random.Random(str(shape))
+    data, suffix, name, numbers = an_array(pick, "f4", shape, "npy", fortran=fortran)
+    stream, one = opened(data, suffix, name)
+    asked: list[int] = []
+    real = arrayfiles._Stored.at
+
+    def noted(self: Any, offset: int, count: int) -> bytes:
+        asked.append(count)
+        return real(self, offset, count)
+
+    rows = range(shape[-2])
+    texts, _ = arrayfiles.window(stream, len(data), one, at, rows, columns)
+    monkeypatch.setattr(arrayfiles._Stored, "at", noted)
+    found = arrayfiles.cells(stream, len(data), one, at, rows, columns, 7, 3)
+    wanted = slow_cells(numbers, texts, shape, at, rows, columns, 7, 3)
+    assert (found.least, found.greatest, found.mean, found.odd) == wanted
+    assert sum(asked) == 4 * read
+
+
+def test_lines_of_many_cells_are_read_more_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(arrayfiles, "_SPAN", 800)
+    monkeypatch.setattr(arrayfiles, "_MANY", 20)
+    data = f4(range(1600), (40, 40))
+    stream, one = opened(data, ".npy", "")
+    asked: list[int] = []
+    real = arrayfiles._Stored.at
+
+    def noted(self: Any, offset: int, count: int) -> bytes:
+        asked.append(count)
+        return real(self, offset, count)
+
+    monkeypatch.setattr(arrayfiles._Stored, "at", noted)
+    for along, count, calls in [(2, 3200, 2), (3, 800, 8)]:
+        asked.clear()
+        arrayfiles.cells(stream, len(data), one, [], range(40), range(40), 40, along)
+        assert asked == [count] * calls
+
+
+def test_zeros_and_what_is_not_a_number_in_one_cell() -> None:
+    """``min`` and ``max`` take the zero that comes first, and are wrong beside nan."""
+    nan, inf = math.nan, math.inf
+    for values, least, greatest, odd in [
+        ([0.0, -0.0], "-0.0", "0.0", 0),
+        ([-0.0, 0.0], "-0.0", "0.0", 0),
+        ([0.0, 0.0], "0.0", "0.0", 0),
+        ([-0.0, -0.0], "-0.0", "-0.0", 0),
+        ([1.0, 0.0, -0.0], "-0.0", "1.0", 0),
+        ([-1.0, -0.0, 0.0], "-1.0", "0.0", 0),
+        ([nan, 2.0, 1.0], "1.0", "2.0", 1),
+        ([2.0, nan, 1.0], "1.0", "2.0", 1),
+        ([2.0, 1.0, nan], "1.0", "2.0", 1),
+        ([nan, nan], None, None, 2),
+        ([inf, -inf], None, None, 2),
+        ([inf, 3.0, -inf], "3.0", "3.0", 2),
+        ([1.7e38, 3e38, 3e38], "1.7e+38", "3e+38", 0),  # whose sum has no end
+    ]:
+        data = f4(values)
+        stream, one = opened(data, ".npy", "")
+        rows = range(len(values))
+        found = arrayfiles.cells(
+            stream, len(data), one, [], rows, range(1), len(values), 1
+        )
+        assert (found.least, found.greatest, found.odd) == (
+            [[least]],
+            [[greatest]],
+            [[odd]],
+        ), values
+    doubles_ = npy("<f8", (3,), floats([1.7e308, 1.7e308, math.nan], "<", "d"))
+    stream, one = opened(doubles_, ".npy", "")
+    found = arrayfiles.cells(stream, len(doubles_), one, [], range(3), range(1), 3, 1)
+    assert (found.least, found.greatest, found.mean, found.odd) == (
+        [["1.7e+308"]],
+        [["1.7e+308"]],
+        [[1.7e308]],
+        [[1]],
+    )
+
+
+def test_any_byte_but_0_is_true_in_cells_too() -> None:
+    data = npy("|b1", (6,), bytes([0, 2, 255, 128, 0, 0]))
+    stream, one = opened(data, ".npy", "")
+    found = arrayfiles.cells(stream, len(data), one, [], range(6), range(1), 2, 1)
+    assert found.least == [["false"], ["true"], ["false"]]
+    assert found.greatest == [["true"], ["true"], ["false"]]
+    assert found.mean == [[0.5], [1.0], [0.0]]
+
+
+def test_the_mean_of_a_cell_that_is_read_in_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each part counts by how many values it has, and nan and infinite ones not at
+    all; large integers stay as close as a float is."""
+    monkeypatch.setattr(arrayfiles, "_SPAN", 24)
+    monkeypatch.setattr(arrayfiles, "_MANY", 1 << 30)
+    values = [1.0, 2.0, 3.0, 4.0, math.nan, 6.0, math.inf, 100.0]
+    stream, one = opened(data := f4(values), ".npy", "")
+    found = arrayfiles.cells(stream, len(data), one, [], range(8), range(1), 8, 1)
+    assert found.mean == [[pytest.approx(116 / 6)]]
+    large = [(1 << 62) + n for n in range(5)]
+    data = npy("<i8", (5,), struct.pack("<5q", *large))
+    stream, one = opened(data, ".npy", "")
+    found = arrayfiles.cells(stream, len(data), one, [], range(5), range(1), 5, 1)
+    assert found.mean == [[pytest.approx(float(1 << 62), rel=1e-15)]]
+
+
+@pytest.mark.parametrize("span", [1 << 20, 24])
+def test_the_mean_of_a_cell_lies_between_its_ends(
+    monkeypatch: pytest.MonkeyPatch, span: int
+) -> None:
+    """Rounding takes the sum of many equal values past them, and of the largest floats
+    past any number, which an answer cannot hold."""
+    monkeypatch.setattr(arrayfiles, "_SPAN", span)
+    most = _LARGEST["f8"]
+    alike: list[tuple[str, str, Any]] = [
+        ("<f8", "d", most),
+        ("<f8", "d", -most),
+        ("<f8", "d", 0.1),
+        ("<f8", "d", 5e-324),
+        ("<i4", "i", 7),
+        ("|b1", "B", 1),
+    ]
+    for descr, letter, value in alike:
+        for count in (2, 3, 11, 15, 100, 131):
+            data = npy(
+                descr, (count,), struct.pack(f"<{count}{letter}", *[value] * count)
+            )
+            stream, one = opened(data, ".npy", "")
+            found = arrayfiles.cells(
+                stream, len(data), one, [], range(count), range(1), count, 1
+            )
+            assert found.mean == [[value]], (descr, count)
+
+
+def test_the_mean_of_whole_numbers_is_the_nearest_float(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(arrayfiles, "_SPAN", 24)
+    whole = [3, -(1 << 62), (1 << 62) - 1, 5, 1, 1, 2]
+    true = [0] * 999 + [200]
+    for descr, letter, values, mean in [
+        ("<i8", "q", whole, 11 / 7),
+        ("|b1", "B", true, 0.001),
+    ]:
+        count = len(values)
+        data = npy(descr, (count,), struct.pack(f"<{count}{letter}", *values))
+        stream, one = opened(data, ".npy", "")
+        found = arrayfiles.cells(
+            stream, len(data), one, [], range(count), range(1), count, 1
+        )
+        assert found.mean == [[mean]], descr
+
+
+def test_a_whole_array_in_cells_over_the_route(lab: Lab) -> None:
+    values = [float(n) for n in range(30)]
+    values[7] = 100.5
+    values[8] = math.nan
+    data = f4(values, (6, 5))
+    ref, _ = lab.add("a.npy", data)
+    found = read(lab, ref, down=4, along=2)
+    assert found.cells is not None
+    assert (found.cells.down, found.cells.along) == (4, 2)
+    assert found.cells.least == [["0.0", "2.0", "4.0"], ["20.0", "22.0", "24.0"]]
+    assert found.cells.greatest == [["16.0", "100.5", "19.0"], ["26.0", "28.0", "29.0"]]
+    assert found.cells.odd == [[0, 1, 0], [0, 0, 0]]
+    assert found.cells.mean == [
+        [pytest.approx(8.0), pytest.approx(165.5 / 7), pytest.approx(11.5)],
+        [pytest.approx(23.0), pytest.approx(25.0), pytest.approx(26.5)],
+    ]
+    assert (found.values, found.texts_cut_at) == ([], None)
+    assert (found.rows, found.columns, found.from_, found.left) == (6, 5, 0, 0)
+    assert summed(found).greatest == "100.5"
+    plain = read(lab, ref)
+    assert plain.cells is None and plain.values
+    part = read(lab, ref, down=2, along=5, start=2, limit=3, summary=0)
+    assert part.cells is not None
+    assert part.cells.greatest == [["19.0"], ["24.0"]]  # the last cell is of one row
+    assert (part.from_, part.left) == (2, 0)
+
+
+def test_cells_at_places_on_the_axes_before(lab: Lab) -> None:
+    data = f4(range(2 * 3 * 4 * 5), (2, 3, 4, 5))
+    ref, _ = lab.add("a.npy", data)
+    found = read(lab, ref, at="1,2", down=4, along=5)
+    assert found.cells is not None and found.at == [1, 2]
+    assert (found.cells.least, found.cells.greatest) == ([["100.0"]], [["119.0"]])
+    reply = ask(lab, ref, at="1", down=2)
+    assert reply.status_code == 422, reply.text
+    reply = ask(lab, ref, at="2,0", down=2)
+    assert reply.status_code == 422, reply.text
+
+
+NOTHING: list[Any] = []
+
+
+@pytest.mark.parametrize(
+    ("shape", "query", "found"),
+    [
+        ((0,), {"down": 5}, NOTHING),
+        ((0, 3), {"along": 5}, NOTHING),
+        ((3, 0), {"down": 5}, NOTHING),
+        ((2, 0, 4), {"down": 2}, NOTHING),
+        ((4,), {"down": 2, "start": 8}, NOTHING),
+        ((4, 3), {"down": 2, "left": 3}, [[], []]),
+        ((), {"down": 2}, [["7.0"]]),
+        ((1,), {"along": 3}, [["7.0"]]),
+        ((1, 1), {"down": 1 << 53, "along": 1 << 53}, [["7.0"]]),
+    ],
+)
+def test_cells_of_nothing_and_of_one_value(
+    lab: Lab, shape: tuple[int, ...], query: dict[str, Any], found: list[Any]
+) -> None:
+    data = npy("<f4", shape, floats([7.0] * math.prod(shape)))
+    cells = got(lab, data, **query).cells
+    assert cells is not None
+    assert (cells.least, cells.greatest) == (found, found)
+    assert cells.mean == [[text and float(text) for text in row] for row in found]
+    assert cells.odd == [[0 for _ in row] for row in found]
+
+
+BEGIN = (
+    "Cells begin after a whole number of them: “from” takes a multiple of “down”, and "
+    "“left” one of “along”."
+)
+WINDOW = (
+    "A window of values has at most 1,000 rows (“limit”) and 200 columns (“across”). "
+    "More are had in cells, with “down” or “along” above 1."
+)
+
+
+def test_where_cells_may_begin_and_how_large_they_may_be(lab: Lab) -> None:
+    ref, _ = lab.add("a.npy", f4(range(3000 * 300), (3000, 300)))
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"down": 2, "start": 1}, BEGIN),
+        ({"down": 4, "start": 2}, BEGIN),
+        ({"along": 2, "left": 3}, BEGIN),
+        ({"down": 2, "along": 3, "left": 2}, BEGIN),
+        ({"limit": 1001}, WINDOW),
+        ({"across": 201}, WINDOW),
+        ({"limit": 1001, "down": 1, "along": 1}, WINDOW),
+    ]
+    for query, said in cases:
+        reply = ask(lab, ref, **query)
+        assert (reply.status_code, reply.json()["detail"]) == (422, said), query
+    wrong: list[dict[str, Any]] = [
+        {"down": 0},
+        {"along": 0},
+        {"down": -1},
+        {"down": "2.5"},
+        {"down": (1 << 53) + 1},
+        {"limit": (1 << 53) + 1, "down": 2},
+    ]
+    for query in wrong:
+        assert ask(lab, ref, **query).status_code == 422, query
+    # more rows and columns than a window of values may have, since cells are counted
+    found = read(lab, ref, down=100, along=100, limit=1 << 53, across=300, summary=0)
+    assert found.cells is not None
+    assert [len(row) for row in found.cells.least] == [3] * 30
+    assert found.cells.greatest[-1] == ["899799.0", "899899.0", "899999.0"]
+
+
+def test_the_most_cells_of_one_answer(lab: Lab) -> None:
+    ref, _ = lab.add("a.npy", f4(range(40_002), (20_001, 2)))
+    found = read(lab, ref, down=2, limit=20_000, summary=0)
+    assert found.cells is not None and len(found.cells.least) == 10_000
+    assert len(found.cells.least[0]) == 2
+    assert ask(lab, ref, down=2, limit=20_001).status_code == 422  # 20,002
+    reply = ask(lab, ref, along=2, limit=20_001)
+    assert reply.status_code == 422, reply.text
+    assert reply.json()["detail"] == (
+        "That is 20,001 cells, and one answer has at most 20,000. Take a larger “down” "
+        "or “along”, or a smaller “limit” or “across”."
+    )
+    found = read(lab, ref, along=2, limit=20_000, summary=0)
+    assert found.cells is not None and len(found.cells.least) == 20_000
+    # rows without a column are sent too, each a list
+    reply = ask(lab, ref, along=2, limit=20_001, left=2)
+    assert reply.status_code == 422, reply.text
+
+
+def test_the_most_values_of_one_answer(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert arrayfiles.MOST_READ == 1 << 24
+    monkeypatch.setattr(arrayfiles, "MOST_READ", 12)
+    ref, _ = lab.add("a.npy", f4(range(15), (5, 3)))
+    assert read(lab, ref, down=5, along=3, limit=4).cells is not None
+    reply = ask(lab, ref, down=5, along=3)
+    assert reply.status_code == 422, reply.text
+    assert reply.json()["detail"] == (
+        "That is 15 values to go through, and for one answer at most 12 are. Take a "
+        "smaller “limit” or “across”, and ask for the rest after."
+    )
+    line, _ = lab.add("a.npy", f4(range(13)))
+    assert read(lab, line, down=13, limit=12).cells is not None
+    assert ask(lab, line, down=13, limit=13).status_code == 422
+    assert read(lab, ref).values  # a window of values is counted by itself
+
+
+def test_an_array_of_too_many_values_for_a_summary_has_cells(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(arrayfiles, "MOST_SUMMED", 5)
+    found = got(lab, f4(range(8)), down=8)
+    assert found.summary is None and found.why_no_summary
+    assert found.cells is not None and found.cells.greatest == [["7.0"]]
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "what"),
+    [
+        (npy("<U2", (2,), "ab".encode("utf-32-le") * 2), "a.npy", "text"),
+        (npy("|S2", (2,), b"abcd"), "a.npy", "text"),
+        (npy("<c8", (1,), floats([1, 2])), "a.npy", "complex numbers"),
+        (npy([("a", "<f4")], (1,), floats([1])), "a.npy", "records"),
+    ],
+)
+def test_what_has_no_cells(lab: Lab, data: bytes, name: str, what: str) -> None:
+    ref, _ = lab.add(name, data)
+    either: tuple[dict[str, Any], ...] = ({"down": 2}, {"along": 2})
+    for query in either:
+        reply = ask(lab, ref, **query)
+        assert reply.status_code == 422, reply.text
+        assert reply.json()["detail"] == (
+            f"There are no cells of {what}, which have no least and no greatest value. "
+            "Ask with “down” and “along” of 1."
+        )
+    assert read(lab, ref).cells is None
+
+
+def test_objects_are_not_opened_for_cells_either(lab: Lab) -> None:
+    data = npy("|O", (2,), b"anything")
+    assert refused(lab, data, route="array", down=2) == OBJECTS
+
+
+@pytest.mark.parametrize("spoilt", ["too short", "block"])
+def test_cells_of_a_member_that_is_damaged(lab: Lab, spoilt: str) -> None:
+    if spoilt == "block":
+        data = plainly_packed(f4(range(100_000)))
+        first = 30 + len("a.npy")
+        second = first + 5 + int.from_bytes(data[first + 1 : first + 3], "little")
+        data[second + 3] ^= 0x10
+        said: tuple[str, ...] = (DAMAGED_NPZ,)
+    else:  # the zip says that it holds more than it does
+        short = npy("<f4", (1000,), floats(range(10)))
+        packed = npz(("a.npy", short), packed=True)
+        data = bytearray(listed_in_zip(packed, 24, len(short) + 4 * 990, 4))
+        said = (CUT, DAMAGED_NPZ)
+    ref, _ = lab.add("a.npz", bytes(data))
+    reply = ask(lab, ref, name="a", down=100, limit=1 << 20, summary=0)
+    assert reply.status_code == 422, reply.text
+    assert reply.json()["detail"] in said
+
+
+def held_cells(
+    monkeypatch: pytest.MonkeyPatch, *sizes: int
+) -> tuple[dict[int, threading.Event], list[int]]:
+    """As :func:`held_summaries`, of cells."""
+    gates = {size: threading.Event() for size in sizes}
+    begun: list[int] = []
+    real = arrayfiles.cells
+
+    def held(stream: Any, size: int, one: arrayfiles.Entry, *args: Any) -> Any:
+        begun.append(one.size)
+        if one.size in gates:
+            assert gates[one.size].wait(20)
+        return real(stream, size, one, *args)
+
+    monkeypatch.setattr(arrayfiles, "cells", held)
+    return gates, begun
+
+
+def in_cells(
+    lab: Lab, client: TestClient, ref: str, replies: list[Any], **query: Any
+) -> threading.Thread:
+    def run() -> None:
+        replies.append(ask(lab, ref, client=client, down=2, **query).json())
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def test_cells_of_many_values_are_made_one_at_a_time(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one, two, three = (lab.add("a.npy", f4(range(n)))[0] for n in (11, 12, 3))
+    monkeypatch.setattr(arrays_api, "_SMALL", 10)
+    gates, begun = held_cells(monkeypatch, 11, 12)
+    done: list[Any] = []
+    with TestClient(service(lab)) as client:
+        asked = [in_cells(lab, client, one, done, summary=0)]
+        try:
+            until(lambda: begun == [11])
+            asked.append(in_cells(lab, client, two, done, summary=0))
+            time.sleep(0.5)
+            assert begun == [11]
+            # a window, a summary of a large array and cells of few values go on
+            assert read(lab, two, client=client, summary=0).values
+            assert read(lab, two, client=client).summary is not None
+            assert read(lab, three, client=client, down=3).cells is not None
+            assert ask(lab, one, "arrays", client=client).status_code == 200
+            assert begun == [11, 3] and done == []
+        finally:
+            for gate in gates.values():
+                gate.set()
+            for thread in asked:
+                thread.join(20)
+    assert begun == [11, 3, 12]
+    assert sorted(len(reply["cells"]["least"]) for reply in done) == [6, 6]
+
+
+def test_cells_do_not_wait_for_a_large_summary(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one, two = (lab.add("a.npy", f4(range(n)))[0] for n in (11, 12))
+    monkeypatch.setattr(arrays_api, "_SMALL", 10)
+    gates, begun = held_summaries(monkeypatch, 11)
+    done: list[Any] = []
+    with TestClient(service(lab)) as client:
+        asked = [asking(lab, client, one, done)]
+        try:
+            until(lambda: begun == [11])
+            assert read(lab, two, client=client, down=2, summary=0).cells
+            assert done == []
+            # one that waits for the summary as well waits, and then has both
+            asked.append(in_cells(lab, client, one, done))
+            time.sleep(0.5)
+            assert done == []
+        finally:
+            for gate in gates.values():
+                gate.set()
+            for thread in asked:
+                thread.join(20)
+    assert begun == [11]
+    assert [reply["summarized"] for reply in done] == [True, True]
+    assert sorted(bool(reply["cells"]) for reply in done) == [False, True]
+
+
+def test_which_cells_are_soon_made(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(arrays_api, "_SMALL", 10)
+    monkeypatch.setattr(arrays_api, "_SMALL_MEMBER", 100)
+    seen: list[str] = []
+    real = arrays_api._ToBeDrawn
+
+    class Seen(real):  # type: ignore[valid-type, misc]
+        def __init__(self) -> None:
+            seen.append("large")
+            super().__init__()
+
+    monkeypatch.setattr(arrays_api, "_ToBeDrawn", Seen)
+    member = ("a.npy", f4(range(40)))
+    cases: list[tuple[bytes, dict[str, Any], bool]] = [
+        (f4(range(40)), {"limit": 10}, False),
+        (f4(range(40)), {"limit": 11}, True),
+        (npz(member), {"limit": 10, "name": "a"}, False),
+        (npz(member, packed=True), {"limit": 10, "name": "a"}, True),
+        # few values that lie all over the file are many bytes, or many reads
+        (f4(range(40), (4, 10)), {"limit": 4, "across": 2}, True),
+        (f4(range(40), (4, 10)), {"limit": 2, "across": 2}, False),
+        (f4(range(40), (10, 4), fortran=True), {"limit": 2, "across": 4}, True),
+    ]
+    for data, query, large in cases:
+        seen.clear()
+        ref, _ = lab.add("a.npz" if data[:2] == b"PK" else "a.npy", data)
+        assert read(lab, ref, down=2, summary=0, **query).cells is not None
+        assert bool(seen) == large, query
+
+
+@pytest.mark.parametrize("fortran", [False, True])
+def test_what_is_passed_over_for_cells(
+    monkeypatch: pytest.MonkeyPatch, fortran: bool
+) -> None:
+    """Told beforehand as it is read: each read counts as ``_GAP`` bytes at least."""
+    gap = 16
+    monkeypatch.setattr(arrayfiles, "_GAP", gap)
+    monkeypatch.setattr(arrayfiles, "_SPAN", 1 << 30)
+    asked: list[int] = []
+    real = arrayfiles._Stored.at
+
+    def noted(self: Any, offset: int, count: int) -> bytes:
+        asked.append(max(count, gap))
+        return real(self, offset, count)
+
+    monkeypatch.setattr(arrayfiles._Stored, "at", noted)
+    pick = random.Random(3)
+    for shape in [(9, 7), (40, 3), (3, 40), (2, 9, 7), (30, 4, 5), (11,), (1, 9), ()]:
+        data = f4(range(math.prod(shape)), shape, fortran=fortran)
+        stream, one = opened(data, ".npy", "")
+        high = shape[-2] if len(shape) > 1 else shape[0] if shape else 1
+        wide = shape[-1] if len(shape) > 1 else 1
+        for _ in range(20):
+            rows = range(pick.randrange(1, high + 1))
+            columns = range(pick.randrange(1, wide + 1))
+            asked.clear()
+            at = [0] * len(shape[:-2])
+            arrayfiles.cells(stream, len(data), one, at, rows, columns, high, wide)
+            said = arrayfiles.passes_over(one, rows, columns)
+            if len(asked) == 1:
+                assert max(said, gap) == asked[0], (shape, rows, columns)
+            else:
+                assert said == sum(asked), (shape, rows, columns)
+
+
+# The places of the ends ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fortran", [False, True])
+@pytest.mark.parametrize("kind", NUMBERS)
+def test_where_the_first_least_and_greatest_stand(
+    monkeypatch: pytest.MonkeyPatch, kind: str, fortran: bool
+) -> None:
+    if fortran and kind == "bf16":
+        pytest.skip("Safetensors has one order")
+    monkeypatch.setattr(arrayfiles, "_PIECE", 4)  # pieces shorter than an axis, too
+    pick = random.Random(f"ends {kind} {fortran}")
+    shapes = [(), (1,), (30,), (10, 3), (3, 10), (2, 3, 5), (7, 2, 3), (2, 2, 2, 5)]
+    for turn in range(15 * len(shapes)):
+        shape = shapes[turn % len(shapes)]
+        big = kind not in ("b1", "i1", "u1", "bf16") and pick.random() < 0.3
+        sorts = pick.choice(("any", "finite", "zeros"))
+        container = "safetensors" if kind == "bf16" else "npy"
+        data, suffix, name, numbers = an_array(
+            pick, kind, shape, container, big=big, fortran=fortran, sorts=sorts
+        )
+        stream, one = opened(data, suffix, name)
+        found = arrayfiles.summary(stream, len(data), one)
+        finite = {place: n for place, n in numbers.items() if math.isfinite(n)}
+        for first, end in [(found.first_least, min), (found.first_greatest, max)]:
+            wanted = None
+            if finite:
+                value = end(finite.values())
+                wanted = next(list(p) for p, n in finite.items() if n == value)
+            assert first == wanted, (turn, shape, big, numbers)
+
+
+@pytest.mark.parametrize(("descr", "letter"), [("<f2", "e"), ("<f4", "f")])
+def test_of_zeros_the_first_stands_whatever_its_sign(
+    lab: Lab, descr: str, letter: str
+) -> None:
+    for values in ([0.0, -0.0, 1.0], [-0.0, 0.0, 1.0]):
+        data = npy(descr, (3,), floats(values, "<", letter))
+        assert summed(got(lab, data)).first_least == [0], values
+    for values in ([-1.0, 0.0, -0.0], [-1.0, -0.0, 0.0]):
+        data = npy(descr, (3,), floats(values, "<", letter))
+        assert summed(got(lab, data)).first_greatest == [1], values
+    # in Fortran order the zero that is written first need not stand first
+    values = [1.0, 0.0, -0.0, 1.0]  # at [0, 0], [1, 0], [0, 1] and [1, 1]
+    data = npy(descr, (2, 2), floats(values, "<", letter), fortran=True)
+    assert summed(got(lab, data)).first_least == [0, 1]
+
+
+def test_the_places_of_the_ends_are_told(lab: Lab) -> None:
+    found = summed(got(lab, f4([2.0, 5.0, -1.0, 5.0, -1.0, math.inf], (3, 2))))
+    assert (found.first_least, found.first_greatest) == ([1, 0], [0, 1])
+    none = summed(got(lab, f4([math.nan])))
+    assert (none.first_least, none.first_greatest) == (None, None)

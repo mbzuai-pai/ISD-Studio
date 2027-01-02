@@ -16,7 +16,7 @@ const READS: [(&str, &[&str]); 10] = [
     (
         "array",
         &[
-            "ref", "name", "at", "from", "limit", "left", "across", "summary",
+            "ref", "name", "at", "from", "limit", "left", "across", "down", "along", "summary",
         ],
     ),
     ("arrays", &["ref"]),
@@ -229,8 +229,8 @@ mod tests {
             ),
             (
                 "array",
-                json!({"summary": 0, "across": 200, "left": 7, "limit": 1000, "from": 400, "at": "3,0", "name": "layer.0/q &", "ref": "x"}),
-                "array?ref=x&name=layer.0%2Fq%20%26&at=3%2C0&from=400&limit=1000&left=7&across=200&summary=0",
+                json!({"summary": 0, "along": 40, "down": 10, "across": 5120, "left": 40, "limit": 1280, "from": 400, "at": "3,0", "name": "layer.0/q &", "ref": "x"}),
+                "array?ref=x&name=layer.0%2Fq%20%26&at=3%2C0&from=400&limit=1280&left=40&across=5120&down=10&along=40&summary=0",
             ),
             ("figure", json!({"ref": "x"}), "figure?ref=x"),
             (

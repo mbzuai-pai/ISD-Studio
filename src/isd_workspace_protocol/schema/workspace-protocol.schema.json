@@ -60,6 +60,88 @@
       "title": "ApplyRequest",
       "type": "object"
     },
+    "ArrayCells": {
+      "description": "A window of an array in cells of ``down`` rows and ``along`` columns, the last\nrow and the last column of cells of fewer where the window ends within them.",
+      "properties": {
+        "down": {
+          "type": "integer"
+        },
+        "along": {
+          "type": "integer"
+        },
+        "least": {
+          "description": "Rows of cells: of each the smallest finite value, written as ``values`` are; null\nwhere it has none. Of zeros, -0.0 is the smaller.",
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "greatest": {
+          "description": "The same of the greatest; of zeros, 0.0 is the greater.",
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "mean": {
+          "description": "The mean of the finite values, and of booleans the share that is true; null where\nthere is none. Rounded as a float64, so it can pass the texts of the ends by as much\nas those are shortened.",
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "odd": {
+          "description": "How many values of each cell are nan or infinite.",
+          "items": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "down",
+        "along",
+        "least",
+        "greatest",
+        "mean",
+        "odd"
+      ],
+      "title": "ArrayCells",
+      "type": "object"
+    },
     "ArrayEntry": {
       "properties": {
         "name": {
@@ -274,6 +356,34 @@
             }
           ],
           "description": "The same of the first value without end."
+        },
+        "first_least": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same of the first value that is ``least``, where -0.0 is the same as 0.0."
+        },
+        "first_greatest": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same of the first value that is ``greatest``."
         }
       },
       "required": [
@@ -286,7 +396,9 @@
         "spread",
         "bins",
         "first_nan",
-        "first_infinite"
+        "first_infinite",
+        "first_least",
+        "first_greatest"
       ],
       "title": "ArraySummary",
       "type": "object"
@@ -408,6 +520,17 @@
             }
           ],
           "description": "The number of characters (of Unicode, not of UTF-16) that texts of ``values`` are\ncut at, where at least one of them is cut: after a whole character. Null where all are\nwhole."
+        },
+        "cells": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArrayCells"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The window in cells, where ``down`` or ``along`` of the request is more than 1;\n``values`` is then empty. Null otherwise."
         }
       },
       "required": [
@@ -427,7 +550,8 @@
         "from",
         "left",
         "values",
-        "texts_cut_at"
+        "texts_cut_at",
+        "cells"
       ],
       "title": "ArrayValues",
       "type": "object"

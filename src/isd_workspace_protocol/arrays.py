@@ -9,7 +9,7 @@ from isd_workspace_protocol.base import Lineage, ProtocolModel
 from isd_workspace_protocol.reads import ReferenceState
 from isd_workspace_protocol.refs import ResourceRef
 
-__all__ = ["ArrayEntry", "ArrayFile", "ArraySummary", "ArrayValues"]
+__all__ = ["ArrayCells", "ArrayEntry", "ArrayFile", "ArraySummary", "ArrayValues"]
 
 
 class ArrayEntry(ProtocolModel):
@@ -75,6 +75,29 @@ class ArraySummary(ProtocolModel):
     for one value that stands alone. Null where there is none."""
     first_infinite: list[int] | None
     """The same of the first value without end."""
+    first_least: list[int] | None
+    """The same of the first value that is ``least``, where -0.0 is the same as 0.0."""
+    first_greatest: list[int] | None
+    """The same of the first value that is ``greatest``."""
+
+
+class ArrayCells(ProtocolModel):
+    """A window of an array in cells of ``down`` rows and ``along`` columns, the last
+    row and the last column of cells of fewer where the window ends within them."""
+
+    down: int
+    along: int
+    least: list[list[str | None]]
+    """Rows of cells: of each the smallest finite value, written as ``values`` are; null
+    where it has none. Of zeros, -0.0 is the smaller."""
+    greatest: list[list[str | None]]
+    """The same of the greatest; of zeros, 0.0 is the greater."""
+    mean: list[list[float | None]]
+    """The mean of the finite values, and of booleans the share that is true; null where
+    there is none. Rounded as a float64, so it can pass the texts of the ends by as much
+    as those are shortened."""
+    odd: list[list[int]]
+    """How many values of each cell are nan or infinite."""
 
 
 class ArrayValues(ProtocolModel):
@@ -122,3 +145,6 @@ class ArrayValues(ProtocolModel):
     """The number of characters (of Unicode, not of UTF-16) that texts of ``values`` are
     cut at, where at least one of them is cut: after a whole character. Null where all are
     whole."""
+    cells: ArrayCells | None
+    """The window in cells, where ``down`` or ``along`` of the request is more than 1;
+    ``values`` is then empty. Null otherwise."""
