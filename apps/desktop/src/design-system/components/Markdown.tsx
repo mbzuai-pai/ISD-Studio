@@ -2,6 +2,7 @@
 // stands here is only elements of React with text in them, so nothing that an agent writes can become a part of the page.
 import { Check, TriangleAlert, WrapText } from "lucide-react";
 import {
+	createContext,
 	createElement,
 	Fragment,
 	memo,
@@ -21,9 +22,11 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type Block, type Inline, pieces } from "../markdown";
+import { ALERTS, type Block, type Inline, pieces } from "../markdown";
 import {
 	fileOf,
+	isHeaded,
+	isNumber,
 	isOurs,
 	leadsTo,
 	type TableBlock,
@@ -44,14 +47,38 @@ export type MarkdownProps = {
 	live?: boolean;
 	/** The level of the heading that it stands under: the headings in it are below that. */
 	under?: number;
+	/** What each of its blocks is drawn by, for a text in which others can come before them. In one that only grows it is their number. */
+	keys?: readonly number[];
 };
 
-export function Markdown({ children, live = false, under = 3 }: MarkdownProps) {
+/**
+ * A document of the project, and not what an agent said: its links to its own headings lead there. Who wrote it nobody knows here.
+ */
+export type InDocument = {
+	/** What goes to a heading by the name that a link has for it; undefined where there is none. */
+	goesTo: (name: string) => (() => void) | undefined;
+	/** A picture, drawn where the document has it; undefined where it cannot be one of the project's. */
+	picture?: (named: {
+		to: string;
+		alt: string;
+		/** Nothing else stands in its paragraph. */
+		isAlone: boolean;
+		/** It as a link, for one that is not there. */
+		link: ReactNode;
+	}) => ReactNode;
+};
+export const DocumentContext = createContext<InDocument | undefined>(undefined);
+
+export function Markdown({
+	children,
+	live = false,
+	under = 3,
+	keys,
+}: MarkdownProps) {
 	const all = useMemo(() => pieces(children, live), [children, live]);
 	return all.map(({ block, text }, at) => (
 		<Piece
-			// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-			key={at}
+			key={keys?.[at] ?? at}
 			text={text}
 			open={live && at === all.length - 1}
 			under={under}
@@ -82,56 +109,103 @@ const Piece = memo(
 // A text that is read again and again as it grows has its parts in the same places: their numbers are their keys.
 function Blocks({
 	under,
+	item,
 	children,
 }: {
 	under: number;
+	/** They are the item of a list. */
+	item?: boolean;
 	children: readonly Block[];
 }) {
 	return children.map((block, at) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: see above
-		<Fragment key={at}>{drawn(block, under)}</Fragment>
+		<Fragment key={at}>{drawn(block, under, item && at === 0)}</Fragment>
 	));
 }
 
-function drawn(block: Block, under: number): ReactNode {
+/**
+ * `dir="auto"`: Arabic and Hebrew stand as they are read. `asItsItem`: the first words of an item take the direction that the item
+ * takes from them; with one of their own, the item and its marker would not learn of it.
+ */
+function drawn(block: Block, under: number, asItsItem?: boolean): ReactNode {
 	switch (block.kind) {
 		case "paragraph":
 			return (
-				<p>
-					<Words>{block.of}</Words>
+				<p dir={asItsItem ? undefined : "auto"}>
+					{pictureAlone(block.of) ?? <Words>{block.of}</Words>}
 				</p>
 			);
 		case "heading":
 			return createElement(
 				`h${Math.min(6, under + block.level)}`,
-				{ "data-level": block.level },
+				{ "data-level": block.level, dir: "auto" },
 				<Words>{block.of}</Words>,
 			);
 		case "rule":
 			return <hr />;
 		case "quote":
 			return (
-				<blockquote>
+				<blockquote data-alert={block.alert}>
+					{block.alert && <p className="prose-alert">{ALERTS[block.alert]}</p>}
 					<Blocks under={under}>{block.of}</Blocks>
 				</blockquote>
 			);
+		case "note":
+			return (
+				<div className="prose-note">
+					<span className="prose-note-name">
+						<AgentText prose>{block.name}</AgentText>
+					</span>
+					<div>
+						<Blocks under={under}>{block.of}</Blocks>
+					</div>
+				</div>
+			);
+		case "comment":
+			return (
+				<p className="prose-comment" dir="auto">
+					<Comment>{block.text}</Comment>
+				</p>
+			);
+		case "math":
+			return (
+				<div className="prose-math">
+					<Wide name="Formula">
+						<pre>
+							<AgentText prose grows>
+								{block.text}
+							</AgentText>
+						</pre>
+					</Wide>
+				</div>
+			);
 		case "code":
 			return (
-				<Code language={block.language} open={block.open}>
+				<Code language={block.language} title={block.title} open={block.open}>
 					{block.text}
 				</Code>
 			);
 		case "table":
 			return <Table table={block} />;
 		case "list": {
+			let due = block.start ?? 1;
+			const numbers = block.items.map(({ number }) => {
+				due = number ?? due;
+				return due++;
+			});
 			const items = block.items.map(({ done, of }, at) => (
 				<li
 					// biome-ignore lint/suspicious/noArrayIndexKey: see above
 					key={at}
+					// What is copied of a part of it has the numbers that stand here.
+					value={block.start === undefined ? undefined : numbers[at]}
+					dir="auto"
 					data-task={done === undefined ? undefined : ""}
 				>
 					{done !== undefined && <Box done={done} />}
-					<Blocks under={under}>{of}</Blocks>
+					<Blocks under={under} item>
+						{of}
+					</Blocks>
 				</li>
 			));
 			// An empty line that comes later makes room between the items, and must not make others of them: words in them can be marked.
@@ -201,24 +275,42 @@ function word(one: Inline): ReactNode {
 			);
 		case "code":
 			return (
-				<code>
+				// "--window" is one word, and a line could end behind its hyphens.
+				<code data-whole={one.text.length <= WHOLE ? "" : undefined}>
 					<AgentText prose grows>
 						{one.text}
 					</AgentText>
 				</code>
 			);
+		case "math":
+			return (
+				<code className="prose-math">
+					<AgentText prose grows>
+						{one.text}
+					</AgentText>
+				</code>
+			);
+		case "comment":
+			return (
+				<span className="prose-comment">
+					<Comment>{one.text}</Comment>
+				</span>
+			);
+		case "note":
+			return <NoteSign name={one.name} />;
 		case "break":
 			return <br />;
 		case "strong":
 		case "em":
 		case "del":
+		case "sub":
+		case "sup":
+		case "u":
+		case "mark":
 			return createElement(one.kind, null, <Words>{one.of}</Words>);
 		case "link": {
-			const link = (
-				<Link to={one.to} picture={one.picture}>
-					{one.of}
-				</Link>
-			);
+			if (one.picture) return <Picture to={one.to}>{one.of}</Picture>;
+			const link = <Link to={one.to}>{one.of}</Link>;
 			return isOurs(one.to) ? (
 				<Cite to={one.to} words={wordsOf(one.of)} link={link}>
 					<Words>{one.of}</Words>
@@ -230,6 +322,86 @@ function word(one: Inline): ReactNode {
 	}
 }
 
+/** A comment with its signs: a person sees what an agent was told. */
+const Comment = ({ children }: { children: string }) => (
+	<>
+		{"<!--"}
+		<AgentText prose grows>
+			{children}
+		</AgentText>
+		{"-->"}
+	</>
+);
+
+/** In a document it leads to its note, where that stands there. */
+function NoteSign({ name }: { name: string }) {
+	const goes = useContext(DocumentContext)?.goesTo(`^${name}`);
+	// WebKit marks nothing that is found in the bare words of a button.
+	const shown = (
+		<span>
+			<AgentText prose>{name}</AgentText>
+		</span>
+	);
+	// "[^ACGU]" is a pattern, and no note.
+	if (!goes && !isNumber(name))
+		return <AgentText prose>{`[^${name}]`}</AgentText>;
+	return (
+		<sup data-note>
+			{goes ? (
+				<button
+					type="button"
+					aria-label={`Note ${name}`}
+					data-slot="prose-link"
+					className="prose-link"
+					onClick={goes}
+				>
+					{shown}
+				</button>
+			) : (
+				shown
+			)}
+		</sup>
+	);
+}
+
+function pictureAlone([one, ...others]: readonly Inline[]) {
+	if (one?.kind !== "link" || !one.picture || others.length > 0)
+		return undefined;
+	return (
+		<Picture to={one.to} isAlone>
+			{one.of}
+		</Picture>
+	);
+}
+
+/** Only a document shows any: what an agent says can name one that lies anywhere. */
+function Picture({
+	to,
+	isAlone = false,
+	children,
+}: {
+	to: string;
+	isAlone?: boolean;
+	children: readonly Inline[];
+}) {
+	const shows = useContext(DocumentContext)?.picture;
+	const link = (of: "named" | "missing") => (
+		<Link to={to} picture={of}>
+			{children}
+		</Link>
+	);
+	return (
+		shows?.({
+			to,
+			alt: wordsOf(children),
+			link: link("missing"),
+			isAlone,
+		}) ?? link("named")
+	);
+}
+
+/** So many letters of code always have room in one line. */
+const WHOLE = 20;
 const SHORT = 160;
 /**
  * Where a link leads is told before anyone goes there: the words of it are the agent's, and can name another place. A press shows
@@ -237,16 +409,20 @@ const SHORT = 160;
  */
 function Link({
 	to: address,
-	picture = false,
+	picture,
 	className = "prose-link",
 	children,
 }: {
 	to: string;
-	picture?: boolean;
+	/** It is of a picture, which is not loaded, or which is not there. */
+	picture?: "named" | "missing";
 	className?: string;
 	children: readonly Inline[];
 }) {
 	const [copied, copy] = useCopy();
+	const inDocument = useContext(DocumentContext);
+	const isHere = inDocument !== undefined && address.startsWith("#");
+	const goes = isHere && inDocument.goesTo(address.slice(1));
 	const file = fileOf(address);
 	const to = file ?? address;
 	/** Its address says nothing to a person, nor can it be used anywhere else. */
@@ -259,7 +435,9 @@ function Link({
 		named && file?.toLowerCase().includes(named.toLowerCase())
 			? undefined
 			: named;
-	const what = isUntold ? "Link" : web ? "Address" : "File";
+	const what = isUntold || isHere ? "Link" : web ? "Address" : "File";
+	/** The address is the place and no more. */
+	const isPlace = host && to.replace(/\/$/, "") === `https://${host}`;
 	/** In the tip too: whoever reads it there need not press to be warned. */
 	const warning = says && (
 		<span data-slot="prose-link-says" className="mt-1.5 flex gap-1.5">
@@ -273,6 +451,8 @@ function Link({
 	/** Studio's own words come first: what the agent wrote after them is an address or a name, whatever it says. */
 	const leads = isUntold ? (
 		"Studio cannot tell yet what this is."
+	) : isHere ? (
+		"No heading has this name"
 	) : host ? (
 		<>
 			Leads to <strong className="break-all text-chalk">{host}</strong>
@@ -280,7 +460,7 @@ function Link({
 	) : web ? (
 		"Address"
 	) : (
-		"File, as the agent names it"
+		`File${inDocument ? "" : ", as the agent names it"}`
 	);
 	/** As much of it as a tip has room for. All of it is there after a press. */
 	const short = to.length > SHORT ? `${to.slice(0, SHORT)}…` : to;
@@ -288,13 +468,24 @@ function Link({
 	const taken = /^mailto:/i.test(to)
 		? to.replace(/^mailto:/i, "").replace(/\?.*$/, "")
 		: to;
+	if (goes)
+		return (
+			<button
+				type="button"
+				data-slot="prose-link"
+				className={className}
+				onClick={goes}
+			>
+				<Words>{children}</Words>
+			</button>
+		);
 	return (
 		<Popover>
 			<Tooltip
 				content={
 					<span>
 						{leads}
-						{!isUntold && !(host && short === `https://${host}`) && (
+						{!isUntold && !isPlace && (
 							<span className="block break-all text-quiet">
 								{agentWords(short)}
 							</span>
@@ -305,7 +496,7 @@ function Link({
 			>
 				<PopoverTrigger asChild>
 					<button type="button" data-slot="prose-link" className={className}>
-						{picture && "Picture: "}
+						{picture && <span>Picture: </span>}
 						<Words>{children}</Words>
 					</button>
 				</PopoverTrigger>
@@ -315,10 +506,12 @@ function Link({
 				collisionPadding={8}
 				className="w-max max-w-[min(360px,calc(100vw-24px))] px-3 py-2.5 text-sm"
 			>
-				<p className="text-xs text-quiet">
-					{leads}
-					{picture && ". A picture: Studio does not load it."}
-				</p>
+				{!isPlace && (
+					<p className="text-xs text-quiet">
+						{leads}
+						{picture === "named" && ". A picture: Studio does not load it."}
+					</p>
+				)}
 				{!isUntold && (
 					<p
 						data-slot="prose-link-to"
@@ -339,7 +532,7 @@ function Link({
 								? "Copied"
 								: copied === "failed"
 									? "Could not be copied"
-									: `Copy ${web ? "address" : "path"}`}
+									: `Copy ${web ? "address" : isHere ? "link" : "path"}`}
 						</button>
 						<span role="status" className="sr-only">
 							{copied &&
@@ -380,10 +573,13 @@ function Bar({ name, children }: { name?: ReactNode; children?: ReactNode }) {
 
 function Code({
 	language,
+	title,
 	open,
 	children,
 }: {
 	language?: string;
+	/** Its title or its file name, as it stands after the language. */
+	title?: string;
 	/** It is being written: half of it is nothing to copy. */
 	open?: boolean;
 	children: string;
@@ -392,8 +588,20 @@ function Code({
 	/** A line of it is longer than the panel is wide. */
 	const [long, setLong] = useState(false);
 	return (
-		<div data-slot="prose-code" className="prose-code">
-			<Bar name={language ? <AgentText prose>{language}</AgentText> : "Code"}>
+		<div
+			data-slot="prose-code"
+			data-bare={language || title ? undefined : ""}
+			className="prose-code"
+		>
+			<Bar
+				name={
+					(language || title) && (
+						<AgentText prose>
+							{[language, title].filter(Boolean).join(" · ")}
+						</AgentText>
+					)
+				}
+			>
 				{!open && (
 					<>
 						{(long || wraps) && (
@@ -434,7 +642,8 @@ function Code({
 
 function Table({ table }: { table: TableBlock }) {
 	const { align, head, rows, open } = table;
-	const at = (i: number) => ({ textAlign: align[i] ?? "left" }) as const;
+	/** A column that says no side begins where its words do. */
+	const at = (i: number) => ({ textAlign: align[i] ?? "start" }) as const;
 	const looksUp = useContext(LooksUpContext);
 	const said = () => tableSaid(table, (uri) => looksUp?.known(uri));
 	return (
@@ -450,23 +659,25 @@ function Table({ table }: { table: TableBlock }) {
 			</Bar>
 			<Wide name="Table">
 				<table>
-					<thead>
-						<tr>
-							{head.map((cell, i) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-								<th key={i} scope="col" style={at(i)}>
-									<Words>{cell}</Words>
-								</th>
-							))}
-						</tr>
-					</thead>
+					{isHeaded(head) && (
+						<thead>
+							<tr>
+								{head.map((cell, i) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
+									<th key={i} scope="col" dir="auto" style={at(i)}>
+										<Words>{cell}</Words>
+									</th>
+								))}
+							</tr>
+						</thead>
+					)}
 					<tbody>
 						{rows.map((row, n) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
 							<tr key={n}>
 								{row.map((cell, i) => (
 									// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-									<td key={i} style={at(i)}>
+									<td key={i} dir="auto" style={at(i)}>
 										<Words>{cell}</Words>
 									</td>
 								))}

@@ -10,6 +10,7 @@ export function Finder({
 	words,
 	onWords,
 	count,
+	isNothing = false,
 	more,
 	offer,
 	most,
@@ -26,6 +27,8 @@ export function Finder({
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
 	count: ReactNode;
+	/** Nothing was: there is nowhere to go. */
+	isNothing?: boolean;
 	/** What else can be done with what was found: it stands behind the steps. */
 	more?: ReactNode;
 	/** Something else that the words can mean. */
@@ -89,10 +92,14 @@ export function Finder({
 					{count}
 					{onStep && (
 						<span className="hidden @[200px]/finder:flex">
-							<Step label="Previous" onPress={() => onStep(-1)}>
+							<Step
+								label="Previous"
+								isOff={isNothing}
+								onPress={() => onStep(-1)}
+							>
 								<ChevronUp aria-hidden className="size-3.5" />
 							</Step>
-							<Step label="Next" onPress={() => onStep(1)}>
+							<Step label="Next" isOff={isNothing} onPress={() => onStep(1)}>
 								<ChevronDown aria-hidden className="size-3.5" />
 							</Step>
 							{more}
@@ -132,10 +139,12 @@ export function Finder({
 
 const Step = ({
 	label,
+	isOff,
 	onPress,
 	children,
 }: {
 	label: string;
+	isOff: boolean;
 	onPress: () => void;
 	children: ReactNode;
 }) => (
@@ -143,6 +152,7 @@ const Step = ({
 		variant="ghost"
 		size="icon-sm"
 		aria-label={label}
+		disabled={isOff}
 		className="size-6"
 		// Who types goes on typing.
 		onMouseDown={(event) => event.preventDefault()}

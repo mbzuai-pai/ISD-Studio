@@ -641,7 +641,7 @@ test.describe("what is selected", () => {
 
 test.describe("the lines that are here", () => {
 	const dev = { version: 1, added: 0, readAs: "utf-8 lf" };
-	const made = readsOf("long", {
+	const made = readsOf(TEXTS.long, {
 		wait: 0,
 		state: "current",
 		notes: () => [],
@@ -686,7 +686,7 @@ test.describe("the lines that are here", () => {
 	});
 
 	test("those far from what is seen go again, and come back when they are needed", async () => {
-		const first = await readsOf("huge", {
+		const first = await readsOf(TEXTS.huge, {
 			wait: 0,
 			state: "current",
 			notes: () => [],

@@ -1,36 +1,103 @@
-// Markdown as agents write it, read into a tree (`Markdown.tsx` draws it): headings, lists, tables, code, quotes, emphasis and
-// links. It follows CommonMark and the tables of GitHub's dialect, with these differences, all on purpose:
+// Markdown as agents and scientists write it, read into a tree (`Markdown.tsx` draws it): headings, lists, tables, code, quotes,
+// emphasis, links, formulas, notes and GitHub's alerts. It follows CommonMark and the tables of GitHub's dialect, with these
+// differences, all on purpose:
 //
-// - There is no HTML. A tag is text like any other, but for `<br>`, which is how a line is broken in a table.
+// - There is no HTML. A tag is text like any other, but for `<br>`, which is how a line is broken in a table, `<sub>`, `<sup>`,
+//   `<u>` and `<mark>` with nothing else in them and closed in their paragraph, and comments. (Of the HTML in a file
+//   `written.ts` of the document viewer makes more, before this reads it.)
+// - A comment, "<!-- … -->", stays in sight, quietly: an agent reads it, and a person has to see what it was told.
+// - A formula, "$$…$$", "\[…\]", "\(…\)" or "$…$", keeps every character of it: nothing in it is read, and nothing is typeset. Code
+//   wins over it. "$" is money or a shell's variable more often than a formula, and is one only where its two stand close to what
+//   is between them and no letter or digit stands against them, and where its brackets close what they open.
+// - Numbers for a sign ("&#8722;") and the names that scientists and programs write ("&mu;") are read (`entities.ts`). One that
+//   would come out as a sign that is not seen stays as it was written.
+// - A note at the foot, "[^1]: …", is drawn where it stands, and goes on with the lines that are indented under it.
 // - A picture is a link to it: nothing is fetched because an agent wrote an address.
 // - A list inside a list may be indented by two spaces, whatever the marker above it: agents write "1. " with "  - " under it.
 // - A line of dashes under a paragraph is a rule, and a line of "=" is text: neither makes a heading of what stands above it.
-// - "*.csv" and "data/*" are patterns of files, and begin and end no emphasis.
+// - "*.csv", "data/*" and "*_R1*" are patterns of files, and begin and end no emphasis.
+// - "_" in a name or a path is a part of it: "__init__.py", "self.__dict__", "x/_old_/y". And in the path of a Windows file, which
+//   begins with a drive or a server or has a "\" before a letter, "\" is read as it is written: "C:\data\_old".
+// - "<lab@example.org>" is a mail address, and "[x]()" leads nowhere: it stays as it is, but a badge with such a link is its
+//   picture.
 // - In Chinese, Japanese and Korean a word follows another, or a particle its word, without a space: "**重点：**内容" is emphasis.
 // - A picture that is a link itself, as a badge is, leads where the link does.
 // - There are no reference definitions ("[1]: https://…"): they stay in sight.
 //
-// What is no Markdown stays text. Lost are only the title of a link (`[x](y "title")`), what stands after the language of a block of
-// code, and the cells that a row has more than its table has columns, as on GitHub: "|" ends a cell in code too, unless it is written
-// "\|". What it takes, and what there is to draw, grows with the length of the text and with nothing else, whatever is written
-// (`tests/markdown.spec.ts`).
+// - A row can have more cells than its table has columns: they stand in columns without a name, and GitHub leaves them out. "|" ends a
+//   cell in code too, unless it is written "\|", and nobody would know what is missing.
+// - A list goes on from a number that is higher than the next one: "3." and "5." stay that.
+// - "5*10^3 and 2*10^4" are products, and "10**6" is a power: between two digits these begin and end no emphasis.
+//
+// What is no Markdown stays text. The title of a link (`[x](y "title")`) and of a block of code (`title="run.py"`) are carried in
+// the tree; lost is only what else stands after the language of such a block. What it takes, and what there is to draw, grows with
+// the length of the text and with nothing else, whatever is written (`tests/markdown.spec.ts`).
 //
 // While a text is being written one thing cannot be known: whether "[optional]" is a link until the letter after it is there. Its
-// brackets wait for that.
+// brackets wait for that. So does a word that begins with "_", until no name can come of it.
+
+import { ENTITY, signOf } from "./entities";
+import {
+	CLOSERS,
+	charBefore,
+	hasMathSign,
+	isEscaped,
+	keptAs,
+	openEnd,
+	signsIn,
+	type Waiting,
+	withoutHalf,
+} from "./markdownKept";
+
+/** The tags of HTML that are read, where they stand in pairs and have nothing else in them. */
+type Tagged = "sub" | "sup" | "u" | "mark";
+/** What a formula was written with. */
+export type MathSign = "$" | "$$" | "\\(" | "\\[";
+/** The kinds of GitHub's alerts, and what each is called. */
+export const ALERTS = {
+	note: "Note",
+	tip: "Tip",
+	important: "Important",
+	warning: "Warning",
+	caution: "Caution",
+};
+export type Alert = keyof typeof ALERTS;
 
 export type Inline =
 	| { kind: "text" | "code"; text: string }
-	| { kind: "strong" | "em" | "del"; of: Inline[] }
-	/** `to` is what was written: an address, or a path. */
-	| { kind: "link"; to: string; of: Inline[]; picture?: boolean }
+	/** `text` is what stands between its signs. */
+	| { kind: "math"; sign: MathSign; text: string }
+	| { kind: "comment"; text: string }
+	/** The sign of a note at the foot. */
+	| { kind: "note"; name: string }
+	| { kind: "strong" | "em" | "del" | Tagged; of: Inline[] }
+	/** `to` is what was written: an address, or a path. `title`: the words in quotes after it. */
+	| {
+			kind: "link";
+			to: string;
+			of: Inline[];
+			picture?: boolean;
+			title?: string;
+	  }
 	| { kind: "break" };
 export type Align = "left" | "center" | "right" | undefined;
 export type Block =
 	| { kind: "paragraph"; of: Inline[] }
 	| { kind: "heading"; level: number; of: Inline[] }
 	/** `open`: its end has not come yet. So it is with a table. */
-	| { kind: "code"; text: string; language?: string; open?: true }
-	| { kind: "quote"; of: Block[] }
+	/** `title`: the title or the file name that stands after the language. */
+	| {
+			kind: "code";
+			text: string;
+			language?: string;
+			title?: string;
+			open?: true;
+	  }
+	/** A formula and a comment on lines of their own. */
+	| { kind: "math"; sign: "$$" | "\\["; text: string; open?: true }
+	| { kind: "comment"; text: string }
+	| { kind: "note"; name: string; of: Block[] }
+	| { kind: "quote"; alert?: Alert; of: Block[] }
 	| {
 			kind: "list";
 			/** The number of the first item, where they are numbered. */
@@ -40,6 +107,8 @@ export type Block =
 			items: {
 				/** Of an item with a box: whether it is ticked. */
 				done?: boolean;
+				/** Its number, where that is not the one after the last. */
+				number?: number;
 				of: Block[];
 			}[];
 	  }
@@ -53,7 +122,7 @@ export type Block =
 	  }
 	| { kind: "rule" };
 
-/** Lists and quotes in one another, no deeper than this: what is further in stays text. */
+/** Lists, quotes and notes in one another, and tags in pairs, no deeper than this: what is further in stays text. */
 const DEEP = 16;
 /** Signs of emphasis in one paragraph. Nobody writes that many, and more are only text. */
 const MANY = 2000;
@@ -85,11 +154,29 @@ export function pieces(text: string, live = false) {
 }
 
 /**
+ * The blocks that hold words or code, each with the lines that it stands on and whether it is in a list, a quote or a note: for
+ * whoever changes a text before it is read, and may not move a line of it.
+ */
+export function leavesOf(text: string) {
+	const lines = withoutTabs(text.replace(/\r\n?/g, "\n").split("\n"));
+	const leaves: {
+		kind: Block["kind"];
+		from: number;
+		to: number;
+		inside: boolean;
+	}[] = [];
+	blocksOf(lines, false, 0, (kind, from, to, inside) =>
+		leaves.push({ kind, from, to, inside }),
+	);
+	return leaves.sort((a, b) => a.from - b.from);
+}
+
+/**
  * The last line of a text that is being written, where all there is of it are signs that say what it will be: "-", "2.", "- [x]",
- * "```python". Nobody has to see them: it waits for its first letter, also where it turns out to be a line of code.
+ * "```python", "$$", "> [!NOTE]", "[^1]:". Nobody has to see them: it waits for its first letter, also where it turns out to be a line of code.
  */
 const BEGUN =
-	/^(?:> ?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(?:[-*+]+|\d{1,9}[.)]?|>|#{1,6}|`{1,2}|`{3,}[^`]*|~{1,2}|~{3,}[^~]*|__?|\[[ xX]?\]?)?$/;
+	/^(?:> ?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(?:[-*+]+|\d{1,9}[.)]?|>|#{1,6}|`{1,2}|`{3,}[^`]*|~{1,2}|~{3,}[^~]*|__?|\[[ xX]?\]?|\$\$?|\\[[(]?|<(?:!-{0,2})?|\[\^[^\]\s]{0,40}(?:\]:?)?|\[![A-Za-z]{0,9}\]?)?$/;
 
 /** Room at the start of each line in spaces, to the next stop of four as a tab goes. In code a tab stays one: `make` asks for it. */
 function withoutTabs(lines: readonly string[]) {
@@ -125,19 +212,30 @@ const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE = /^ {0,3}> ?/;
 const MARK = /^( *)([-*+]|(\d{1,9})[.)])( +|$)/;
 const BOX = /^\[([ xX])\] +/;
+const NOTE = /^ {0,3}\[\^([^\][\s]{1,100})\]:[ \t]*/;
+const ALERT = /^ *\[!(note|tip|important|warning|caution)\] *$/i;
+const OPENER = /^ {0,3}(\$\$(?!\$)|\\\[|<!--)/;
 const isEmpty = (line: string) => line.trim() === "";
 const indentOf = (line: string) => line.length - line.trimStart().length;
+
+/** `title="run.py"` and `filename=run.py` after the language. */
+const NAMED =
+	/(?:^|[\s{,])(?:title|filename)=(?:"([^"]{0,500})"|'([^']{0,500})'|([^\s"'{},]{1,500}))/;
 
 const fenceOf = (line: string) => {
 	const found = FENCE.exec(line);
 	// "```x```" on one line is code within a line.
-	return found && !(found[2][0] === "`" && found[3].includes("`"))
-		? {
-				indent: found[1].length,
-				sign: found[2],
-				language: found[3].trim().split(/\s/)[0] || undefined,
-			}
-		: undefined;
+	if (!found || (found[2][0] === "`" && found[3].includes("`")))
+		return undefined;
+	const after = found[3].trim();
+	const first = after.split(/\s/)[0];
+	const named = NAMED.exec(after);
+	return {
+		indent: found[1].length,
+		sign: found[2],
+		language: first && !/^(?:title|filename)=/.test(first) ? first : undefined,
+		title: named?.[1] ?? named?.[2] ?? named?.[3],
+	};
 };
 const closes = (line: string, sign: string) => {
 	const end = line.trim();
@@ -166,16 +264,140 @@ function interrupts(line: string) {
 		HEADING.test(line) ||
 		RULE.test(line) ||
 		QUOTE.test(line) ||
+		NOTE.test(line) ||
 		(mark !== null &&
 			mark[0].length < line.length &&
 			(mark[3] === undefined || mark[3] === "1"))
 	);
 }
 
+/** A formula or a comment on lines of its own. */
+type KeptLines = {
+	sign: "$$" | "\\[" | "<!--";
+	/** Where its inside begins, in its first line. */
+	from: number;
+	/** Its last line, and where its closing sign is in that. One without it goes to the end. */
+	end: number;
+	to?: number;
+};
+
+/** Where the first sign that ends a formula or a comment stands in a line, from `from` on. */
+function endOf(line: string, closer: string, from: number) {
+	if (closer === "-->") return line.indexOf(closer, from);
+	for (const { 0: sign, index } of line.slice(from).matchAll(/\\[\s\S]|\$+/g))
+		if (sign === closer) return from + index;
+	return -1;
+}
+
+/**
+ * The formula or the comment that begins at a line of these. Its closing sign stands at the end of a line. Each line is looked
+ * at once, however many might begin one.
+ */
+function keptLines(lines: readonly string[], live: boolean) {
+	const tables = new Map<string, number[]>();
+	/** The first line from `from` on that has what is asked for, and `lines.length` where none has. */
+	const next = (what: string, has: (line: string) => boolean, from: number) => {
+		let table = tables.get(what);
+		if (!table) {
+			table = Array<number>(lines.length + 1).fill(lines.length);
+			for (let i = lines.length - 1; i >= 0; i--)
+				table[i] = has(lines[i]) ? i : table[i + 1];
+			tables.set(what, table);
+		}
+		return table[Math.min(from, lines.length)];
+	};
+	/** Where the sign stands that ends a line, and undefined where the first of its kind has more after it. */
+	const ends = new Map<number, number | undefined>();
+	const closesAt = (at: number, closer: string, from: number) => {
+		const to = endOf(lines[at], closer, from);
+		return to >= 0 && !/\S/.test(lines[at].slice(to + closer.length))
+			? to
+			: undefined;
+	};
+	return (at: number): KeptLines | undefined => {
+		const [begun, sign] = OPENER.exec(lines[at]) ?? [];
+		if (!begun || !sign) return undefined;
+		// "\[1\] Smith" and "\[see below\]" are words in brackets, as they are within a line.
+		if (
+			/^\s*\\\[\S/.test(lines[at]) &&
+			!hasMathSign(lines[at].slice(begun.length).replace(/\\\]?\s*$/, ""))
+		)
+			return undefined;
+		const isComment = sign === "<!--";
+		const closer = isComment ? "-->" : CLOSERS[sign as "$$" | "\\["];
+		const found = { sign: sign as KeptLines["sign"], from: begun.length };
+		const first = lines[at].slice(begun.length);
+		let end = at;
+		let to: number | undefined;
+		if (endOf(lines[at], closer, begun.length) >= 0)
+			to = closesAt(at, closer, begun.length);
+		else {
+			/** A formula has no code in it, and no empty line where its words begin on the line of its sign. */
+			const bound = isComment
+				? lines.length
+				: Math.min(
+						next("fence", (line) => fenceOf(line) !== undefined, at + 1),
+						/\S/.test(first) ? next("empty", isEmpty, at + 1) : lines.length,
+					);
+			end = next(closer, (line) => endOf(line, closer, 0) >= 0, at + 1);
+			if (end >= bound)
+				return live && end === lines.length && bound === lines.length
+					? { ...found, end: lines.length - 1 }
+					: undefined;
+			if (!ends.has(end)) ends.set(end, closesAt(end, closer, 0));
+			to = ends.get(end);
+		}
+		if (to === undefined) return undefined;
+		// "$$ $$" is no formula.
+		const isBlank =
+			!isComment &&
+			!/\S/.test(end === at ? lines[at].slice(begun.length, to) : first) &&
+			(end === at ||
+				(next("words", (line) => !isEmpty(line), at + 1) >= end &&
+					!/\S/.test(lines[end].slice(0, to))));
+		return isBlank ? undefined : { ...found, end, to };
+	};
+}
+
+/** What stands in it, without the indent of its first line. None for one that has nothing to show yet. */
+function keptBlock(
+	lines: readonly string[],
+	at: number,
+	{ sign, from, end, to }: KeptLines,
+): Block | undefined {
+	const indent = indentOf(lines[at]);
+	const cut = (line: string) => line.slice(Math.min(indent, indentOf(line)));
+	const inside =
+		end === at
+			? lines[at].slice(from, to)
+			: [
+					lines[at].slice(from),
+					...lines.slice(at + 1, end).map(cut),
+					cut(lines[end].slice(0, to)),
+				].join("\n");
+	const open = to === undefined;
+	const words = open ? withoutHalf(sign, inside) : inside;
+	if (open && !words.trim()) return undefined;
+	return sign === "<!--"
+		? { kind: "comment", text: words }
+		: { kind: "math", sign, text: words.trim(), ...(open && { open }) };
+}
+
+/** Told of each block that holds words or code: the lines it stands on, and whether it is in a list, a quote or a note. */
+type Seen = (
+	kind: Block["kind"],
+	from: number,
+	to: number,
+	inside: boolean,
+) => void;
+const further = (saw: Seen | undefined, by: number): Seen | undefined =>
+	saw && ((kind, from, to, inside) => saw(kind, from + by, to + by, inside));
+
 function blocksOf(
 	lines: readonly string[],
 	live: boolean,
 	depth: number,
+	saw?: Seen,
 ): {
 	blocks: Block[];
 	/** The line after each of them. */
@@ -185,6 +407,7 @@ function blocksOf(
 } {
 	const ends: number[] = [];
 	const blocks: Block[] = [];
+	const keptAt = keptLines(lines, live);
 	let apart = false;
 	let at = 0;
 	while (at < lines.length) {
@@ -202,6 +425,7 @@ function blocksOf(
 			blocks.push({
 				kind: "code",
 				language: fence.language,
+				...(fence.title && { title: fence.title }),
 				text: lines
 					.slice(at + 1, end)
 					.map((one) => one.slice(Math.min(fence.indent, indentOf(one))))
@@ -209,6 +433,13 @@ function blocksOf(
 				...(live && end >= lines.length && { open: true }),
 			});
 			at = end + 1;
+			continue;
+		}
+		const kept = keptAt(at);
+		if (kept) {
+			const block = keptBlock(lines, at, kept);
+			if (block) blocks.push(block);
+			at = kept.end + 1;
 			continue;
 		}
 		const heading = HEADING.exec(line);
@@ -226,21 +457,50 @@ function blocksOf(
 			blocks.push({ kind: "rule" });
 			continue;
 		}
+		const note = depth < DEEP && NOTE.exec(line);
+		if (note) {
+			const from = at++;
+			const own = [line.slice(note[0].length)];
+			while (at < lines.length) {
+				let next = at;
+				while (next < lines.length && isEmpty(lines[next])) next++;
+				if (next === lines.length || indentOf(lines[next]) < 2) break;
+				for (; at < next; at++) own.push("");
+				own.push(lines[at].slice(Math.min(4, indentOf(lines[at]))));
+				at++;
+			}
+			blocks.push({
+				kind: "note",
+				name: note[1],
+				of: blocksOf(
+					own,
+					live && at === lines.length,
+					depth + 1,
+					further(saw, from),
+				).blocks,
+			});
+			continue;
+		}
 		if (depth < DEEP && QUOTE.test(line)) {
 			const from = at;
 			while (at < lines.length && QUOTE.test(lines[at])) at++;
+			const own = lines.slice(from, at).map((one) => one.replace(QUOTE, ""));
+			const alert = ALERT.exec(own[0])?.[1].toLowerCase() as Alert | undefined;
+			if (alert) own.shift();
 			blocks.push({
 				kind: "quote",
+				...(alert && { alert }),
 				of: blocksOf(
-					lines.slice(from, at).map((one) => one.replace(QUOTE, "")),
+					own,
 					live && at === lines.length,
 					depth + 1,
+					further(saw, alert ? from + 1 : from),
 				).blocks,
 			});
 			continue;
 		}
 		if (depth < DEEP && MARK.test(line)) {
-			const [list, end] = listAt(lines, at, live, depth);
+			const [list, end] = listAt(lines, at, live, depth, keptAt, saw);
 			blocks.push(list);
 			at = end;
 			continue;
@@ -272,22 +532,34 @@ function blocksOf(
 			while (
 				end < lines.length &&
 				!isEmpty(lines[end]) &&
-				!interrupts(lines[end])
+				!interrupts(lines[end]) &&
+				!keptAt(end)
 			)
 				end++;
-			const row = (one: string) =>
-				cellsOf(one)
-					.slice(0, columns.length)
-					.map((cell) => inlineOf(cell));
 			const open = live && end >= lines.length;
 			const rows = lines.slice(at + 2, end);
-			if (open && rows.length > 0 && !isRow(rows.at(-1) ?? "", columns.length))
-				rows.pop();
+			if (open && rows.length > 0) {
+				// Of more cells than there are columns those stand there whose end has come.
+				const last = upToEnd(rows.pop() ?? "");
+				if (cellsOf(last).length >= columns.length) rows.push(last);
+			}
+			const all = rows.map((one) => {
+				const cells = cellsOf(one);
+				while (cells.length > columns.length && !cells.at(-1)) cells.pop();
+				return cells.map((cell) => inlineOf(cell));
+			});
+			const more = all.reduce(
+				(most, row) => Math.max(most, row.length - columns.length),
+				0,
+			);
 			blocks.push({
 				kind: "table",
-				align: columns,
-				head: row(line),
-				rows: rows.map(row),
+				align: [...columns, ...Array<Align>(more).fill(undefined)],
+				head: [
+					...cellsOf(line).map((cell) => inlineOf(cell)),
+					...Array.from({ length: more }, () => []),
+				],
+				rows: all,
 				...(open && { open }),
 			});
 			at = end;
@@ -298,6 +570,7 @@ function blocksOf(
 			at < lines.length &&
 			!isEmpty(lines[at]) &&
 			!interrupts(lines[at]) &&
+			!keptAt(at) &&
 			!tableAt(lines, at, live)
 		)
 			at++;
@@ -314,6 +587,13 @@ function blocksOf(
 		});
 	}
 	if (ends.length < blocks.length) ends.push(at);
+	if (saw)
+		blocks.forEach(({ kind }, i) => {
+			if (kind === "quote" || kind === "list" || kind === "note") return;
+			let from = ends[i - 1] ?? 0;
+			while (isEmpty(lines[from])) from++;
+			saw(kind, from, Math.min(ends[i], lines.length), depth > 0);
+		});
 	return { blocks, ends, apart };
 }
 
@@ -322,11 +602,20 @@ function listAt(
 	from: number,
 	live: boolean,
 	depth: number,
+	keptAt: (at: number) => KeptLines | undefined,
+	saw: Seen | undefined,
 ): [Block, number] {
 	const typeOf = (mark: RegExpExecArray) => mark[2].slice(-1);
 	const first = MARK.exec(lines[from]) as RegExpExecArray;
-	const items: { done?: boolean; lines: string[] }[] = [];
+	const items: {
+		done?: boolean;
+		number?: number;
+		lines: string[];
+		at: number;
+	}[] = [];
 	let loose = false;
+	/** The number of the item that comes, where they have any. */
+	let due = Number(first[3]);
 	let at = from;
 	while (at < lines.length) {
 		const mark = MARK.exec(lines[at]);
@@ -338,9 +627,11 @@ function listAt(
 			mark[4].length === 0 || mark[4].length > 4 ? past + 1 : mark[0].length;
 		const head = lines[at].slice(inside);
 		const box = BOX.exec(head);
+		const number = Number(mark[3]) > due ? Number(mark[3]) : undefined;
+		due = (number ?? due) + 1;
 		const own = [box ? head.slice(box[0].length) : head];
 		let fence = fenceOf(own[0])?.sign;
-		at++;
+		const begins = at++;
 		while (at < lines.length) {
 			const line = lines[at];
 			if (isEmpty(line)) {
@@ -368,7 +659,8 @@ function listAt(
 				!fence &&
 				!isEmpty(own[own.length - 1]) &&
 				!MARK.test(line) &&
-				!interrupts(line)
+				!interrupts(line) &&
+				!keptAt(at)
 			)
 				// The rest of a paragraph, that was broken without indenting it.
 				own.push(line.trimStart());
@@ -377,20 +669,24 @@ function listAt(
 		}
 		items.push({
 			done: box ? box[1] !== " " : undefined,
+			number,
 			lines: own,
+			at: begins,
 		});
-		let next = at;
-		while (next < lines.length && isEmpty(lines[next])) next++;
-		if (next === lines.length || !isNext(lines[next], first, base, inside))
+		let after = at;
+		while (after < lines.length && isEmpty(lines[after])) after++;
+		if (after === lines.length || !isNext(lines[after], first, base, inside))
 			break;
-		at = next;
+		at = after;
 	}
-	const read = items.map(({ done, lines: own }, i) => ({
+	const read = items.map(({ done, number, lines: own, at: begins }, i) => ({
 		done,
+		number,
 		...blocksOf(
 			own,
 			live && at >= lines.length && i === items.length - 1,
 			depth + 1,
+			further(saw, begins),
 		),
 	}));
 	return [
@@ -398,8 +694,9 @@ function listAt(
 			kind: "list",
 			start: first[3] === undefined ? undefined : Number(first[3]),
 			loose: loose || read.some(({ apart }) => apart),
-			items: read.map(({ done, blocks }) => ({
+			items: read.map(({ done, number, blocks }) => ({
 				...(done !== undefined && { done }),
+				...(number !== undefined && { number }),
 				of: blocks,
 			})),
 		},
@@ -478,9 +775,12 @@ function begunTable(lines: readonly string[], at: number) {
 	);
 }
 
-/** Whether so many cells of a row are there, the last with its end. */
-const isRow = (line: string, columns: number) =>
-	/(?:^|[^\\])\|\s*$/.test(line) && cellsOf(line).length >= columns;
+/** A row that is being written, up to the end of the last cell that has one. */
+function upToEnd(line: string) {
+	let end = line.length;
+	while (end > 0 && (line[end - 1] !== "|" || line[end - 2] === "\\")) end--;
+	return line.slice(0, end);
+}
 
 /** The cells of a row. A "|" in a cell is written "\|", also in code. */
 function cellsOf(line: string): string[] {
@@ -508,25 +808,22 @@ type Run = {
 	/** It stands beside a letter of `UNSPACED`, where "opens" and "closes" say little. */
 	unspaced: boolean;
 };
-type Open = { at: number; picture: boolean; live: boolean };
+type Open = { at: number; picture: boolean };
+/** An opening tag of a pair. */
+type Tag = { at: number; name: Tagged };
 
-const ENTITIES: Record<string, string> = {
-	amp: "&",
-	lt: "<",
-	gt: ">",
-	quot: '"',
-	apos: "'",
-	"#39": "'",
-	nbsp: "\u00a0",
-};
-const PLAIN = /[^\\`<!&[\]*_~\nh]+/y;
+const PLAIN = /[^\\`<!&[\]*_~\nh$]+/y;
 const TICKS = /`+/g;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 /** The signs of Chinese and Japanese that end a sentence or a part of it stand right after an address. */
 const ADDRESS = /https?:\/\/[^\s<>[\]`、。〈-】〔-〛，！（），：；？｡､]+/y;
-const IN_ANGLES = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/y;
+/** An address in angles, of a page or of mail: "<lab@example.org>" is "<mailto:lab@example.org>". */
+const IN_ANGLES =
+	/<((?:https?:\/\/|mailto:)[^\s<>]+|[\w.!#$%&'*+/=?^`{|}~-]{1,64}@[A-Za-z\d-]{1,63}(?:\.[A-Za-z\d-]{1,63}){1,8})>/y;
 const BREAK = /<br\s*\/?>/iy;
-const ENTITY = /&(amp|lt|gt|quot|apos|#39|nbsp);/y;
+const HALF = /<(\/?)(su[bp]|u|mark)>/iy;
+/** The sign of a note. A longer name is none. */
+const NOTE_SIGN = /\[\^([^\][\s]{1,100})\]/y;
 /** No space tells where a word ends in these. */
 const UNSPACED =
 	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -535,20 +832,83 @@ const UNSPACED =
  * more than a few spaces there, and room for any number of them in three places would be tried in every way.
  */
 export const TARGET =
-	/\([ \t\n]{0,8}(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]{1,8}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?[ \t\n]{0,8}\)/y;
+	/\([ \t\n]{0,8}(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]{1,8}(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'))?[ \t\n]{0,8}\)/y;
+
+/**
+ * The path of a file of Windows, going by the run of signs without room in it: a drive, a server or a place from here on, or a "\"
+ * before a letter, which is no sign that it could make a sign of. There a "\" divides, and is read as written.
+ */
+const WINDOWS =
+	/^[("'[{<*_]{0,8}(?:[A-Za-z]:\\|\\\\(?:\w|[?.]\\)|(?:\.{1,2}|~)\\)|\\[A-Za-z\d]/;
+/** Whether a path is read with its "\" as written. */
+export const isWindowsPath = (path: string) => WINDOWS.test(path);
+/** An address or a title as it is meant: its "\" before signs, and its names and numbers for signs, are read. */
+const meant = (words: string) =>
+	words.replace(
+		new RegExp(`\\\\([!-/:-@[-\`{-~])|${ENTITY.source}`, "g"),
+		(whole, sign?: string, name?: string) =>
+			sign ?? signOf(name as string) ?? whole,
+	);
+/** In the path of a Windows file only the names of signs are read. */
+const named = (path: string) =>
+	path.replace(
+		new RegExp(ENTITY.source, "g"),
+		(whole, name) => signOf(name) ?? whole,
+	);
+/**
+ * A "_" whose other half, in the same word, turns out to be a part of a name: "__init__.py". Then both are, and the first does not
+ * stand open.
+ */
+const OPENS_NAME =
+	/(_{1,3})(?!_)[^\s]{0,80}?(?<![\s_])\1(?!_)(?:\.[\p{L}\p{N}]|(?<=__)[/(])/uy;
+/**
+ * "*_two words_*" and "_*a word*_" are emphasis within emphasis: such a pair stands alone, where a pattern of files has digits in it
+ * or more of a name around it. It is drawn once it is closed: of one that is open nobody can say which it will be.
+ */
+const NESTED =
+	/(?<![\p{L}\p{N}_*/\\.])(\*_|_\*)(?![\s_*])([^_*\d\n]{0,300})(?<!\s)(\*_|_\*)(?![\p{L}\p{N}_*/\\]|\.[\p{L}\p{N}])/gu;
+/** "*_trimmed_*" is a pattern of files, and so are both of "*_fwd.fastq and rev_*" and of "*_fwd and rev_*". */
+const IS_PATTERN = /^\S*$|\.\p{L}|^\S+\s(?:and|or|to)\s\S+$/u;
+/** The places of the signs of such pairs. */
+function nestedIn(text: string) {
+	const places = new Set<number>();
+	if (!text.includes("*_") && !text.includes("_*")) return places;
+	for (const found of text.matchAll(NESTED)) {
+		const { 0: all, 1: opens, 2: words, 3: closes, index } = found;
+		// "*_" is closed by "_*", and not by itself.
+		if (closes === opens || (opens === "*_" && IS_PATTERN.test(words)))
+			continue;
+		for (const at of [index, index + all.length - 2])
+			places.add(at).add(at + 1);
+	}
+	return places;
+}
+/** What still may be a name, as it is written after a "_": "__init__" can yet be "__init__.py". */
+const NAMING = /_{1,3}[\w.\\/*-]{0,80}$/y;
 
 export function inlineOf(source: string, live = false): Inline[] {
-	const text = live ? endedNow(source) : source;
+	const waits = live ? openEnd(source) : undefined;
+	let text = source;
+	/** Where what stands open begins in `text`. */
+	let opens = -1;
+	if (waits?.node) {
+		const before = withoutLink(source.slice(0, waits.at), waits.kept);
+		text = before + source.slice(waits.at);
+		opens = before.length;
+	} else if (waits) text = endedNow(source.slice(0, waits.at), waits.kept);
+	const signs = signsIn(text);
 	const out: (Inline | Run)[] = [];
 	const open: Open[] = [];
-	/** Where a run of so many "`" stands, from the last to the first: each is looked at once. */
-	const ticks = new Map<number, number[]>();
-	for (const { 0: run, index } of text.matchAll(TICKS)) {
-		const same = ticks.get(run.length);
-		if (same) same.push(index);
-		else ticks.set(run.length, [index]);
-	}
-	for (const same of ticks.values()) same.reverse();
+	/** The openers below this one are of links no more: no link stands in another. A picture still is one. */
+	let linked = 0;
+	/** How many of them are of pictures: the words of each are gone through again in the one around it. */
+	let pictures = 0;
+	const shut = () => {
+		const one = open.pop();
+		if (one?.picture) pictures--;
+		return one;
+	};
+	const tags: Tag[] = [];
 	let runs = 0;
 	const say = (words: string) => {
 		const last = out[out.length - 1];
@@ -559,10 +919,105 @@ export function inlineOf(source: string, live = false): Inline[] {
 		pattern.lastIndex = at;
 		return pattern.exec(text);
 	};
+	/** A formula or a comment that is whole, and the place after it. */
+	const keeps = (at: number) => {
+		const one = signs.keptAt(at);
+		if (one?.end === undefined) return undefined;
+		out.push(keptAs(one.sign, text.slice(one.from, one.to)));
+		return one.end;
+	};
+	/** The words from an opening tag on, in its element. What was opened after it can be closed no more. */
+	const element = ({ at, name }: Tag, closed: boolean) => {
+		const of = emphasised(out.splice(at).slice(1), live);
+		while ((open.at(-1)?.at ?? -1) > at) shut();
+		linked = Math.min(linked, open.length);
+		// One that nothing has come into yet waits.
+		if (closed || of.length > 0) out.push({ kind: name, of });
+	};
+	/** The run of signs without room in it that was asked about last: where it ends, and whether it is a path. */
+	const run = { to: 0, path: false };
+	const inPath = (at: number) => {
+		if (at >= run.to) {
+			let from = at;
+			while (from > run.to && !/\s/.test(text[from - 1])) from--;
+			let to = at;
+			while (to < text.length && !/\s/.test(text[to])) to++;
+			run.to = to;
+			run.path = WINDOWS.test(text.slice(from, to));
+		}
+		return run.path;
+	};
+	const word = (one = " ") => /[\p{L}\p{N}]/u.test(one);
+	const nested = nestedIn(text);
+	/** A "*" that stands for any name, as in "*.csv", "data/*", "**\/*.ts" and "*_R1*". */
+	const isGlob = (at: number, n: number) => {
+		const before = text[at - 1] ?? " ";
+		const after = text[at + n] ?? " ";
+		// "**" can be a step of any depth.
+		// "**a**/**b**" is two words that are bold: it stands after a letter or a mark there.
+		if (n === 2)
+			return (
+				after === "/" &&
+				(before === "/" ||
+					(text[at + 3] === "*" && /[\s\p{Ps}\p{Pi}"'`,;=]/u.test(before)))
+			);
+		if (n !== 1) return false;
+		const alone = (at: number) =>
+			text[at] === "_" && text[at - 1] !== "_" && text[at + 1] !== "_";
+		return (
+			// "*.csv", and not the end of "*so*." or of "*K<sub>d</sub>*."
+			(after === "." &&
+				word(text[at + 2] ?? "x") &&
+				/[\s\p{Ps}\p{Pi}"',;:|/=]/u.test(before)) ||
+			(before === "/" && !word(after)) ||
+			(!nested.has(at) && (alone(at - 1) || alone(at + 1)))
+		);
+	};
+	/** The second "_" of each "x/_old_/y": where one step of a path keeps its signs, the next one does. */
+	const steps = new Set<number>();
+	/** Whether a path goes on with the "/" here: after words that are marked, "_in vitro_/_in vivo_", none does. */
+	const isStep = (at: number) =>
+		text[at] === "/" &&
+		(!/[_*`]/.test(text[at - 1] ?? " ") || steps.has(at - 1));
+	/** Whether it is the second "_" of "x/_old_/y": the first stands after the "/" of a path, with no room up to here. */
+	const closesStep = (at: number, n: number) => {
+		const first = text.lastIndexOf("_", at - 1);
+		const closes =
+			n > 1 || (isStep(first - 1) && !/\s/.test(text.slice(first, at)));
+		if (closes) steps.add(at + n - 1);
+		return closes;
+	};
+	/** "_" that is a part of a name or of a path: "__init__.py", "self.__dict__", "x/_y_", "*_R1_*". */
+	const inName = (at: number, n: number) => {
+		const before = text[at - 1] ?? " ";
+		const after = text[at + n] ?? " ";
+		const star = (at: number) =>
+			text[at] === "*" &&
+			text[at - 1] !== "*" &&
+			text[at + 1] !== "*" &&
+			!nested.has(at) &&
+			(n === 1 || isGlob(at, 1));
+		return (
+			// "_in vitro_/_in vivo_" are two words, and "x/_y_" and "__x__/" are paths.
+			isStep(at - 1) ||
+			(after === "/" && closesStep(at, n)) ||
+			// "_\*", as a note at the foot of a table has it, is no path.
+			(after === "\\" && inPath(at + n)) ||
+			(after === "." && word(text[at + n + 1])) ||
+			(n === 2 && after === "(" && word(before)) ||
+			(n === 2 && before === "." && word(charBefore(text, at - 1))) ||
+			star(at - 1) ||
+			star(at + n)
+		);
+	};
 	let at = 0;
 	/** The line has ended with two spaces, which break it; without them it goes on. */
 	let broken = false;
 	while (at < text.length) {
+		if (at === opens && waits?.node) {
+			out.push(waits.node);
+			break;
+		}
 		const plain = match(PLAIN, at)?.[0];
 		if (plain) {
 			at += plain.length;
@@ -574,8 +1029,30 @@ export function inlineOf(source: string, live = false): Inline[] {
 		}
 		const sign = text[at];
 		switch (sign) {
+			case "$": {
+				let n = 1;
+				while (text[at + n] === "$") n++;
+				const after = keeps(at);
+				if (after === undefined) say("$".repeat(n));
+				at = after ?? at + n;
+				continue;
+			}
 			case "\\": {
+				// "\(" and "\[" begin a formula where their other half follows.
+				const after = keeps(at);
+				if (after !== undefined) {
+					at = after;
+					continue;
+				}
 				const next = text[at + 1];
+				// In a path it stays, with what stands after it: "C:\data\_old". A "`" can still begin code.
+				if (next !== undefined && next !== "`" && inPath(at)) {
+					say(sign);
+					at++;
+					if (/[!-/:-@[-`{-~]/.test(next))
+						for (; text[at] === next; at++) say(next);
+					continue;
+				}
 				if (next === "\n") out.push({ kind: "break" });
 				else if (next !== undefined && /[!-/:-@[-`{-~]/.test(next)) say(next);
 				else {
@@ -596,15 +1073,13 @@ export function inlineOf(source: string, live = false): Inline[] {
 			case "`": {
 				let n = 1;
 				while (text[at + n] === "`") n++;
-				const same = ticks.get(n) ?? [];
-				while (same.length > 0 && same[same.length - 1] <= at) same.pop();
-				const end = same[same.length - 1];
-				if (end === undefined) {
+				const found = signs.codeAt(at, n);
+				if (!found) {
 					say("`".repeat(n));
 					at += n;
 					continue;
 				}
-				const code = text.slice(at + n, end).replaceAll("\n", " ");
+				const code = text.slice(found.from, found.to).replaceAll("\n", " ");
 				out.push({
 					kind: "code",
 					// One space at each end is there to keep a "`" from the signs.
@@ -613,17 +1088,41 @@ export function inlineOf(source: string, live = false): Inline[] {
 							? code.slice(1, -1)
 							: code,
 				});
-				at = end + n;
+				at = found.end;
 				continue;
 			}
 			case "<": {
+				const after = keeps(at);
+				if (after !== undefined) {
+					at = after;
+					continue;
+				}
+				const half = match(HALF, at);
+				if (half) {
+					const name = half[2].toLowerCase() as Tag["name"];
+					if (!half[1] && tags.length < DEEP) {
+						tags.push({ at: out.length, name });
+						// By itself, as the beginning of a link is.
+						out.push({ kind: "text", text: half[0] });
+						out.push({ kind: "text", text: "" });
+					} else {
+						let i = half[1] ? tags.length - 1 : -1;
+						while (i >= 0 && tags[i].name !== name) i--;
+						if (i < 0) say(half[0]);
+						else element(tags.splice(i)[0], true);
+					}
+					at += half[0].length;
+					continue;
+				}
 				const tag = match(BREAK, at);
 				const link = !tag && match(IN_ANGLES, at);
 				if (tag) out.push({ kind: "break" });
 				else if (link)
 					out.push({
 						kind: "link",
-						to: link[1],
+						to: /^(?:https?|mailto):/i.test(link[1])
+							? link[1]
+							: `mailto:${link[1]}`,
 						of: [{ kind: "text", text: link[1].replace(/^mailto:/, "") }],
 					});
 				else say(sign);
@@ -632,8 +1131,9 @@ export function inlineOf(source: string, live = false): Inline[] {
 			}
 			case "&": {
 				const entity = match(ENTITY, at);
-				say(entity ? ENTITIES[entity[1]] : sign);
-				at += entity?.[0].length ?? 1;
+				const stands = entity ? signOf(entity[1]) : undefined;
+				say(stands ?? sign);
+				at += stands ? (entity?.[0].length ?? 1) : 1;
 				continue;
 			}
 			case "h": {
@@ -653,12 +1153,22 @@ export function inlineOf(source: string, live = false): Inline[] {
 			case "!":
 			case "[": {
 				const picture = sign === "!";
-				if (picture && text[at + 1] !== "[") {
+				/** "[^1]" is the sign of a note, unless an address follows it. */
+				const note = match(NOTE_SIGN, picture ? at + 1 : at);
+				const isNote =
+					note !== null && !match(TARGET, note.index + note[0].length);
+				if (picture && (text[at + 1] !== "[" || isNote || pictures >= DEEP)) {
 					say(sign);
 					at++;
 					continue;
 				}
-				open.push({ at: out.length, picture, live: true });
+				if (isNote) {
+					out.push({ kind: "note", name: note[1] });
+					at += note[0].length;
+					continue;
+				}
+				open.push({ at: out.length, picture });
+				if (picture) pictures++;
 				// By itself, so that it can become the beginning of a link.
 				out.push({ kind: "text", text: picture ? "![" : "[" });
 				out.push({ kind: "text", text: "" });
@@ -666,26 +1176,45 @@ export function inlineOf(source: string, live = false): Inline[] {
 				continue;
 			}
 			case "]": {
-				const from = open.pop();
-				const target = from?.live && match(TARGET, at + 1);
-				if (!from || !target) {
+				const from = shut();
+				const isLink = from && (from.picture || open.length >= linked);
+				linked = Math.min(linked, open.length);
+				const target = isLink ? match(TARGET, at + 1) : null;
+				// "[x]()" leads nowhere, and stays as it is.
+				const written = target && (target[1] ?? target[2] ?? "").trim();
+				if (!from || !target || !written) {
+					// A badge with such a link is its picture.
+					const only = from && out[from.at + 2];
+					if (
+						written === "" &&
+						!from?.picture &&
+						from?.at === out.length - 3 &&
+						only?.kind === "link" &&
+						only.picture
+					) {
+						out.splice(from.at, 3, only);
+						at += 1 + (target as RegExpExecArray)[0].length;
+						continue;
+					}
 					say(sign);
 					at++;
 					continue;
 				}
+				while ((tags.at(-1)?.at ?? -1) > from.at) tags.pop();
 				const of = withoutLinks(emphasised(out.splice(from.at).slice(1)));
-				const to = (target[1] ?? target[2] ?? "")
-					.trim()
-					.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+				const to = isWindowsPath(written) ? named(written) : meant(written);
+				const title = meant(target[3] ?? target[4] ?? "")
+					.replace(/\s+/g, " ")
+					.trim();
 				out.push({
 					kind: "link",
 					to,
 					of: of.length > 0 ? of : [{ kind: "text", text: to }],
 					...(from.picture && { picture: true }),
+					...(title && { title }),
 				});
 				// No link stands in another.
-				if (!from.picture)
-					for (const one of open) if (!one.picture) one.live = false;
+				if (!from.picture) linked = open.length;
 				at += 1 + target[0].length;
 				continue;
 			}
@@ -701,30 +1230,59 @@ export function inlineOf(source: string, live = false): Inline[] {
 				const left = !space.test(after) && (!mark.test(after) || apart(before));
 				const right =
 					!space.test(before) && (!mark.test(before) || apart(after));
-				/** "*.csv" and "data/*", and not the end of "*so*." */
-				const word = (at = " ") => /[\p{L}\p{N}]/u.test(at);
-				const files =
-					sign === "*" &&
-					n === 1 &&
-					((after === "." && word(text[at + 2] ?? "x") && !word(before)) ||
-						(before === "/" && !word(after)));
-				if ((sign === "~" && n !== 2) || files || ++runs > MANY)
-					say(sign.repeat(n));
-				else
+				// While it is written, what may yet be a part of a name waits: "x._" before "x._.", "*_" before "*__", "**/" before
+				// "**/*.ts".
+				const isEnd = at + n === text.length;
+				if (
+					live &&
+					((sign === "_" && isEnd && mark.test(before)) ||
+						// After a space alone: elsewhere its two "*" are seen already.
+						(sign === "*" &&
+							n === 2 &&
+							after === "/" &&
+							/[\s([]/.test(before) &&
+							at + 3 === text.length))
+				) {
+					at = text.length;
+					continue;
+				}
+				const isProduct = sign === "*" && /\d/.test(before) && /\d/.test(after);
+				OPENS_NAME.lastIndex = at;
+				const isKept =
+					(sign === "~" && n !== 2) ||
+					(sign === "*" && (isProduct || isGlob(at, n))) ||
+					(sign === "_" && (inName(at, n) || (left && OPENS_NAME.test(text))));
+				if (isKept || ++runs > MANY) say(sign.repeat(n));
+				else {
+					// "snake_case_name" has no emphasis in it.
+					const opens = left && (sign !== "_" || !right || mark.test(before));
+					// While it is written, it waits until no name can come of it any more: nothing drawn would be a sign again.
+					NAMING.lastIndex = at;
+					if (
+						live &&
+						sign === "_" &&
+						opens &&
+						!nested.has(at) &&
+						NAMING.test(text)
+					) {
+						at = text.length;
+						continue;
+					}
 					out.push({
 						kind: "run",
 						sign,
 						n,
 						was: n,
-						// "snake_case_name" has no emphasis in it.
-						opens: left && (sign !== "_" || !right || mark.test(before)),
+						opens,
 						closes: right && (sign !== "_" || !left || mark.test(after)),
 						unspaced: UNSPACED.test(before) || UNSPACED.test(after),
 					});
+				}
 				at += n;
 			}
 		}
 	}
+	if (live) while (tags.length > 0) element(tags.pop() as Tag, false);
 	return emphasised(out, live);
 }
 
@@ -738,23 +1296,20 @@ const withoutLinks = (all: readonly Inline[]): Inline[] =>
 				: [one],
 	);
 
-const charBefore = (text: string, at: number) => {
-	const before = text[at - 1] ?? " ";
-	// The second half of a sign that takes two.
-	return /[\udc00-\udfff]/.test(before) && at > 1
-		? text.slice(at - 2, at)
-		: before;
-};
-
 /** Without what ends the sentence that an address stands in, and without a ")" that was opened before it. */
-function addressOf(found: string) {
+export function addressOf(found: string) {
 	let end = found.length;
 	let closed = 0;
 	for (const sign of found) closed += sign === ")" ? 1 : sign === "(" ? -1 : 0;
 	for (; end > 0; end--) {
 		const last = found[end - 1];
 		if (last === ")" && closed > 0) closed--;
-		else if (!/[?!.,:;*_~'"\]”’»]/.test(last)) break;
+		else if (last === ";") {
+			// "&gt;" after it is a sign of the sentence: "&lt;https://example.org&gt;". No name of a sign is longer than this.
+			const near = found.slice(Math.max(0, end - 34), end - 1);
+			const name = near.slice(near.lastIndexOf("&") + 1);
+			if (name !== near && signOf(name)) end -= name.length + 1;
+		} else if (!/[?!.,:*_~'"\]”’»]/.test(last)) break;
 	}
 	return end > "https://".length ? found.slice(0, end) : "";
 }
@@ -853,12 +1408,16 @@ function asText(all: readonly (Inline | Run)[]): Inline[] {
 	return out;
 }
 
-/** "[the paper](https://exam" and "[the pap": the words, until the rest of the link is there. "[12" is most likely none. */
-function withoutLink(text: string) {
+/** "[the paper](https://exam" and "[the pap": the words, until the rest of the link is there. "[12" and "[^1]" are most likely none. */
+function withoutLink(text: string, kept: Waiting["kept"]) {
 	const from = text.lastIndexOf("[");
+	if (isEscaped(text, from)) return text;
+	// A "[" in code or in a formula is the beginning of no link.
+	if (kept.some(([begins, ends]) => from >= begins && from < ends)) return text;
 	const words = from < 0 ? undefined : /^[^\]\n]*/.exec(text.slice(from + 1));
 	if (!words || /^[\d\s,;–-]+$/.test(words[0])) return text;
 	const rest = text.slice(from + 1 + words[0].length);
+	if (rest === "]" && /^\^\S+$/.test(words[0])) return text;
 	// A "(" that is not closed, with an address in it that has no space, and perhaps the title after it.
 	const target = /^\](?:\((\S*)(?:[ \t]+(?:["'][^"'\n]*["']?)?)?)?$/.exec(rest);
 	if (rest !== "" && !target) return text;
@@ -887,16 +1446,23 @@ function openTicks(text: string) {
 	return undefined;
 }
 
+/** "[^1" at the end: it waits for its "]", and is the sign of a note then. */
+const NOTE_BEGUN = /!?\[\^[^\][\s]{0,100}$/;
+
 /** The end of a text that is still being written: what stands open there is closed, and a sign with nothing after it waits. */
-function endedNow(text: string) {
-	let now = withoutLink(text)
-		// "<br", "<https://exam" and "&am" wait for their end, and a "\" for what it is to stand before.
-		.replace(/(?:<[^<>\s]*|&#?[a-z\d]{0,5}|\\)$/i, "")
+function endedNow(text: string, kept: Waiting["kept"]) {
+	const note = NOTE_BEGUN.exec(text);
+	const isNote =
+		note !== null &&
+		!kept.some(([begins, ends]) => note.index >= begins && note.index < ends);
+	let now = withoutLink(isNote ? text.slice(0, note.index) : text, kept)
+		// "<br", "<https://exam" and "&Rightarro" wait for their end, and a "\" for what it is to stand before.
+		.replace(/(?:<[^<>\s]*|&(?:#[\da-fx]{0,7}|[a-z][a-z\d]{0,13})?|\\)$/i, "")
 		.trimEnd()
 		.replace(/(?:^|(?<=[\s([]))[*_~`]+$/, "");
 	const open = openTicks(now);
 	if (open) {
-		const code = now.slice(open.at + open.length).replace(/`+$/, "");
+		const code = now.slice(open.at + open.length).replace(/(?<!`)`+$/, "");
 		// Nothing is in it yet: its sign waits as well.
 		if (code === "") return now.slice(0, open.at);
 		return now.slice(0, open.at + open.length) + code + "`".repeat(open.length);

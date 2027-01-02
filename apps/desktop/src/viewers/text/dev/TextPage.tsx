@@ -58,7 +58,7 @@ const writes = isLive
 			dev.added += 3;
 		}, 1000)
 	: undefined;
-const lines = readsOf(name, {
+const lines = readsOf(TEXTS[name], {
 	wait: cases.includes("slow") ? 1200 : 30,
 	state: cases.includes("gone") ? "gone" : "current",
 	notes: () => dev.notes,

@@ -92,7 +92,8 @@ test("a letter gets what the words are, and nothing of how Studio looks", async 
 	expect(html).toContain('<ol start="1"><li><p>Read <code>');
 	// In the line of its words.
 	expect(html).toContain("<ul><li><p>☑ The map, as Figure-2</p></li><li><p>☐ ");
-	expect(html).toContain('text-align:right;vertical-align:top">104 nt</td>');
+	expect(html).toMatch(/text-align:right;[^>]*>104 nt<\/td>/);
+	expect(html).toMatch(/text-align:left;[^>]*>SAM<\/td>/);
 	expect(plain).toContain("SAM\t128\t128\tG–C\t104 nt");
 	expect(plain).toContain("    return len(pairs_that_form) >= pairs");
 });
@@ -104,7 +105,9 @@ test("a part of a list, a table or code is still one", async ({ page }) => {
 		'<ol start="2"><li><ul><li><p>counts as a pair.</p></li></ul></li><li><p>Drew the map with umap.py</p></li></ol>',
 	);
 	const rows = await copied(page, "97 nt", "Others");
-	expect(rows.html).toMatch(/^<table><tbody><tr><td [^>]*>97 nt<\/td><\/tr>/);
+	expect(rows.html).toMatch(
+		/^<table><tbody><tr>(?:<td><\/td>){4}<td [^>]*>97 nt<\/td><\/tr>/,
+	);
 	expect(rows.html).toMatch(
 		/<tr><td [^>]*>Others<\/td><\/tr><\/tbody><\/table>$/,
 	);

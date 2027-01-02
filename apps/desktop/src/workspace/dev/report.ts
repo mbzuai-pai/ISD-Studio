@@ -69,3 +69,23 @@ export const CITES = `The stem that [Figure-2](${PROJECT}/artifact/2) marks is a
 | [NZ_CP009273.1](${PROJECT}/dataset/2/record/NZ_CP009273.1_Escherichia_coli_BW25113_chromosome_complete_genome_4631469-4640942) | 5 |
 
 The table is in [data/stems.csv](${PROJECT}/file/data/stems.csv), and the family is in [Rfam](https://rfam.org/family/RF00167).`;
+
+/** What scientists write beside their words: formulas, letters raised and lowered, a note, a warning, a comment and Hebrew. */
+export const SIGNS = String.raw`## How the sites were called
+
+The model is $y = \beta_0 + \beta_1 x_i$, at $5 to $10 a run, in H<sub>2</sub>O with 10<sup>-3</sup> &mu;M of each.[^1]
+
+$$
+\mathrm{FDR}_{(i)} = \min_{j \ge i} \left( \frac{m \, p_{(j)}}{j} \right), \qquad i = 1, \dots, m, \qquad m = 412 \text{ records of } \texttt{riboswitch-set.csv}
+$$
+
+> [!WARNING]
+> Two replicates are all there are.
+
+<!-- The table is not for the paper. -->
+
+- שלום עולם, ואז English
+- One that begins in English
+
+[^1]: Patro *et al.*, 2017.
+`;

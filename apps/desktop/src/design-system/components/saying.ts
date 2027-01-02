@@ -44,6 +44,7 @@ export const allSaid = (blocks: readonly Block[], known: Known): Block[] =>
 			case "heading":
 				return { ...block, of: said(block.of, known) };
 			case "quote":
+			case "note":
 				return { ...block, of: allSaid(block.of, known) };
 			case "list":
 				return {
@@ -81,6 +82,7 @@ const foundIn = (blocks: readonly Block[]): Found[] =>
 			case "heading":
 				return has(block.of);
 			case "quote":
+			case "note":
 				return foundIn(block.of);
 			case "list":
 				return block.items.flatMap(({ of }) => foundIn(of));

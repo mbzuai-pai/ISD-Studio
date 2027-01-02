@@ -8,7 +8,7 @@ import { useAnnouncer } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { type FigureAnswer, FigureFile } from "../FigureFile";
 import type { Area } from "../view";
-import { FIGURES, type FigureName } from "./made";
+import { base64, FIGURES, type FigureName } from "./made";
 
 const query = new URLSearchParams(location.search);
 const theme = query.get("theme");
@@ -28,12 +28,6 @@ declare global {
 }
 const cases = (query.get("file") ?? "").split(",");
 
-const base64 = async (blob: Blob) => {
-	let text = "";
-	for (const one of new Uint8Array(await blob.arrayBuffer()))
-		text += String.fromCharCode(one);
-	return btoa(text);
-};
 const asked: number[] = [];
 let isAgain = false;
 async function read(ref: string): Promise<FigureAnswer> {
