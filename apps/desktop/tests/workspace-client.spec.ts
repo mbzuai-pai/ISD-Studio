@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
 	completeMention,
+	findInSequences,
 	type ListQuery,
 	listResources,
 	meantBy,
@@ -10,6 +11,7 @@ import {
 	readFigure,
 	readPicture,
 	readResource,
+	readSequences,
 	readStructure,
 	readTable,
 	readText,
@@ -407,6 +409,82 @@ test("the arrays of a file and one of them are asked as the routes take them", a
 		);
 		expect(before).toHaveLength(0);
 	}
+});
+
+test("the sequences of a file and a motif in them are asked as the routes take them", async () => {
+	const answer = { rows: [] };
+	const got: unknown[] = [];
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got.push(
+				await readSequences(3, { ref: "a" }),
+				await readSequences(3, {
+					ref: "a",
+					from: 400,
+					limit: 100,
+					left: 1_000_000,
+					across: 60,
+					find: "RNA 1",
+				}),
+				await findInSequences(3, { ref: "a", what: "GGNNYA" }),
+				await findInSequences(3, { ref: "a", what: "GG", both: false }),
+				await findInSequences(3, {
+					ref: "a",
+					what: "GG",
+					nth: 3,
+					both: true,
+					after: "3:120",
+					until: "3:400",
+					limit: 1000,
+				}),
+				// more than the service takes: enough of it for the service to say so
+				await findInSequences(3, { ref: "a", what: "A".repeat(20_000) }),
+			);
+		},
+	);
+	const call = (read: string, query: object) => [
+		"workspace_read",
+		{ read, projectId: 3, query },
+	];
+	expect(calls).toEqual([
+		call("sequences", { ref: "a" }),
+		call("sequences", {
+			ref: "a",
+			from: 400,
+			limit: 100,
+			left: 1_000_000,
+			across: 60,
+			find: "RNA 1",
+		}),
+		call("sequences/find", { ref: "a", what: "GGNNYA" }),
+		call("sequences/find", { ref: "a", what: "GG" }),
+		call("sequences/find", {
+			ref: "a",
+			what: "GG",
+			nth: 3,
+			both: 1,
+			after: "3:120",
+			until: "3:400",
+			limit: 1000,
+		}),
+		call("sequences/find", { ref: "a", what: "A".repeat(5001) }),
+	]);
+	expect(got).toEqual(Array(6).fill(answer));
+	const given = new AbortController();
+	given.abort();
+	const before = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			await expect(
+				readSequences(3, { ref: "a" }, given.signal),
+			).rejects.toThrow();
+			await expect(
+				findInSequences(3, { ref: "a", what: "GG" }, given.signal),
+			).rejects.toThrow();
+		},
+	);
+	expect(before).toHaveLength(0);
 });
 
 // The type checker reads this one: an expected error that does not come fails `tsc`.

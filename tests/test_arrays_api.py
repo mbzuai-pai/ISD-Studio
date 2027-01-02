@@ -45,7 +45,7 @@ from test_structures_api import (
 )
 from test_workspace_changes_api import until
 
-from isd_studio import arrays_api
+from isd_studio import arrays_api, structures_api
 from isd_studio.arrays_api import arrays_router
 from isd_studio.changes_api import Reader
 from isd_studio.workspace import arrayfiles, remembered
@@ -2492,7 +2492,7 @@ def test_a_thread_ends_with_its_cancelled_request(
         assert task.cancelled()
         go.set()
         assert await asyncio.to_thread(over.wait, 20)
-        assert (ended, len(steps)) == ([arrays_api._Stopped], 3)
+        assert (ended, len(steps)) == ([structures_api.Stopped], 3)
         # and nothing of it is remembered as a failure: asked again, it is answered
         await asgi_request(app, lab, ref, route, after, **query)
 
@@ -2506,12 +2506,12 @@ def test_all_that_are_cancelled_at_once_end_at_once() -> None:
     seen: list[list[bool]] = []
 
     async def run() -> None:
-        under_way: arrays_api._UnderWay = set()
+        under_way: structures_api.UnderWay = set()
         stops: list[threading.Event] = []
 
         async def one() -> None:
             try:
-                with arrays_api._stopped_when_cancelled(under_way) as stop:
+                with structures_api.stopped_when_cancelled(under_way) as stop:
                     stops.append(stop)
                     await asyncio.Future()
             finally:
@@ -2670,7 +2670,7 @@ def test_a_disk_that_was_away_is_no_fault_of_the_file(
     ref, _ = lab.add("a.npz", npz(("a.npy", f4(range(10))), packed=True))
     client = client_of(lab)
     assert not read(lab, ref, client=client, name="a", summary=0).summarized
-    real = arrays_api._File.read
+    real = structures_api.StoppableFile.read
     away: list[None] = []
 
     def once(self: Any, size: int | None = -1, /) -> bytes:
@@ -2679,7 +2679,7 @@ def test_a_disk_that_was_away_is_no_fault_of_the_file(
             raise OSError(error, os.strerror(error))
         return real(self, size)
 
-    monkeypatch.setattr(arrays_api._File, "read", once)
+    monkeypatch.setattr(structures_api.StoppableFile, "read", once)
     reply = ask(lab, ref, client=client, name="a")
     assert (reply.status_code, reply.json()) == (404, MISSING)
     assert summed(read(lab, ref, client=client, name="a")).greatest == "9.0"

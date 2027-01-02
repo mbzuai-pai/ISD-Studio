@@ -95,6 +95,12 @@ from isd_workspace_protocol.refs import (
     read_ref,
 )
 from isd_workspace_protocol.revisions import Changes, Revision
+from isd_workspace_protocol.sequences import (
+    SequenceFile,
+    SequenceHit,
+    SequenceHits,
+    SequenceRow,
+)
 from isd_workspace_protocol.state import (
     Actor,
     ActorKind,
@@ -207,8 +213,12 @@ __all__ = [
     "Segment",
     "SelectionInfo",
     "SelectionShape",
+    "SequenceFile",
+    "SequenceHit",
+    "SequenceHits",
     "SequenceInput",
     "SequenceRecord",
+    "SequenceRow",
     "ShapeType",
     "Signal",
     "SignalKind",

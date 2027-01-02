@@ -3228,6 +3228,238 @@
       "title": "SelectionShape",
       "type": "object"
     },
+    "SequenceFile": {
+      "description": "Some records of a FASTA file.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that were read."
+        },
+        "state": {
+          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "letters": {
+          "anyOf": [
+            {
+              "enum": [
+                "rna",
+                "dna",
+                "protein",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What most of the file is. A reader treats one that it does not know as\n``other``."
+        },
+        "aligned": {
+          "description": "More than one record, all of the same length, and at least one gap (``-`` or\n``.``) in the file.",
+          "type": "boolean"
+        },
+        "records": {
+          "description": "The records of the file.",
+          "type": "integer"
+        },
+        "total": {
+          "description": "Those that ``find`` leaves: those whose line of a name has all its words. All of\nthem without one.",
+          "type": "integer"
+        },
+        "named": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many of ``total`` have all the words of ``find`` in the name itself; null\nwithout ``find``."
+        },
+        "shortest": {
+          "description": "Of the lengths in letters, of all records; 0 where there are none.",
+          "type": "integer"
+        },
+        "longest": {
+          "type": "integer"
+        },
+        "sum": {
+          "type": "integer"
+        },
+        "from": {
+          "description": "The place, from 0, of the first row among the records that ``find`` leaves.",
+          "type": "integer"
+        },
+        "rows": {
+          "description": "Fewer than were asked for where their letters would be more than an answer has,\nand never none while ``from`` is below ``total``.",
+          "items": {
+            "$ref": "#/$defs/SequenceRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "notes",
+        "letters",
+        "aligned",
+        "records",
+        "total",
+        "named",
+        "shortest",
+        "longest",
+        "sum",
+        "from",
+        "rows"
+      ],
+      "title": "SequenceFile",
+      "type": "object"
+    },
+    "SequenceHit": {
+      "description": "One place where the motif stands.",
+      "properties": {
+        "nth": {
+          "description": "The record, from 1.",
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "from": {
+          "description": "The first letter and the last, from 1, both in it, counted in the letters of the\nrecord as they stand in the file; in an alignment, its columns.",
+          "type": "integer"
+        },
+        "to": {
+          "type": "integer"
+        },
+        "strand": {
+          "anyOf": [
+            {
+              "enum": [
+                "+",
+                "-"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "``-`` where the reverse complement of the motif stands here, on the strand of the\nfile."
+        },
+        "cut": {
+          "default": false,
+          "description": "``name`` is longer than this; absent where it is not.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "nth",
+        "name",
+        "from",
+        "to",
+        "strand"
+      ],
+      "title": "SequenceHit",
+      "type": "object"
+    },
+    "SequenceHits": {
+      "description": "Where a motif stands, some places at a time.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "state": {
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hits": {
+          "description": "In the order of the records, then by ``from``, and of one place ``+`` first.",
+          "items": {
+            "$ref": "#/$defs/SequenceHit"
+          },
+          "type": "array"
+        },
+        "counted": {
+          "description": "How many there are from where this answer began, as far as it was looked.",
+          "type": "integer"
+        },
+        "whole": {
+          "description": "Whether it was looked to the end of the file, or of the record of ``nth``; false\nwhere ``until`` is before that end.",
+          "type": "boolean"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What ``after`` takes to go on from here; null where there is nothing more before\nthe end, or before ``until``."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "notes",
+        "hits",
+        "counted",
+        "whole",
+        "next"
+      ],
+      "title": "SequenceHits",
+      "type": "object"
+    },
     "SequenceInput": {
       "properties": {
         "id": {
@@ -3263,6 +3495,86 @@
         "sequence"
       ],
       "title": "SequenceRecord",
+      "type": "object"
+    },
+    "SequenceRow": {
+      "description": "One record of the file, with the letters that were asked for.",
+      "properties": {
+        "nth": {
+          "description": "Which record of the file it is, from 1, whatever ``find`` says.",
+          "type": "integer"
+        },
+        "name": {
+          "description": "The line of its name up to the first blank or tab, without the ``>``; empty where\nthe line has none, and for a file without such a line.",
+          "type": "string"
+        },
+        "about": {
+          "description": "The rest of that line.",
+          "type": "string"
+        },
+        "length": {
+          "description": "The letters of the record.",
+          "type": "integer"
+        },
+        "gc": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many of them are G or C, small ones too; null for proteins and other\nletters."
+        },
+        "known": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many are A, C, G, T or U; null for proteins and other letters."
+        },
+        "folded": {
+          "description": "A structure in brackets follows the sequence.",
+          "type": "boolean"
+        },
+        "sequence": {
+          "description": "The letters from ``left`` on, ``across`` of them at most, as they are written; one\nthat is not printable ASCII is ``?``.",
+          "type": "string"
+        },
+        "structure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The signs of the brackets under those letters; null where ``folded`` is false, and\nwhere ``across`` is 0."
+        },
+        "cut": {
+          "default": false,
+          "description": "``name`` or ``about`` is longer than this; absent where neither is.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "nth",
+        "name",
+        "about",
+        "length",
+        "gc",
+        "known",
+        "folded",
+        "sequence",
+        "structure"
+      ],
+      "title": "SequenceRow",
       "type": "object"
     },
     "Signal": {

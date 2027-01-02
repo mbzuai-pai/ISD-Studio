@@ -58,6 +58,12 @@ from isd_workspace_protocol.reads import (
 )
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.revisions import Changes, Revision
+from isd_workspace_protocol.sequences import (
+    SequenceFile,
+    SequenceHit,
+    SequenceHits,
+    SequenceRow,
+)
 from isd_workspace_protocol.state import (
     Actor,
     Mark,
@@ -149,6 +155,10 @@ MODELS: tuple[type[BaseModel], ...] = (
     ArrayFile,
     ArraySummary,
     ArrayValues,
+    SequenceRow,
+    SequenceFile,
+    SequenceHit,
+    SequenceHits,
     Project,
     Dataset,
     DatasetRecord,

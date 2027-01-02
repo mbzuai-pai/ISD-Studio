@@ -29,18 +29,16 @@ thread at what it reads next.
 
 import asyncio
 import hashlib
-import io
 import os
 import re
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import PurePath
-from typing import IO, Annotated, Any, Final
+from typing import IO, Annotated, Final
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
@@ -49,11 +47,14 @@ from isd_studio.reads_api import LONGEST_QUERY, asked_for, view_of
 from isd_studio.structures_api import (
     AT_ONCE,
     MISSING,
+    StoppableFile,
+    UnderWay,
     answered,
     as_content,
     found_in,
     in_turn,
     read_unchanged,
+    stopped_when_cancelled,
 )
 from isd_studio.workspace import arrayfiles, remembered
 from isd_studio.workspace.projects import Projects
@@ -167,53 +168,6 @@ class _Summaries:
                 self._kept.popitem(last=False)
 
 
-class _Stopped(Exception):
-    """The request of an answer is cancelled: its thread ends here."""
-
-
-class _File(io.BufferedReader):
-    """The file that one answer reads. Once ``stop`` is set no more of it is read, and
-    :class:`_Stopped` ends whoever asks, also for no bytes."""
-
-    def __init__(self, descriptor: int, stop: threading.Event) -> None:
-        super().__init__(io.FileIO(descriptor, closefd=False))
-        self._stop = stop
-
-    def read(self, size: int | None = -1, /) -> bytes:
-        if self._stop.is_set():
-            raise _Stopped
-        return super().read(size)
-
-
-_UnderWay = set[tuple["asyncio.Task[Any]", threading.Event]]
-
-
-@contextmanager
-def _stopped_when_cancelled(under_way: _UnderWay) -> Iterator[threading.Event]:
-    """The event that ends the threads of one request, set where the request is
-    cancelled: uvicorn cancels those still under way when the service ends and its time
-    of grace is over, and no thread ends by that.
-
-    They are cancelled in one go, but each learns of it only after the one before has
-    been logged, which is slow beside a thread that still works. So the first ends the
-    threads of all of ``under_way`` that are cancelled too."""
-    stop = threading.Event()
-    task = asyncio.current_task()
-    assert task is not None
-    mine = (task, stop)
-    under_way.add(mine)
-    try:
-        yield stop
-    except asyncio.CancelledError:
-        stop.set()
-        for other, its_stop in under_way:
-            if other.cancelling():
-                its_stop.set()
-        raise
-    finally:
-        under_way.discard(mine)
-
-
 def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
     """The two routes, with ``reader`` as
     :func:`~isd_studio.reads_api.reads_router` takes it."""
@@ -228,7 +182,7 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
     )
     files = _Files()
     summaries = _Summaries()
-    under_way: _UnderWay = set()
+    under_way: UnderWay = set()
 
     @router.get("/arrays", response_model=ArrayFile)
     async def arrays(
@@ -237,7 +191,7 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
         reading: Reading,
         ref: Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)],
     ) -> Response:
-        with _stopped_when_cancelled(under_way) as stop:
+        with stopped_when_cancelled(under_way) as stop:
             answer = partial(
                 _answer, projects, files, summaries, project, reading, ref, None, stop
             )
@@ -263,7 +217,7 @@ def arrays_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
             name, _places(at), first, limit, left, across, summary, down, along
         )
         _of_the_window(window)
-        with _stopped_when_cancelled(under_way) as stop:
+        with stopped_when_cancelled(under_way) as stop:
             answer = partial(
                 _answer,
                 projects,
@@ -442,7 +396,10 @@ def _read(
 
     size = status.st_size
     # the suffix says how the bytes are read
-    with files.of((suffix, *identity)) as held, _File(descriptor, stop) as stream:
+    with (
+        files.of((suffix, *identity)) as held,
+        StoppableFile(descriptor, stop) as stream,
+    ):
         try:
             # two that ask for a file at once read it once
             with held.lock:
