@@ -71,8 +71,8 @@ AT_ONCE: Final = 2
 """Files read and parsed at a time for one route in one service: each of the largest
 takes some hundreds of megabytes meanwhile."""
 
-_SECONDARY: Final = frozenset({".dbn", ".ct", ".bpseq"})
-_MODELS: Final = frozenset({".pdb", ".ent", ".cif", ".mmcif"})
+_SECONDARY: Final = frozenset(structurefiles.SUFFIXES)
+_MODELS: Final = frozenset(modelfiles.SUFFIXES)
 MISSING: Final = "The file is missing or cannot be read."
 _ADD_A_COPY: Final = "Make a copy of it and add that to the project."
 _NAMED: Final = 3

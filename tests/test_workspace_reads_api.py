@@ -657,6 +657,7 @@ def test_an_experiment(lab: Lab) -> None:
     info = got(lab, "experiment/1").info
     assert info.kind == "experiment" and info.name == "screen" and info.created
     assert info.dataset.uri == lab.ref("dataset/1", lab.dataset())
+    assert info.dataset.label == lab.value("SELECT name FROM datasets WHERE id = 1")
     assert [(each.uri, each.label) for each in info.artifacts] == [
         (lab.ref("artifact/1", lab.after(1)), "Figure-2"),
         (lab.ref("artifact/2", lab.after()), "elsewhere"),
@@ -679,9 +680,19 @@ def test_an_artifact_and_who_made_it(lab: Lab) -> None:
     )
     assert info.path == "results/scores.csv"
     assert info.experiment.uri == lab.ref("experiment/1", lab.after())
+    assert info.experiment.label == "screen"
     assert info.made_by is not None and info.made_by.actor.kind == "local"
     # registering a file that was there does not make its content anyone's
     assert info.content_made_by is None
+
+
+def test_what_a_resource_leads_to_goes_by_its_label(lab: Lab) -> None:
+    lab.label(lab.ref("experiment/1", lab.after()), "Screen-A")
+    lab.label(lab.ref("dataset/1", lab.dataset()), "Set-A")
+    info = got(lab, "artifact/1").info
+    assert info.kind == "artifact" and info.experiment.label == "Screen-A"
+    info = got(lab, "experiment/1").info
+    assert info.kind == "experiment" and info.dataset.label == "Set-A"
 
 
 def test_a_label_says_who_set_it(lab: Lab) -> None:
@@ -824,6 +835,19 @@ def test_the_experiments_and_artifacts(lab: Lab) -> None:
     states = [each.state for each in agent.items if each.kind == "artifact"]
     assert states == ["missing"] * 3
     assert str(lab.outside) not in asked_for(lab, "kind=artifact", AGENT).text
+
+
+def test_a_listed_artifact_says_where_its_file_lies(lab: Lab) -> None:
+    def paths(actor: Actor) -> list[str | None]:
+        items = listed_page(lab, "kind=artifact", actor).items
+        return [each.path for each in items if each.kind == "artifact"]
+
+    inside, outside = "results/scores.csv", str(lab.outside)
+    for actor in (PERSON, LOCAL):
+        assert paths(actor) == [inside, outside, inside]
+    for actor in (AGENT, Actor(kind="studio"), Actor(kind="something newer")):
+        assert paths(actor) == [inside, None, inside]
+        assert outside not in asked_for(lab, "kind=artifact", actor).text
 
 
 def test_the_artifacts_of_one_experiment(lab: Lab) -> None:

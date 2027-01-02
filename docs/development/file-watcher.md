@@ -88,6 +88,8 @@ A file written again with the content that the log already has for it is in no r
 
 A `.gitignore` that is not read (over 64 KB or 1,000 rules, or one of the cases above) leaves the last rules in force. **Where none were ever read**, what it names is recorded like anything else. While no answer about it has come at all, changes wait ([above](#a-drive-or-a-child-that-does-not-answer)).
 
+The window's list of files leaves out the same, by the same code ([details](../design/workspace-protocol-details.md#files-section-6-c06)), and lists links, what is no file and names that no reference can hold.
+
 ## What else it takes care of
 
 - **It does not take an unplugged disk for a deleted project.** When the folder or its `.isd/` is not there, or a disk goes away during a look, the look counts for nothing. The files of a disk mounted inside the folder, and of a folder that cannot be listed, are kept as they were.

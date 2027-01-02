@@ -50,6 +50,7 @@ __all__ = [
     "MAX_ENTRIES",
     "MAX_LENGTH",
     "MAX_TOTAL_LENGTH",
+    "SUFFIXES",
     "StructureEntry",
     "StructureError",
     "from_dot_bracket",
@@ -68,6 +69,7 @@ in the file, and this keeps what a file can make within about a hundred megabyte
 MAX_ENTRIES: Final = 10_000
 """Entries in one file: enough for a batch of folded sequences or the suboptimal
 structures of one, while a file of millions of empty ones makes no list of them."""
+SUFFIXES: Final = (".dbn", ".ct", ".bpseq")
 
 _LONGEST_NAME: Final = 200  # a name is shown, and a longer one is cut
 

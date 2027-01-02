@@ -21,6 +21,12 @@ from isd_workspace_protocol.arrays import (
 )
 from isd_workspace_protocol.commands import Command, CommandError, Result, Target
 from isd_workspace_protocol.figures import Figure, Picture
+from isd_workspace_protocol.files import (
+    FileList,
+    FileMatches,
+    FoundFile,
+    ListedFile,
+)
 from isd_workspace_protocol.jobs import (
     ApplyRequest,
     CompareRequest,
@@ -136,6 +142,10 @@ MODELS: tuple[type[BaseModel], ...] = (
     ListedJob,
     ListedSelection,
     Listing,
+    ListedFile,
+    FoundFile,
+    FileList,
+    FileMatches,
     SecondaryStructure,
     ModelResidue,
     ModelChain,

@@ -34,6 +34,12 @@ from isd_workspace_protocol.commands import (
     Target,
 )
 from isd_workspace_protocol.figures import Figure, Picture
+from isd_workspace_protocol.files import (
+    FileList,
+    FileMatches,
+    FoundFile,
+    ListedFile,
+)
 from isd_workspace_protocol.jobs import (
     JOB_PARAMETERS,
     ApplyRequest,
@@ -166,6 +172,9 @@ __all__ = [
     "Experiment",
     "ExperimentInfo",
     "Figure",
+    "FileList",
+    "FileMatches",
+    "FoundFile",
     "InspectInput",
     "Job",
     "JobInfo",
@@ -175,6 +184,7 @@ __all__ = [
     "ListedArtifact",
     "ListedDataset",
     "ListedExperiment",
+    "ListedFile",
     "ListedJob",
     "ListedKind",
     "ListedRecord",

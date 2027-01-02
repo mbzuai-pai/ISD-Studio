@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from time import monotonic
-from typing import Any, Final, NamedTuple, Protocol
+from typing import Any, Final, Literal, NamedTuple, Protocol
 
 from isd_studio.workspace import near
 from isd_studio.workspace.operations import folded_label
@@ -70,6 +70,7 @@ from isd_workspace_protocol.v1 import DatasetRecord
 __all__ = [
     "Computations",
     "View",
+    "artifacts_at",
     "completed",
     "get",
     "listing",
@@ -1181,6 +1182,22 @@ def newest_artifact(view: View, has_path: Callable[[str], bool]) -> Resource | N
     return None if number is None else get(view, view.ref(("artifact", number)))
 
 
+def artifacts_at(view: View, paths: Collection[str]) -> dict[str, ResourceRef]:
+    """The artifact registered at each of ``paths`` of the project folder that has one,
+    the newest where several are, pinned at its latest and with its label."""
+    rows = view.db.execute(
+        "SELECT id, name, path FROM artifacts WHERE storage = 'project' ORDER BY id"
+    )
+    newest = {row["path"]: (row["id"], row["name"]) for row in rows}
+    found = {}
+    for path in set(paths) & newest.keys():
+        number, name = newest[path]
+        label = _shown(view, f"artifact/{number}", name)
+        pinned = view.pinned("artifact", number)
+        found[path] = pinned.model_copy(update={"label": label})
+    return found
+
+
 def resource_of(ref: ParsedRef) -> ParsedRef:
     """The resource that ``ref`` is in: ``ref`` without its pin and the part."""
     path = ref.path
@@ -1373,6 +1390,7 @@ def _items(
                     artifact_kind=row["kind"],
                     experiment=view.pinned("experiment", row["experiment_id"]),
                     storage=row["storage"],
+                    path=_artifact_path(view, row["storage"], row["path"]),
                 )
                 for row in rows
             ]
@@ -1489,6 +1507,22 @@ def _shown(view: View, resource: str, name: str) -> str:
     return name if label is None else label.text
 
 
+def _shown_ref(
+    view: View,
+    kind: Literal["dataset", "experiment", "artifact"],
+    number: int,
+    name: str | None = None,
+) -> ResourceRef:
+    """:meth:`View.pinned`, with what to show for it: ``name`` is the one of its row."""
+    ref = view.pinned(kind, number)
+    if name is None:
+        row = _row(view, f"{kind}s", number)
+        assert row is not None  # else it has no version either
+        name = row["name"]
+    label = _shown(view, f"{kind}/{number}", name)
+    return ref.model_copy(update={"label": label})
+
+
 def _by(maker: Maker | None) -> Attribution | None:
     if maker is None:
         return None
@@ -1552,9 +1586,7 @@ def _record(
     if parent is None or row is None:
         return None
     sequence, name, covered = str(row["sequence"]), record, None
-    within = view.pinned("dataset", dataset).model_copy(
-        update={"label": _shown(view, f"dataset/{dataset}", parent["name"])}
-    )
+    within = _shown_ref(view, "dataset", dataset, parent["name"])
     if part is not None:
         kind, first, last = part
         if last > len(sequence):
@@ -1597,13 +1629,9 @@ def _experiment(view: View, number: int) -> _Found | None:
         return ExperimentInfo(
             kind="experiment",
             name=row["name"],
-            dataset=view.pinned("dataset", row["dataset_id"]),
+            dataset=_shown_ref(view, "dataset", row["dataset_id"]),
             artifacts=[
-                view.pinned("artifact", each["id"]).model_copy(
-                    update={
-                        "label": _shown(view, f"artifact/{each['id']}", each["name"])
-                    }
-                )
+                _shown_ref(view, "artifact", each["id"], each["name"])
                 for each in artifacts
             ],
             created=row["created"],
@@ -1619,21 +1647,26 @@ def _experiment(view: View, number: int) -> _Found | None:
     )
 
 
+def _artifact_path(view: View, storage: str, path: str) -> str | None:
+    """The path of an artifact as this actor is given it: in the project folder, or
+    absolute for an external file, which is only for those who see outside it."""
+    return None if storage == "external" and not view.sees_outside else path
+
+
 def _artifact(view: View, number: int) -> _Found | None:
     row = _row(view, "artifacts", number)
     if row is None:
         return None
     resource = f"artifact/{number}"
-    external = row["storage"] == "external"
 
     def info() -> ArtifactInfo:
         return ArtifactInfo(
             kind="artifact",
             name=row["name"],
             artifact_kind=row["kind"],
-            experiment=view.pinned("experiment", row["experiment_id"]),
+            experiment=_shown_ref(view, "experiment", row["experiment_id"]),
             storage=row["storage"],
-            path=None if external and not view.sees_outside else row["path"],
+            path=_artifact_path(view, row["storage"], row["path"]),
             content=row["hash"],
             created=row["created"],
             made_by=_details_made(view, resource),

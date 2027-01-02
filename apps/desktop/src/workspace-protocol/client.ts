@@ -3,6 +3,8 @@ import type {
 	ArrayFile,
 	ArrayValues,
 	Figure,
+	FileList,
+	FileMatches,
 	Listing,
 	ModelStructure,
 	Picture,
@@ -313,6 +315,38 @@ export type ListQuery = { after?: number; limit?: number } & (
 
 export const listResources = (projectId: number, query: ListQuery) =>
 	ask<Listing>("resources", projectId, query);
+
+/** Which page of which folder of a project; the top one where `folder` is left out. */
+export type FileQuery = {
+	folder?: string;
+	/** `next` of the page before. */
+	after?: string;
+	/** 200 where left out, at most 1,000. */
+	limit?: number;
+};
+
+/**
+ * One folder of the project: folders first, then by name. What the watcher does not look at
+ * is left out and counted in `left_out`. A `signal` does not stop the service, which sorts
+ * a large folder's names for each page it does not still have.
+ */
+export const listFiles = async (
+	projectId: number,
+	query: FileQuery = {},
+	signal?: AbortSignal,
+) => wanted<FileList>(signal, "files", projectId, query);
+
+/**
+ * The files of the whole project whose path has every word of `find`, best first: up to
+ * `limit`, 200 where left out. `whole` is false where not all of it was looked through. A
+ * `signal` does not stop the service, which looks for at most a couple of seconds.
+ */
+export const findFiles = async (
+	projectId: number,
+	find: string,
+	limit?: number,
+	signal?: AbortSignal,
+) => wanted<FileMatches>(signal, "files", projectId, { find, limit });
 
 export const resolveReference = (projectId: number, q: string) =>
 	ask<Resolution>("resolve", projectId, { q });

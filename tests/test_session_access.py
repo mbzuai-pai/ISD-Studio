@@ -46,6 +46,7 @@ from isd_studio.arrays_api import arrays_router
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.figures_api import figures_router
+from isd_studio.files_api import files_router
 from isd_studio.policy import v1
 from isd_studio.policy.model import Grant, SessionRecord, Snapshot
 from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
@@ -129,6 +130,7 @@ class Studio:
         app.include_router(figures_router(self.projects, caller.reader))
         app.include_router(tables_router(self.projects, caller.reader))
         app.include_router(text_router(self.projects, caller.reader))
+        app.include_router(files_router(self.projects, caller.reader))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -477,6 +479,7 @@ def version_2_routers() -> list[APIRouter]:
         figures_router(nothing, lambda: nothing),
         tables_router(nothing, lambda: nothing),
         text_router(nothing, lambda: nothing),
+        files_router(nothing, lambda: nothing),
         caller.session_router(),
         agent_api.agent_router(nothing, nothing),
     ]
@@ -522,6 +525,7 @@ CLOSED = frozenset(
         ("GET", "/workspace/projects/{project}/array"),
         ("GET", "/workspace/projects/{project}/arrays"),
         ("GET", "/workspace/projects/{project}/figure"),
+        ("GET", "/workspace/projects/{project}/files"),
         ("GET", "/workspace/projects/{project}/picture"),
         ("GET", "/workspace/projects/{project}/sequences"),
         ("GET", "/workspace/projects/{project}/sequences/find"),
