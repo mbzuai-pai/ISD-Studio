@@ -35,6 +35,12 @@ const PAGES = [
 	"document",
 	"document=written",
 	"document&file=refused",
+	"array",
+	"array=pairs",
+	"array=training",
+	"array=genes",
+	"array=odd",
+	"array&file=refused",
 ];
 /** What the browser itself says of how it draws the model, which depends on the machine. */
 const OF_THE_BROWSER = /WebGL/;

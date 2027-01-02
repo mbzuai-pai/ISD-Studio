@@ -89,6 +89,7 @@ export function useCopying() {
 export function CopyTool({
 	label,
 	size,
+	keepsSize = false,
 	isCopied,
 	isCopying,
 	className,
@@ -97,6 +98,8 @@ export function CopyTool({
 	label: string;
 	/** How much it is, where that is more than one thing: it stands beside the sign. */
 	size?: string;
+	/** Also in a narrow pane: there is no field beside it, or there is room under it. */
+	keepsSize?: boolean;
 	isCopied: boolean;
 	isCopying: boolean;
 } & Omit<ComponentProps<typeof Tool>, "children" | "size">) {
@@ -120,7 +123,10 @@ export function CopyTool({
 			{...props}
 		>
 			{size && (
-				<span ref={beside} className="@max-md:hidden">
+				<span
+					ref={beside}
+					className={cn(keepsSize ? "truncate" : "@max-md:hidden")}
+				>
 					{size}
 				</span>
 			)}
