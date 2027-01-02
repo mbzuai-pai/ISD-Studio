@@ -1,6 +1,6 @@
 # ADR 0024: Kept versions of registered files
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-02
 - **Issue:** C07
 - **Related:** [ADR 0003](0003-workspace-protocol.md), sections 1, 2, 3 and 6; [ADR 0006](0006-credentials-permissions-and-session-tokens.md), section 5
