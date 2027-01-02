@@ -1,8 +1,8 @@
 //! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`,
-//! `tables_api.py`, `text_api.py`), which the window names from the list here: it gives the
-//! project's number and the query's values, and the path is made in the shell. Nothing is
-//! written or asked twice. An answer is handed on as the service wrote it, and a refusal
-//! reaches the window as data, as the agent's does.
+//! `tables_api.py`, `text_api.py`, `arrays_api.py`), which the window names from the list
+//! here: it gives the project's number and the query's values, and the path is made in the
+//! shell. Nothing is written or asked twice. An answer is handed on as the service wrote it,
+//! and a refusal reaches the window as data, as the agent's does.
 
 use crate::agent::{failure, percent_encoded};
 use crate::prediction::{refused, request};
@@ -12,7 +12,14 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 8] = [
+const READS: [(&str, &[&str]); 10] = [
+    (
+        "array",
+        &[
+            "ref", "name", "at", "from", "limit", "left", "across", "summary",
+        ],
+    ),
+    ("arrays", &["ref"]),
     ("figure", &["ref"]),
     ("picture", &["ref", "path"]),
     ("resolve", &["q", "complete", "near"]),
@@ -34,10 +41,11 @@ const READS: [(&str, &[&str]); 8] = [
     ),
 ];
 
-/// A structure's time, instead of the usual three minutes: the service reads two files at a
-/// time, so this also covers the wait behind the others, and the largest model files take
-/// long to read, align and write.
-const STRUCTURE_LIMIT: Duration = Duration::from_secs(600);
+/// The time of a structure or of arrays, instead of the usual three minutes: the service
+/// makes such answers two at a time, and large summaries of arrays one at a time, so this
+/// also covers the wait behind the others. The largest model files take long to read, align
+/// and write, and the largest arrays to sum.
+const LONG_LIMIT: Duration = Duration::from_secs(600);
 
 /// The request that a read is. The project is its number here, though the routes take its
 /// UUID too. A value is text or a number and stays one value, whatever it holds; what it may
@@ -81,8 +89,8 @@ fn operation(
 }
 
 fn limited(read: &str, request: RequestBuilder) -> RequestBuilder {
-    if read == "structure" {
-        request.timeout(STRUCTURE_LIMIT)
+    if matches!(read, "structure" | "array" | "arrays") {
+        request.timeout(LONG_LIMIT)
     } else {
         request
     }
@@ -213,6 +221,17 @@ mod tests {
                 json!({"experiment": 5, "dataset": 4, "limit": 3, "after": 2, "kind": "record"}),
                 "resources?kind=record&after=2&limit=3&dataset=4&experiment=5",
             ),
+            ("arrays", json!({"ref": "x"}), "arrays?ref=x"),
+            (
+                "array",
+                json!({"ref": "x", "name": ""}),
+                "array?ref=x&name=",
+            ),
+            (
+                "array",
+                json!({"summary": 0, "across": 200, "left": 7, "limit": 1000, "from": 400, "at": "3,0", "name": "layer.0/q &", "ref": "x"}),
+                "array?ref=x&name=layer.0%2Fq%20%26&at=3%2C0&from=400&limit=1000&left=7&across=200&summary=0",
+            ),
             ("figure", json!({"ref": "x"}), "figure?ref=x"),
             (
                 "picture",
@@ -308,6 +327,15 @@ mod tests {
             assert!(asked("resource", query.clone()).is_err(), "{query}");
         }
         assert!(asked("figure", json!({"ref": "x", "of": "y"})).is_err()); // a structure's
+        assert!(asked("arrays", json!({"ref": "x", "name": "y"})).is_err()); // one array's
+        for query in [
+            json!({"ref": "x", "from": -1}),
+            json!({"ref": "x", "at": [3, 0]}), // text is what is sent
+            json!({"ref": "x", "sort": 0}),    // a table's
+            json!({"ref": "x", "summary": false}), // 0 is what is sent
+        ] {
+            assert!(asked("array", query.clone()).is_err(), "{query}");
+        }
         assert!(asked("figure", json!({"ref": "x", "path": "y"})).is_err()); // a picture's
         assert!(asked("picture", json!({"ref": "x", "path": 1.5})).is_err());
         for query in [
@@ -386,13 +414,15 @@ mod tests {
     }
 
     #[test]
-    fn a_structure_is_given_longer() {
+    fn a_structure_and_arrays_are_given_longer() {
         let shell = Stand("http://127.0.0.1:1".into());
         let given = |read| {
             let request = prepared(&shell, read, Some(&json!(7)), None).unwrap();
             request.build().unwrap().timeout().copied()
         };
-        assert_eq!(given("structure"), Some(STRUCTURE_LIMIT));
+        for read in ["structure", "array", "arrays"] {
+            assert_eq!(given(read), Some(LONG_LIMIT), "{read}");
+        }
         assert_eq!(given("resource"), None); // the client's own
         assert_eq!(given("figure"), None);
     }

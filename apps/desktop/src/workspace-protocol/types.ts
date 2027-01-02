@@ -19,6 +19,141 @@ export type ApplyRequest = {
 	records: SequenceInput[];
 };
 
+export type ArrayEntry = {
+	/** As the file names it: empty for the one array of a `.npy`. */
+	name: string;
+	/**
+	 * The kind of its values, in the usual words: `float32`, `bfloat16`, `int64`,
+	 * `uint8`, `bool`, `complex64`, `text`, `record`, `object`, `datetime64`
+	 * and others. A reader treats one that it does not know as it treats `record`.
+	 */
+	dtype: string;
+	/** The length of each axis; empty for one value that stands alone. */
+	shape: number[];
+	/** The number of values. */
+	size: number;
+	/**
+	 * What the values take, unpacked; null for Python objects, which are not looked
+	 * into.
+	 */
+	bytes: number | null;
+};
+
+/** What a `.npy`, `.npz` or `.safetensors` file holds. */
+export type ArrayFile = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that were read. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	format: "npy" | "npz" | "safetensors" | (string & Record<never, never>);
+	/** In the order of the file, the first 10,000. */
+	arrays: ArrayEntry[];
+	/** The arrays of the file that are not listed here. */
+	more: number;
+	/** The text pairs of a Safetensors header; empty otherwise. */
+	metadata: { [key: string]: string };
+};
+
+/** What all the values of one array come to. */
+export type ArraySummary = {
+	/** Values that are not a number. */
+	nan: number;
+	/** Values without end, of either sign. */
+	infinite: number;
+	zero: number;
+	/** The smallest finite value, written as the values are; null where none is. */
+	least: string | null;
+	greatest: string | null;
+	/** Of the finite values; true and false count as 1 and 0. */
+	mean: number | null;
+	/**
+	 * The standard deviation of the finite values, with their number in the
+	 * denominator (not one less).
+	 */
+	spread: number | null;
+	/**
+	 * How many finite values fall into each of 40 equal parts between `least` and
+	 * `greatest`, the last with `greatest` itself; one where they are all equal, and
+	 * none where there is no finite value.
+	 */
+	bins: number[];
+	/**
+	 * Where the first value that is not a number stands, in C order of the array's
+	 * shape, whatever the order in the file: the place on each axis, from 0, and so empty
+	 * for one value that stands alone. Null where there is none.
+	 */
+	first_nan: number[] | null;
+	/** The same of the first value without end. */
+	first_infinite: number[] | null;
+};
+
+/** One array of a file: its entry, its summary and a window of its values. */
+export type ArrayValues = {
+	lineage: string;
+	rev: number;
+	ref: ResourceRef;
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/**
+	 * Sentences for the person: what they must know about the file. Why there is no
+	 * summary, and that texts are cut, are said in fields of their own.
+	 */
+	notes: string[];
+	format: "npy" | "npz" | "safetensors" | (string & Record<never, never>);
+	array: ArrayEntry;
+	/**
+	 * Over all values of the array, whatever the window; null where there can be none,
+	 * and `why_no_summary` says why, and where it is still to be asked for.
+	 */
+	summary: ArraySummary | null;
+	/**
+	 * Whether `summary` is all that there is to have. False where the answer was
+	 * asked not to wait for it (`summary=0`) and it is not made yet: then it is null,
+	 * and asking again without that gives it.
+	 */
+	summarized: boolean;
+	/**
+	 * Why there can be no summary, as a sentence for the person: of text, complex
+	 * numbers, records and an array of more than 250,000,000 values, and where it failed
+	 * for this version of the file. Null where there is a summary or it is still to be
+	 * asked for.
+	 */
+	why_no_summary: string | null;
+	/** The place on each axis before the last two at which the window is taken. */
+	at: number[];
+	/**
+	 * The length of the axis before the last: of the only one, where there is one; 1
+	 * for one value that stands alone.
+	 */
+	rows: number;
+	/** The length of the last axis; 1 where there is none or only one. */
+	columns: number;
+	/** The row of the first of `values`, from 0. */
+	from: number;
+	/** The column of the first value of each, from 0. */
+	left: number;
+	/**
+	 * Rows of values. Each number is the shortest text that reads back as the same
+	 * number of its own kind, or `nan`, `inf`, `-inf`, `true` or `false`. Fewer
+	 * rows than were asked for where the window would have more than 20,000 values. A text
+	 * has at most 2,000 characters, and fewer in a window of more than 1,000 values; asked
+	 * for alone (`limit=1`, and one column or `across=1`), at most 2,000,000.
+	 */
+	values: string[][];
+	/**
+	 * The number of characters (of Unicode, not of UTF-16) that texts of `values` are
+	 * cut at, where at least one of them is cut: after a whole character. Null where all are
+	 * whole.
+	 */
+	texts_cut_at: number | null;
+};
+
 export type Artifact = {
 	id: number;
 	name: string;

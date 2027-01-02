@@ -5,6 +5,8 @@ import {
 	listResources,
 	meantBy,
 	ReadRefusal,
+	readArray,
+	readArrays,
 	readFigure,
 	readPicture,
 	readResource,
@@ -319,6 +321,78 @@ test("lines of a text file are asked as the route takes them, and dropped where 
 		},
 	);
 	expect([caught, during.length]).toEqual(["AbortError", 1]);
+});
+
+test("the arrays of a file and one of them are asked as the routes take them", async () => {
+	const answer = { arrays: [] };
+	const got: unknown[] = [];
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got.push(
+				await readArrays(3, "a"),
+				await readArray(3, { ref: "a" }),
+				await readArray(3, {
+					ref: "a",
+					name: "layer.0",
+					at: [3, 0],
+					from: 400,
+					limit: 1000,
+					left: 7,
+					across: 200,
+				}),
+				await readArray(3, { ref: "a", summary: false }),
+				await readArray(3, { ref: "a", summary: true }),
+			);
+		},
+	);
+	const call = (read: string, query: object) => [
+		"workspace_read",
+		{ read, projectId: 3, query },
+	];
+	expect(calls).toEqual([
+		call("arrays", { ref: "a" }),
+		call("array", { ref: "a" }),
+		call("array", {
+			ref: "a",
+			name: "layer.0",
+			at: "3,0",
+			from: 400,
+			limit: 1000,
+			left: 7,
+			across: 200,
+		}),
+		// values at once is asked for as 0; to wait for the summary is what goes unsaid
+		call("array", { ref: "a", summary: 0 }),
+		call("array", { ref: "a" }),
+	]);
+	expect(got).toEqual(Array(5).fill(answer));
+	for (const read of [
+		(signal: AbortSignal) => readArrays(3, "a", signal),
+		(signal: AbortSignal) => readArray(3, { ref: "a" }, signal),
+	]) {
+		const given = new AbortController();
+		let caught: unknown;
+		const during = await asked(
+			() => {
+				given.abort();
+				return Promise.resolve(answer);
+			},
+			async () => {
+				caught = await read(given.signal).catch(
+					(error) => (error as Error).name,
+				);
+			},
+		);
+		expect([caught, during.length]).toEqual(["AbortError", 1]);
+		const before = await asked(
+			() => Promise.resolve(answer),
+			async () => {
+				await expect(read(given.signal)).rejects.toThrow();
+			},
+		);
+		expect(before).toHaveLength(0);
+	}
 });
 
 // The type checker reads this one: an expected error that does not come fails `tsc`.

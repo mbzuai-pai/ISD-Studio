@@ -42,6 +42,7 @@ from test_workspace_changes_api import (
 from test_workspace_commands_api import body, make, no_hazard
 
 from isd_studio import agent_api, caller, runtime, service_secret, workspace
+from isd_studio.arrays_api import arrays_router
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.figures_api import figures_router
@@ -122,6 +123,7 @@ class Studio:
         app.include_router(changes_router(self.projects, caller.reader))
         app.include_router(reads_router(self.projects, caller.reader))
         app.include_router(structures_router(self.projects, caller.reader))
+        app.include_router(arrays_router(self.projects, caller.reader))
         app.include_router(figures_router(self.projects, caller.reader))
         app.include_router(tables_router(self.projects, caller.reader))
         app.include_router(text_router(self.projects, caller.reader))
@@ -468,6 +470,7 @@ def version_2_routers() -> list[APIRouter]:
         changes_router(nothing, lambda: nothing),
         reads_router(nothing, lambda: nothing),
         structures_router(nothing, lambda: nothing),
+        arrays_router(nothing, lambda: nothing),
         figures_router(nothing, lambda: nothing),
         tables_router(nothing, lambda: nothing),
         text_router(nothing, lambda: nothing),
@@ -513,6 +516,8 @@ CLOSED = frozenset(
         ("POST", "/agent/sessions/{session_id}/configure"),
         ("POST", "/agent/sessions/{session_id}/fork"),
         ("POST", "/agent/sessions/{session_id}/close"),
+        ("GET", "/workspace/projects/{project}/array"),
+        ("GET", "/workspace/projects/{project}/arrays"),
         ("GET", "/workspace/projects/{project}/figure"),
         ("GET", "/workspace/projects/{project}/picture"),
         ("GET", "/workspace/projects/{project}/structure"),
