@@ -801,10 +801,9 @@ class _Scan:
 
     def _brackets(self, end: int) -> _Under | None:
         """The brackets at the end of the record that is read, which ends at ``end``."""
-        # Without a pair, only lines of dots can be meant, which end in a dot, in the sign
-        # between two strands or in the energy behind them. So most records need not be
-        # looked at again.
-        if not (self.brackets or self.fours) and self.last not in b".&0123456789l":
+        # Without a pair, only lines of dots can be meant, which end in a dot or in the
+        # energy behind it. So most records need not be looked at again.
+        if not (self.brackets or self.fours) and self.last not in b".0123456789l":
             return None
         # The topmost are kept, where the first structure is; each has the sums of all
         # behind it.
@@ -908,8 +907,7 @@ class _Scan:
             if under.fits:
                 folded_ = _FOLDED
             line = under.line
-            # and nothing else: no energy behind them, and no strands
-            dots = line.dots and line.gaps == line.letters
+            dots = line.dots and line.signs == line.letters  # and no energy behind them
             if under.several:
                 tally = self.several_dots if dots else self.several
                 tally.add(nth, self.nth_name)

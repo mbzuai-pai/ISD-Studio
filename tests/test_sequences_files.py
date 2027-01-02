@@ -94,8 +94,8 @@ def brackets_of(lines: list[tuple[bytes, bytes]]) -> tuple[int, str] | None:
     """From which line on the lines are brackets, and how they fit."""
     text = b"".join(letters for letters, _ in lines)
     paired = set(text) & set((BRACKETS + "+").encode())
-    # without a pair a structure ends in a dot, between two strands or in an energy
-    if not paired and not text.endswith(tuple(b"%c" % c for c in b".&0123456789l")):
+    # without a pair a structure ends in a dot or in an energy
+    if not paired and not text.endswith(tuple(b"%c" % c for c in b".0123456789l")):
         return None
     kinds = [
         # an energy says that a line of dots is a structure, whatever the letters
@@ -215,9 +215,9 @@ def slow_read(data: bytes) -> list[Record]:
         if record.fits in ("one", "several"):
             under = b"".join(signs for _, signs in record.lines[end:])
             record.structure = under[: len(record.letters)]
-        under = b"".join(letters for letters, _ in record.lines[end:])
-        if under and set(under) == {ord(".")}:
-            dots[nth] = under
+        behind = [letters for letters, _ in record.lines[end:]]
+        if behind and all(set(b".") <= set(one) <= set(b".&") for one in behind):
+            dots[nth] = b"".join(behind)
     # dots at the end are gaps where the records are of one length with them only
     lengths = [len(record.letters) for record in records]
     whole = [n + len(dots.get(nth, b"")) for nth, n in enumerate(lengths)]
@@ -1206,7 +1206,6 @@ def test_the_two_strands_of_rnacofold() -> None:
     [
         (b"GGGAAA&CCCAAA", b"......&......"),
         (b"GGG&AAA&CCC", b"...&...&..."),
-        (b"GGG&", b"...&"),
     ],
 )
 def test_strands_with_nothing_paired(
@@ -1228,13 +1227,12 @@ def test_strands_with_nothing_paired_under_gaps() -> None:
     assert found == [("GG-AAA&CCC......&...", None)]
 
 
-def test_strands_are_no_gaps_of_an_alignment() -> None:
-    """Dots that end a record are gaps where all records are of one length with them. No
-    gap has an ``&``."""
-    _, found = seen(b">a\nGGAACC\n>b\nGGA\n...\n")
-    assert found == [("GGAACC", None), ("GGA...", None)]
-    _, found = seen(b">a\nGGAACC\n>b\nG&A\n.&.\n")
-    assert found == [("GGAACC", None), ("G&A", ".&.")]
+def test_two_strands_in_an_alignment() -> None:
+    """Dots that end a record are gaps where all records are of one length with them, also
+    across the two strands."""
+    index, found = seen(b">a\nGGGG\n&CCC\n....\n>b\nGGGG\n&...\n....\n")
+    assert found == [("GGGG&CCC....", None), ("GGGG&.......", None)]
+    assert (index.aligned, index.notes) == (True, [])
 
 
 def test_a_line_that_ends_between_two_strands_is_letters() -> None:
