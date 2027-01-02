@@ -1,9 +1,9 @@
 //! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`,
-//! `tables_api.py`, `text_api.py`, `arrays_api.py`, `sequences_api.py`), which the window
-//! names from the list
-//! here: it gives the project's number and the query's values, and the path is made in the
-//! shell. Nothing is written or asked twice. An answer is handed on as the service wrote it,
-//! and a refusal reaches the window as data, as the agent's does.
+//! `tables_api.py`, `text_api.py`, `arrays_api.py`, `sequences_api.py`, `files_api.py`),
+//! which the window names from the list here: it gives the project's number and the query's
+//! values, and the path is made in the shell. Nothing is written or asked twice. An answer is
+//! handed on as the service wrote it, and a refusal reaches the window as data, as the
+//! agent's does.
 
 use crate::agent::{failure, percent_encoded};
 use crate::prediction::{refused, request};
@@ -13,7 +13,7 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the end of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 12] = [
+const READS: [(&str, &[&str]); 13] = [
     (
         "array",
         &[
@@ -22,6 +22,7 @@ const READS: [(&str, &[&str]); 12] = [
     ),
     ("arrays", &["ref"]),
     ("figure", &["ref"]),
+    ("files", &["folder", "after", "limit", "find"]),
     ("picture", &["ref", "path"]),
     ("resolve", &["q", "complete", "near"]),
     ("resource", &["ref"]),
@@ -245,6 +246,17 @@ mod tests {
                 "array?ref=x&name=layer.0%2Fq%20%26&at=3%2C0&from=400&limit=1280&left=40&across=5120&down=10&along=40&summary=0",
             ),
             ("figure", json!({"ref": "x"}), "figure?ref=x"),
+            ("files", json!({}), "files"),
+            (
+                "files",
+                json!({"limit": 1000, "after": "AGE", "folder": "data/a b&c"}),
+                "files?folder=data%2Fa%20b%26c&after=AGE&limit=1000",
+            ),
+            (
+                "files",
+                json!({"find": "fold change", "limit": 20}),
+                "files?limit=20&find=fold%20change",
+            ),
             (
                 "picture",
                 json!({"path": "a b/Loss #1?.png", "ref": "x"}),
@@ -349,6 +361,8 @@ mod tests {
             assert!(asked("resource", query.clone()).is_err(), "{query}");
         }
         assert!(asked("figure", json!({"ref": "x", "of": "y"})).is_err()); // a structure's
+        assert!(asked("files", json!({"ref": "x"})).is_err()); // a folder is no reference
+        assert!(asked("files", json!({"limit": "x", "folder": 1.5})).is_err());
         assert!(asked("arrays", json!({"ref": "x", "name": "y"})).is_err()); // one array's
         for query in [
             json!({"ref": "x", "from": -1}),

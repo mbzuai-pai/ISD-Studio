@@ -1253,6 +1253,208 @@
       "title": "Figure",
       "type": "object"
     },
+    "FileList": {
+      "description": "One folder.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "description": "The answer is no older than this revision.",
+          "type": "integer"
+        },
+        "folder": {
+          "description": "As it was asked for; empty for the top.",
+          "type": "string"
+        },
+        "total": {
+          "description": "Entries of the folder, those of other pages too.",
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "Entries that are not listed, here or on another page: what the watcher does not\nlook at, such as ``.git``.",
+          "type": "integer"
+        },
+        "items": {
+          "description": "Folders first, then by name.",
+          "items": {
+            "$ref": "#/$defs/ListedFile"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Send as ``after`` for the next page; null at the end."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "folder",
+        "total",
+        "left_out",
+        "items",
+        "next"
+      ],
+      "title": "FileList",
+      "type": "object"
+    },
+    "FileMatches": {
+      "description": "The files of the whole folder whose path has every word that was looked for.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "total": {
+          "description": "Files that were found, of which ``items`` are the best.",
+          "type": "integer"
+        },
+        "whole": {
+          "description": "False where not all of the folder was looked through, for its size or for a folder\nin it that could not be read.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "Best first.",
+          "items": {
+            "$ref": "#/$defs/FoundFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "total",
+        "whole",
+        "items"
+      ],
+      "title": "FileMatches",
+      "type": "object"
+    },
+    "FoundFile": {
+      "properties": {
+        "name": {
+          "description": "As the disk has it. Bytes that are no text show as U+FFFD; ``ref`` is then null.",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "``isd://<project>/file/<path>``, unpinned, with the name to show. Null where no\nreference can hold the name: bytes that are no text, a backslash, or a drive letter at\nthe start of the path."
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "folder",
+                "file",
+                "link",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bytes of a file; null for what is no file."
+        },
+        "changed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a file was last written, as ``…+00:00``; null for what is no file, and where\nthe disk says a time that no date holds."
+        },
+        "viewer": {
+          "anyOf": [
+            {
+              "enum": [
+                "table",
+                "text",
+                "document",
+                "figure",
+                "arrays",
+                "structure",
+                "sequences"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which viewer opens a file, by the suffix of its name; null where none does. A\nviewer that a newer Studio added is any string: the window shows the file's details."
+        },
+        "hidden": {
+          "description": "The name begins with a dot.",
+          "type": "boolean"
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The artifact that is registered at this path, pinned at its latest, with its\nlabel; the newest where several are."
+        },
+        "folder": {
+          "description": "The folder that it is in, from the top, with ``/``; empty at the top.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ref",
+        "kind",
+        "size",
+        "changed_at",
+        "viewer",
+        "hidden",
+        "artifact",
+        "folder"
+      ],
+      "title": "FoundFile",
+      "type": "object"
+    },
     "InspectInput": {
       "additionalProperties": false,
       "properties": {
@@ -1626,6 +1828,17 @@
             "external"
           ],
           "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As ``ArtifactInfo.path``: in the project folder, or absolute for an external file,\nwhich an agent session is not given. A file of the project is what a ``file/…``\nreference of this path names."
         }
       },
       "required": [
@@ -1635,7 +1848,8 @@
         "name",
         "artifact_kind",
         "experiment",
-        "storage"
+        "storage",
+        "path"
       ],
       "title": "ListedArtifact",
       "type": "object"
@@ -1688,6 +1902,114 @@
         "dataset"
       ],
       "title": "ListedExperiment",
+      "type": "object"
+    },
+    "ListedFile": {
+      "description": "One entry of a folder.",
+      "properties": {
+        "name": {
+          "description": "As the disk has it. Bytes that are no text show as U+FFFD; ``ref`` is then null.",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "``isd://<project>/file/<path>``, unpinned, with the name to show. Null where no\nreference can hold the name: bytes that are no text, a backslash, or a drive letter at\nthe start of the path."
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "folder",
+                "file",
+                "link",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bytes of a file; null for what is no file."
+        },
+        "changed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a file was last written, as ``…+00:00``; null for what is no file, and where\nthe disk says a time that no date holds."
+        },
+        "viewer": {
+          "anyOf": [
+            {
+              "enum": [
+                "table",
+                "text",
+                "document",
+                "figure",
+                "arrays",
+                "structure",
+                "sequences"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which viewer opens a file, by the suffix of its name; null where none does. A\nviewer that a newer Studio added is any string: the window shows the file's details."
+        },
+        "hidden": {
+          "description": "The name begins with a dot.",
+          "type": "boolean"
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The artifact that is registered at this path, pinned at its latest, with its\nlabel; the newest where several are."
+        }
+      },
+      "required": [
+        "name",
+        "ref",
+        "kind",
+        "size",
+        "changed_at",
+        "viewer",
+        "hidden",
+        "artifact"
+      ],
+      "title": "ListedFile",
       "type": "object"
     },
     "ListedJob": {

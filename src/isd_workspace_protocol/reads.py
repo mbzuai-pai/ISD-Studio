@@ -280,6 +280,10 @@ class ListedArtifact(ProtocolModel):
     artifact_kind: str
     experiment: ResourceRef
     storage: Literal["project", "external"]
+    path: str | None
+    """As ``ArtifactInfo.path``: in the project folder, or absolute for an external file,
+    which an agent session is not given. A file of the project is what a ``file/…``
+    reference of this path names."""
 
 
 class ListedSelection(ProtocolModel):

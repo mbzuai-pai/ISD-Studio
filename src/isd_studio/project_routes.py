@@ -26,6 +26,7 @@ from isd_studio.arrays_api import arrays_router
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
 from isd_studio.figures_api import figures_router
+from isd_studio.files_api import files_router
 from isd_studio.job_commands import ProjectJobs
 from isd_studio.job_reads import JobReads
 from isd_studio.policy.state import VIEW, SettingsStore
@@ -95,6 +96,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         app.include_router(figures_router(projects, caller.reader))
         app.include_router(tables_router(projects, caller.reader))
         app.include_router(text_router(projects, caller.reader))
+        app.include_router(files_router(projects, caller.reader))
         app.include_router(caller.session_router())
         app.state.sessions, app.state.permissions = sessions, settings
         app.state.sessions_changed = upkeep.look

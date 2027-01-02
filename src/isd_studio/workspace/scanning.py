@@ -11,7 +11,7 @@ by another process (:mod:`~isd_studio.workspace.reader`).
 
 **What is not looked at.** A folder named ``.isd``, ``.git``, ``node_modules`` or
 ``__pycache__``; a folder below the top that is a project's ``.isd`` under another name or a
-Python virtual environment (:func:`_apart` says how they are told); ``.DS_Store``; the files
+Python virtual environment (:func:`is_apart` says how they are told); ``.DS_Store``; the files
 of a project's database, wherever they lie, since recording their change would change them;
 the temporary files of editors and of Studio (:data:`TEMPORARY`); the folders the caller
 keeps out; and what the top ``.gitignore`` says. Of gitignore's
@@ -34,7 +34,7 @@ import stat
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import groupby
@@ -62,9 +62,14 @@ __all__ = [
     "Stamp",
     "Stopped",
     "Tracker",
+    "Walk",
     "back_again",
+    "database_files",
+    "is_apart",
+    "may_be_apart",
     "parse_rules",
     "pause_after",
+    "rules_of",
     "scan",
     "within",
 ]
@@ -274,14 +279,14 @@ def scan(
     mounts: dict[str, tuple[int, int]] = {}
     apart: set[str] = set()
     pending = [("", there[0][0])]  # each folder, and the disk it is on
-    with closing(_Walk(root)) as walk:
+    with closing(Walk(root)) as walk:
         while pending:
             if stop():
                 raise Stopped
             folder, device = pending.pop()
             try:
                 entries, status_of = walk.listing(folder)
-                if folder and _apart(entries):
+                if folder and is_apart(entries):
                     apart.add(folder)
                     continue
                 for entry in entries:
@@ -312,9 +317,7 @@ def scan(
                                 # A database by another name would change with every
                                 # revision that says it changed, without an end.
                                 if databases is None:
-                                    databases = _files_of(
-                                        (root / ISD_FOLDER, *keep_out)
-                                    )
+                                    databases = database_files(root, keep_out)
                                 if _identity(status) in databases:
                                     left_out.add(path)
                                     continue
@@ -342,7 +345,15 @@ def scan(
     )
 
 
-def _apart(entries: Sequence[os.DirEntry[str]]) -> bool:
+def may_be_apart(has: Callable[[str], bool]) -> bool:
+    """Whether :func:`is_apart` could say so of a folder, from asking only whether ``has`` the
+    few names that it goes by: for one that is not listed, which may hold very many."""
+    return all(map(has, _STUDIO_PUTS)) or (
+        has("pyvenv.cfg") and any(map(has, _PROGRAMS))
+    )
+
+
+def is_apart(entries: Sequence[os.DirEntry[str]]) -> bool:
     """Whether a folder with these entries is not looked into: an ``.isd/`` that was moved
     or copied, or a virtual environment of Python. One file of either is not enough, since
     anyone may copy one into a folder that they work in. It is asked at each look, so that
@@ -361,7 +372,7 @@ def back_again(root: Path, paths: Iterable[str]) -> set[str]:
     names. No link is followed."""
     names: dict[str, set[str]] = {}
     back = set()
-    with closing(_Walk(root)) as walk:
+    with closing(Walk(root)) as walk:
         for path in sorted(paths):
             folder, _, name = path.rpartition("/")
             if folder not in names:
@@ -656,14 +667,21 @@ def _still_there(root: Path, folders: Mapping[str, tuple[int, int]]) -> bool:
         return False
 
 
-def _files_of(folders: Sequence[Path]) -> set[tuple[int, int]]:
-    """The identities of the files that lie directly in ``folders``."""
+def database_files(root: Path, keep_out: Sequence[Path]) -> set[tuple[int, int]]:
+    """The identities of the files that lie directly in the project's ``.isd/`` and in the
+    folders kept out: a database by another name is none of the project's files."""
     found = set()
-    for folder in folders:
+    for folder in (root / ISD_FOLDER, *keep_out):
         with suppress(OSError), os.scandir(folder) as entries:
             for entry in entries:
                 found.add(_identity(os.lstat(entry.path)))
     return found
+
+
+def rules_of(root: Path, before: Ignored, read: Read) -> Ignored:
+    """What :func:`scan` would leave out for the top ``.gitignore`` as it is now."""
+    rules, seen, known = _ignore_file(root, before, read)
+    return Ignored(rules, seen=seen, known=known)
 
 
 def _ignore_file(
@@ -706,28 +724,55 @@ def _ignore_file(
     return rules, seen, True
 
 
-class _Walk:
+class Walk:
     """The folders of one look. Each is opened from the one above it, so that no link is
-    followed and none is walked to from the root again."""
+    followed and none is walked to from the root again.
 
-    def __init__(self, root: Path) -> None:
+    Windows goes by path. ``strict`` there looks at every folder above for a link, before
+    and after each listing, and not at the listed one alone, before it: a look that is
+    made again and again is spared that."""
+
+    def __init__(self, root: Path, *, strict: bool = False) -> None:
         self._root = root
+        self._strict = strict
         self._names: list[str] = []  # down to the folder that was last asked for
         self._open: dict[int, int] = {}  # depth to descriptor
 
     def listing(self, folder: str) -> tuple[list[os.DirEntry[str]], _Status]:
         """The entries of ``folder``, and what ``lstat`` says of a name in it. Both hold
         until the next one is asked for."""
+        with self.entries(folder) as (found, status_of):
+            return list(found), status_of
+
+    @contextmanager
+    def entries(
+        self, folder: str
+    ) -> Iterator[tuple[Iterator[os.DirEntry[str]], _Status]]:
+        """:meth:`listing` one entry at a time, for who need not have them all. ``.`` is
+        the folder itself."""
         if not _WALKS:  # Windows: what is above was looked at when it was listed
             here = self._root / folder
-            if folder and is_link_or_junction(os.lstat(here)):
-                raise OSError(errno.ELOOP, "A link is not followed", str(here))
+            self._no_link(folder)
             with os.scandir(here) as entries:
-                return list(entries), lambda name: os.lstat(here / name)
+                yield entries, lambda name: os.lstat(here / name)
+            if self._strict:
+                self._no_link(folder)  # swapped for a link while it was listed
+            return
         descriptor = self._reach(folder.split("/") if folder else [])
         with os.scandir(descriptor) as entries:
-            found = list(entries)
-        return found, partial(os.stat, dir_fd=descriptor, follow_symlinks=False)
+            yield entries, partial(os.stat, dir_fd=descriptor, follow_symlinks=False)
+
+    def top(self) -> os.stat_result | None:
+        """What the folder is that every other is opened from; None on Windows, where
+        none is."""
+        return os.fstat(self._reach([])) if _WALKS else None
+
+    def _no_link(self, folder: str) -> None:
+        names = folder.split("/") if folder else []
+        for depth in range(1 if self._strict else len(names), len(names) + 1):
+            here = self._root.joinpath(*names[:depth])
+            if names and is_link_or_junction(os.lstat(here)):
+                raise OSError(errno.ELOOP, "A link is not followed", str(here))
 
     def close(self) -> None:
         for descriptor in self._open.values():

@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
 	completeMention,
+	findFiles,
 	findInSequences,
 	type ListQuery,
+	listFiles,
 	listResources,
 	meantBy,
 	ReadRefusal,
@@ -60,6 +62,10 @@ test("each function asks the shell for its own read and gives the answer", async
 				await readResource(3, "a"),
 				await listResources(3, { kind: "record", dataset: 4, after: 100 }),
 				await resolveReference(3, "@x"),
+				await listFiles(3),
+				await listFiles(3, { folder: "a/b", after: "n", limit: 5 }),
+				await findFiles(3, "fold change"),
+				await findFiles(3, "x", 20),
 			);
 		},
 	);
@@ -74,8 +80,12 @@ test("each function asks the shell for its own read and gives the answer", async
 		call("resource", { ref: "a" }),
 		call("resources", { kind: "record", dataset: 4, after: 100 }),
 		call("resolve", { q: "@x" }),
+		call("files", {}),
+		call("files", { folder: "a/b", after: "n", limit: 5 }),
+		call("files", { find: "fold change" }),
+		call("files", { find: "x", limit: 20 }),
 	]);
-	expect(got).toEqual(Array(6).fill(answer));
+	expect(got).toEqual(Array(10).fill(answer));
 });
 
 test("a mention that is typed is asked with its @ and how many to list", async () => {
