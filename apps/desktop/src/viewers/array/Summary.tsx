@@ -13,6 +13,7 @@ import {
 	kindsOf,
 	meanText,
 	number,
+	partText,
 } from "./array";
 
 const HIGH = 36;
@@ -94,12 +95,7 @@ export function Summary({
 	const most = useMemo(() => Math.max(1, ...bins), [bins]);
 	const [from, to] = [Number(least), Number(greatest)];
 	const edge = (n: number) => from + ((to - from) * n) / bins.length;
-	const share = (n: number) => {
-		const part = (100 * n) / size;
-		// "100 %" would say that there is no other.
-		if (n < size && part > 99) return "> 99 %";
-		return part >= 1 ? `${Math.round(part)} %` : undefined;
-	};
+	const share = (n: number) => partText(n, size);
 	/** As exact as a bar is wide. */
 	const near = (n: number) => {
 		const digits = Math.ceil(-Math.log10((to - from) / bins.length));
@@ -131,10 +127,7 @@ export function Summary({
 	if (!sample && isOne && least !== null && nan + infinite === 0)
 		return (
 			<p className="px-3 pt-1 pb-3 text-sm tabular-nums">
-				All{" "}
-				{Number.isInteger(from)
-					? endText(least)
-					: least.replace(/\B(?=(?:\d{3})+\.)/g, ",")}
+				All {endText(least, 0)}
 			</p>
 		);
 	const kinds = sample ? undefined : kindsOf(dtype, summary);

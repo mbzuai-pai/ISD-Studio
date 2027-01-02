@@ -309,6 +309,12 @@ const FILES = {
 			shape: [20, 30],
 			value: () => 12345.678,
 		},
+		{
+			name: "nearly",
+			dtype: "float64",
+			shape: [20, 30],
+			value: (n) => (n === 77 ? Number.NaN : 12345.678),
+		},
 		// Every other one is missing, and the others are 10 and 20 by turns.
 		{
 			name: "gaps",

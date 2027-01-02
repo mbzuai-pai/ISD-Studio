@@ -717,7 +717,11 @@ export function Values({
 		zoom,
 		middle: [0, 0],
 	});
-	const middle = [(top + height / 2) / high, (left + width / 2) / wide];
+	/** Of what is in sight: a picture does not fill the pane on every side. */
+	const middle = [
+		(top + Math.min(height, lay.rows * high - top) / 2) / high,
+		(left + Math.min(width, long - left) / 2) / wide,
+	];
 	/** The same value, where all of them lie in another way now. */
 	const moved = ({ row, column }: Place) =>
 		was.current.lay === lay || !lay.isWrapped
@@ -796,8 +800,10 @@ export function Values({
 				: first,
 		}));
 	});
+	// The size of a value in a picture goes by one side of the pane alone: its place by both.
+	const sides = isPicture && !isLine ? [width, height] : [0, 0];
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever they have
-	useLayoutEffect(() => widens(), [wide, high]);
+	useLayoutEffect(() => widens(), [wide, high, ...sides]);
 	useLayoutEffect(() => {
 		if (isBegun.current !== isPicture) changes();
 		isBegun.current = isPicture;

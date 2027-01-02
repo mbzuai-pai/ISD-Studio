@@ -8,6 +8,7 @@ import {
 	layOf,
 	meanIn,
 	meanText,
+	partText,
 	shownOf,
 	ticksOf,
 } from "../src/viewers/array/array";
@@ -81,6 +82,24 @@ test.describe("no number is shown for another", () => {
 		expect(
 			ticksOf(1013.249985, 1013.250015, 3).map(({ text }) => text),
 		).toEqual(["1,013.24999", "1,013.25000", "1,013.25001"]);
+	});
+	test("the mean of values that lie near to each other is as exact as that", () => {
+		expect(meanIn(1013.250012, "1013.24998", "1013.25005")).toBe(
+			"1,013.250012",
+		);
+		expect(meanIn(0.43219, "0.1", "0.9")).toBe("0.4322");
+	});
+	test("where all are the same that one is written as it is", () => {
+		expect(
+			["12345.678", "-1234567.25", "0.1", "48123456.0", "1e-05"].map((one) =>
+				endText(one, 0),
+			),
+		).toEqual(["12,345.678", "-1,234,567.25", "0.1", "48,123,456", "1e-05"]);
+	});
+	test("nearly all of them are not all", () => {
+		expect(
+			[1, 99_999, 100_000, 51_400].map((n) => partText(n, 100_000)),
+		).toEqual([undefined, "> 99 %", "100 %", "51 %"]);
 	});
 	test("a few that are true are not none, and nearly all are not all", () => {
 		expect(
@@ -425,13 +444,16 @@ test("the key has the colours that the values have, also where one stands far ou
 		);
 	expect(Math.min(...colours)).toBeLessThan(-10);
 	expect(Math.max(...colours)).toBeGreaterThan(50);
-	// The bar has all of them in it, and is not as the greatest one is.
-	const [bar, last] = await key.evaluateAll((all) =>
-		[all[0].previousElementSibling, all[39]].map(
-			(one) => one && getComputedStyle(one).backgroundColor,
+	// Those between the two ends are there too, and from the one to the other they never turn back.
+	expect(new Set(colours).size).toBeGreaterThan(5);
+	expect(colours).toEqual([...colours].sort((a, b) => a - b));
+	// The bar has all of them in it: it has the colour of none, not of its middle either.
+	const bars = await key.evaluateAll((all) =>
+		all.map(({ previousElementSibling: bar }) =>
+			bar instanceof HTMLElement ? bar.style.backgroundColor : "no bar",
 		),
 	);
-	expect(bar).not.toBe(last);
+	expect(new Set(bars)).toEqual(new Set([""]));
 });
 
 test("an array with no planes has no values, and the keys for planes are not taken where there are none", async ({
@@ -485,6 +507,103 @@ test("what somebody has made larger is there again when the pane is as high as b
 	expect(Math.max(...(await numbersOf(page, "rowheader")))).toBeGreaterThan(55);
 });
 
+/** How far the middle of what was framed is from the middle of the pane. */
+const offMiddle = async (page: Page) => {
+	const frame = await page.locator("[data-slot=array-frame]").boundingBox();
+	const pane = await page.locator("[data-slot=array-picture]").boundingBox();
+	if (!frame || !pane) throw new Error("no frame");
+	return {
+		x: frame.x + frame.width / 2 - (pane.x + pane.width / 2),
+		y: frame.y + frame.height / 2 - (pane.y + pane.height / 2),
+	};
+};
+for (const [what, sizes] of [
+	[
+		"low, and made narrower at once",
+		[
+			[1300, 420],
+			[600, 420],
+			[1300, 420],
+		],
+	],
+	[
+		"made narrower in steps",
+		[
+			[1300, 820],
+			[1150, 820],
+			[1000, 820],
+			[850, 820],
+			[750, 820],
+			[650, 820],
+			[550, 820],
+			[1300, 820],
+		],
+	],
+	[
+		"narrow, and made lower in steps",
+		[
+			[700, 860],
+			[700, 800],
+			[700, 720],
+			[700, 640],
+			[700, 540],
+			[700, 480],
+			[700, 860],
+		],
+	],
+] as const)
+	test(`what was in the middle of a picture stays there when the pane is ${what}`, async ({
+		page,
+	}) => {
+		const [[width, height], ...others] = sizes;
+		await page.setViewportSize({ width, height });
+		await page.goto("/?array=pairs");
+		await expect(page.locator("[data-slot=array-picture]")).toBeVisible();
+		await page.getByLabel("Go to a place").fill("30:36, 30:36");
+		await page.keyboard.press("Enter");
+		await expect(page.locator("[data-slot=array-frame]")).toBeVisible();
+		await page.waitForTimeout(300);
+		const before = await offMiddle(page);
+		for (const [width, height] of others) {
+			await page.setViewportSize({ width, height });
+			await page.waitForTimeout(150);
+			const after = await offMiddle(page);
+			for (const side of ["x", "y"] as const)
+				expect(
+					Math.abs(after[side] - before[side]),
+					`${side} at ${width} by ${height}`,
+					// A bar for the columns comes and goes under it.
+				).toBeLessThan(8);
+		}
+	});
+
+for (const [role, before, after] of [
+	["columnheader", [1300, 520], [500, 520]],
+	["rowheader", [560, 1200], [560, 600]],
+] as const)
+	test(`a picture that fills its pane on one side alone keeps its own middle on the other (${role})`, async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: before[0], height: before[1] });
+		await page.goto("/?array=pairs");
+		await expect(page.locator("[data-slot=array-picture]")).toBeVisible();
+		await grid(page).focus();
+		await page.keyboard.press("=");
+		await page.keyboard.press("=");
+		const ends = async () => {
+			const all = await numbersOf(page, role);
+			return [Math.min(...all), 63 - Math.max(...all)];
+		};
+		// All of them are in sight on this side, and there is room beside them.
+		await expect.poll(ends).toEqual([0, 3]);
+		await page.setViewportSize({ width: after[0], height: after[1] });
+		await expect.poll(async () => (await ends())[0]).toBeGreaterThan(0);
+		await page.waitForTimeout(200);
+		const [first, last] = await ends();
+		// A number stands at every fifth of them.
+		expect(Math.abs(first - last)).toBeLessThan(6);
+	});
+
 test("the ends, the one under the pointer and the one that all are have the digits that tell them apart", async ({
 	page,
 }) => {
@@ -493,8 +612,18 @@ test("the ends, the one under the pointer and the one that all are have the digi
 	const near = /^1,013\.2[45]\d{3,}$/;
 	const ends = summary(page).getByRole("button");
 	await expect(ends).toHaveText([near, near]);
+	// And those of a bar under the pointer.
+	await summary(page).getByRole("img").locator("> i").nth(20).hover();
+	await expect(summary(page)).toContainText(
+		/1,013\.2[45]\d{3,} to 1,013\.2[45]\d{3,}/,
+	);
 	const line = await page.locator("[data-slot=array-line]").boundingBox();
 	if (!line) throw new Error("no line");
+	// Several of them share a pixel, and the ends of these are as near to each other.
+	await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2);
+	await expect(page.locator("[data-slot=array-pointed]")).toContainText(
+		/mean 1,?013\.2[45]\d{3,}.*1,013\.2[45]\d{3,} to 1,013\.2[45]\d{3,}$/,
+	);
 	// Few enough in sight that each is told by itself.
 	await page.getByLabel("Go to a place").fill("100-140");
 	await page.keyboard.press("Enter");
@@ -504,4 +633,8 @@ test("the ends, the one under the pointer and the one that all are have the digi
 	).toHaveText(near);
 	await opens(page, "real", "same");
 	await expect(page.getByText("All 12,345.678", { exact: true })).toBeVisible();
+	// It is the same number where one is missing.
+	await opens(page, "real", "nearly");
+	await expect(summary(page)).toContainText("12,345.678");
+	await expect(summary(page)).toContainText("1 nan");
 });

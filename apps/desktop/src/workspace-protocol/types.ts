@@ -379,6 +379,74 @@ export type Figure = {
 	data: string;
 };
 
+/** One folder. */
+export type FileList = {
+	lineage: string;
+	/** The answer is no older than this revision. */
+	rev: number;
+	/** As it was asked for; empty for the top. */
+	folder: string;
+	/** Entries of the folder, those of other pages too. */
+	total: number;
+	/**
+	 * Entries that are not listed, here or on another page: what the watcher does not
+	 * look at, such as `.git`.
+	 */
+	left_out: number;
+	/** Folders first, then by name. */
+	items: ListedFile[];
+	/** Send as `after` for the next page; null at the end. */
+	next: string | null;
+};
+
+/** The files of the whole folder whose path has every word that was looked for. */
+export type FileMatches = {
+	lineage: string;
+	rev: number;
+	/** Files that were found, of which `items` are the best. */
+	total: number;
+	/**
+	 * False where not all of the folder was looked through, for its size or for a folder
+	 * in it that could not be read.
+	 */
+	whole: boolean;
+	/** Best first. */
+	items: FoundFile[];
+};
+
+export type FoundFile = {
+	/** As the disk has it. Bytes that are no text show as U+FFFD; `ref` is then null. */
+	name: string;
+	/**
+	 * `isd://<project>/file/<path>`, unpinned, with the name to show. Null where no
+	 * reference can hold the name: bytes that are no text, a backslash, or a drive letter at
+	 * the start of the path.
+	 */
+	ref: ResourceRef | null;
+	kind: "folder" | "file" | "link" | "other" | (string & Record<never, never>);
+	/** Bytes of a file; null for what is no file. */
+	size: number | null;
+	/**
+	 * When a file was last written, as `…+00:00`; null for what is no file, and where
+	 * the disk says a time that no date holds.
+	 */
+	changed_at: string | null;
+	/**
+	 * Which viewer opens a file, by the suffix of its name; null where none does. A
+	 * viewer that a newer Studio added is any string: the window shows the file's details.
+	 */
+	viewer: "table" | "text" | "document" | "figure" | "arrays" | "structure" | "sequences" | (string & Record<never, never>) | null;
+	/** The name begins with a dot. */
+	hidden: boolean;
+	/**
+	 * The artifact that is registered at this path, pinned at its latest, with its
+	 * label; the newest where several are.
+	 */
+	artifact: ResourceRef | null;
+	/** The folder that it is in, from the top, with `/`; empty at the top. */
+	folder: string;
+};
+
 export type InspectInput = {
 	sae: string;
 	feature: number;
@@ -463,6 +531,12 @@ export type ListedArtifact = {
 	artifact_kind: string;
 	experiment: ResourceRef;
 	storage: "project" | "external";
+	/**
+	 * As `ArtifactInfo.path`: in the project folder, or absolute for an external file,
+	 * which an agent session is not given. A file of the project is what a `file/…`
+	 * reference of this path names.
+	 */
+	path: string | null;
 };
 
 export type ListedDataset = {
@@ -477,6 +551,38 @@ export type ListedExperiment = {
 	ref: ResourceRef;
 	name: string;
 	dataset: ResourceRef;
+};
+
+/** One entry of a folder. */
+export type ListedFile = {
+	/** As the disk has it. Bytes that are no text show as U+FFFD; `ref` is then null. */
+	name: string;
+	/**
+	 * `isd://<project>/file/<path>`, unpinned, with the name to show. Null where no
+	 * reference can hold the name: bytes that are no text, a backslash, or a drive letter at
+	 * the start of the path.
+	 */
+	ref: ResourceRef | null;
+	kind: "folder" | "file" | "link" | "other" | (string & Record<never, never>);
+	/** Bytes of a file; null for what is no file. */
+	size: number | null;
+	/**
+	 * When a file was last written, as `…+00:00`; null for what is no file, and where
+	 * the disk says a time that no date holds.
+	 */
+	changed_at: string | null;
+	/**
+	 * Which viewer opens a file, by the suffix of its name; null where none does. A
+	 * viewer that a newer Studio added is any string: the window shows the file's details.
+	 */
+	viewer: "table" | "text" | "document" | "figure" | "arrays" | "structure" | "sequences" | (string & Record<never, never>) | null;
+	/** The name begins with a dot. */
+	hidden: boolean;
+	/**
+	 * The artifact that is registered at this path, pinned at its latest, with its
+	 * label; the newest where several are.
+	 */
+	artifact: ResourceRef | null;
 };
 
 /** A job without its parameters and result, which `resource` gives. */

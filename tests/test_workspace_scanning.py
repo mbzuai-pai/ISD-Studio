@@ -759,7 +759,7 @@ def test_a_folder_that_was_not_reached_is_not_taken_for_the_one_before(
     root: Path,
 ) -> None:
     make(root, "a/x/one", "a/z/two", "b/z/three")
-    with closing(scanning._Walk(root)) as walk:
+    with closing(scanning.Walk(root)) as walk:
         walk.listing("a/x")
         with pytest.raises(FileNotFoundError):
             walk.listing("b/gone")  # it went away as the walk got to it

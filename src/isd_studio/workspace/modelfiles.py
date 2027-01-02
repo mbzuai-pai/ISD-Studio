@@ -50,6 +50,7 @@ __all__ = [
     "MAX_MODELS",
     "MAX_RESIDUES",
     "MAX_VALUES",
+    "SUFFIXES",
     "Atom",
     "Chain",
     "Model",
@@ -74,6 +75,7 @@ MAX_RESIDUES: Final = 100_000
 MAX_CHAINS: Final = 2_000
 MAX_MODELS: Final = 10_000
 """Models in one file. NMR ensembles have some hundreds."""
+SUFFIXES: Final = (".pdb", ".ent", ".cif", ".mmcif")
 _MAX_CHAIN_ID: Final = 64
 _MAX_NAME: Final = 16
 _MAX_COLUMNS: Final = 200

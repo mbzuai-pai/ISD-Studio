@@ -315,6 +315,12 @@ export function shareText(share: number) {
 	if (share < 1 && share > 0.999) return "> 99.9 %";
 	return `${Number((100 * share).toFixed(1))} %`;
 }
+/** "82 %": so many of all of them, where that is not hardly any. "100 %" would say that there is no other. */
+export function partText(n: number, all: number) {
+	const part = (100 * n) / all;
+	if (n < all && part > 99) return "> 99 %";
+	return part >= 1 ? `${Math.round(part)} %` : undefined;
+}
 /** The mean of values that go from the one to the other, no more exact than that says anything: "0.012", and of booleans "3 %". */
 export function meanIn(mean: number, least: string, greatest: string) {
 	if (greatest === "true") return shareText(mean);
@@ -325,13 +331,18 @@ export function meanIn(mean: number, least: string, greatest: string) {
 	return String(Number(mean.toFixed(Math.max(Math.ceil(3 - far), 0))) || 0);
 }
 
-/** Of a whole number all digits say something, however many they are: "9,007,199,254,740,993". */
+/**
+ * Of a whole number all digits say something, however many they are: "9,007,199,254,740,993". Where nothing is apart from it, because all
+ * of them are the same, it is written as it is.
+ */
 export const endText = (text: string, apart?: number) =>
 	/^-?\d+(?:\.0)?$/.test(text)
 		? text.replace(/\.0$/, "").replace(/\B(?=(?:\d{3})+$)/g, ",")
-		: Number.isFinite(Number(text))
-			? briefly(text, apart)
-			: text;
+		: !Number.isFinite(Number(text))
+			? text
+			: apart === 0 && !Number.isInteger(Number(text))
+				? text.replace(/\B(?=(?:\d{3})+\.)/g, ",")
+				: briefly(text, apart);
 
 /** So many of a thousand values may stand beyond the colours, at either end. */
 const BEYOND = 1;
