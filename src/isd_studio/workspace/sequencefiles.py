@@ -407,8 +407,8 @@ def _chunks(read: Read, at: int, end: int) -> Iterator[bytes]:
 
 
 # What a line under the letters of a record can be: with a bracket and no letters; with a
-# bracket and letters, as of pseudoknots; dots alone; other signs alone; or the words that
-# RNAfold writes last.
+# bracket and letters, as of pseudoknots; dots alone, or with the ``&`` between strands;
+# other signs alone; or the words that RNAfold writes last.
 _PURE, _KNOT, _DOTS, _GAPS, _WORDS = range(5)
 
 
@@ -461,7 +461,8 @@ def _kind(sign: bytes, line: bytes) -> int | None:
         return None
     if _QUADRUPLEX in sign:
         return _PURE
-    return _GAPS if sign.strip(b".") else _DOTS
+    # dots, also with the ``&`` between two strands
+    return _GAPS if sign.strip(b".&") or b"." not in sign else _DOTS
 
 
 def _line_under(line: bytes, at: int, last: _Line, bracketed: bool) -> _Line | None:
@@ -800,9 +801,10 @@ class _Scan:
 
     def _brackets(self, end: int) -> _Under | None:
         """The brackets at the end of the record that is read, which ends at ``end``."""
-        # Without a pair, only lines of dots can be meant, which end in a dot or in the
-        # energy behind it. So most records need not be looked at again.
-        if not (self.brackets or self.fours) and self.last not in b".0123456789l":
+        # Without a pair, only lines of dots can be meant, which end in a dot, in the sign
+        # between two strands or in the energy behind them. So most records need not be
+        # looked at again.
+        if not (self.brackets or self.fours) and self.last not in b".&0123456789l":
             return None
         # The topmost are kept, where the first structure is; each has the sums of all
         # behind it.
@@ -906,7 +908,8 @@ class _Scan:
             if under.fits:
                 folded_ = _FOLDED
             line = under.line
-            dots = line.dots and line.signs == line.letters  # and no energy behind them
+            # and nothing else: no energy behind them, and no strands
+            dots = line.dots and line.gaps == line.letters
             if under.several:
                 tally = self.several_dots if dots else self.several
                 tally.add(nth, self.nth_name)

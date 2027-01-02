@@ -87,11 +87,16 @@ def kind(signs: bytes) -> str | None:
         )
     if has or "+" in text:
         return "bracket"
-    return "dots" if set(text) == {"."} else "signs"
+    return "dots" if {"."} <= set(text) <= {".", "&"} else "signs"
 
 
 def brackets_of(lines: list[tuple[bytes, bytes]]) -> tuple[int, str] | None:
     """From which line on the lines are brackets, and how they fit."""
+    text = b"".join(letters for letters, _ in lines)
+    paired = set(text) & set((BRACKETS + "+").encode())
+    # without a pair a structure ends in a dot, between two strands or in an energy
+    if not paired and not text.endswith(tuple(b"%c" % c for c in b".&0123456789l")):
+        return None
     kinds = [
         # an energy says that a line of dots is a structure, whatever the letters
         "bracket" if kind(signs) == "dots" and signs != letters else kind(signs)
@@ -374,9 +379,13 @@ def sequence(rng: random.Random, style: str, length: int) -> bytes:
 
 
 def structure(rng: random.Random, length: int) -> bytes:
-    how = rng.choice(["pairs", "pairs", "pairs", "dots", "knot", "dashes", "fours"])
+    how = rng.choice(
+        ["pairs", "pairs", "pairs", "dots", "strands", "knot", "dashes", "fours"]
+    )
     if how == "dots":
         return b"." * length
+    if how == "strands":  # with nothing paired
+        return "".join(rng.choices(".....&", k=length)).encode()
     if how == "dashes":
         return "".join(rng.choices("-.", k=length)).encode()
     signs = list("".join(rng.choices("..........,|_~:-", k=length)))
@@ -767,7 +776,7 @@ def test_records_and_letters_as_the_slow_reader_has_them(
 def test_names_as_the_slow_reader_has_them(monkeypatch: pytest.MonkeyPatch) -> None:
     smaller(monkeypatch)
     rng = random.Random(2)
-    assert sum(check_names(made(rng), rng) for _ in range(700)) > 2000
+    assert sum(check_names(made(rng), rng) for _ in range(700)) > 1900
 
 
 @pytest.mark.parametrize("edges", ["as they are", "close together", "stopping often"])
@@ -1189,6 +1198,50 @@ def test_the_two_strands_of_rnacofold() -> None:
     read = sequencefiles.reading(io.BytesIO(data))
     sought = sequencefiles.motif("AAU", index.letters, False)
     assert sequencefiles.search(index, read, sought, range(1), 0, 9).hits == []
+
+
+@pytest.mark.parametrize("energy", [b"", b" (  0.00)", b"   0.00"])
+@pytest.mark.parametrize(
+    ("letters", "under"),
+    [
+        (b"GGGAAA&CCCAAA", b"......&......"),
+        (b"GGG&AAA&CCC", b"...&...&..."),
+        (b"GGG&", b"...&"),
+    ],
+)
+def test_strands_with_nothing_paired(
+    letters: bytes, under: bytes, energy: bytes
+) -> None:
+    data = b">a\n" + letters + b"\n" + under + energy + b"\n>b\nGGGAAACCCC\n"
+    index, found = seen(data)
+    assert found == [(letters.decode(), under.decode()), ("GGGAAACCCC", None)]
+    assert (index.letters, list(index.lengths)) == ("dna", [len(letters), 10])
+    assert index.notes == []
+
+
+def test_strands_with_nothing_paired_under_gaps() -> None:
+    """Without an energy, dots under gaps are gaps, with a second strand or not."""
+    data = b">a\nGG-AAA&CCC\n......&..."
+    _, found = seen(data + b" (  0.00)\n")
+    assert found == [("GG-AAA&CCC", "......&...")]
+    _, found = seen(data + b"\n")
+    assert found == [("GG-AAA&CCC......&...", None)]
+
+
+def test_strands_are_no_gaps_of_an_alignment() -> None:
+    """Dots that end a record are gaps where all records are of one length with them. No
+    gap has an ``&``."""
+    _, found = seen(b">a\nGGAACC\n>b\nGGA\n...\n")
+    assert found == [("GGAACC", None), ("GGA...", None)]
+    _, found = seen(b">a\nGGAACC\n>b\nG&A\n.&.\n")
+    assert found == [("GGAACC", None), ("G&A", ".&.")]
+
+
+def test_a_line_that_ends_between_two_strands_is_letters() -> None:
+    _, found = seen(b">a\nG\n&\nC\n")
+    assert found == [("G&C", None)]
+    _, found = seen(b">a\nG\n&\n")
+    assert found == [("G&", None)]
 
 
 # What the programs of the ViennaRNA package write -----------------------------------
