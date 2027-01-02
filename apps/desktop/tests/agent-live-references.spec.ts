@@ -11,7 +11,7 @@ import {
 	say,
 	turns,
 } from "./live-panel";
-import { openShell } from "./shell-page";
+import { openShell, routeModule } from "./shell-page";
 
 // What a message refers to, in a session that a service has: it goes along, the record keeps it, and it comes back with the words
 // (docs/design/workspace-interaction.md, section 2, "@", and "A message that comes back"). The names are those of
@@ -29,7 +29,7 @@ const write = async (page: Page, text: string, refers: number) => {
 };
 /** Nothing is found any more from `mute` on, until it is let go: what is asked for waits. */
 const canMute = async (page: Page) => {
-	await page.route("**/workspace/dev/names.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export async function lookFor(";
@@ -348,7 +348,7 @@ for (const [state, says, more] of [
 	test(`a message says what became of what it refers to: ${state}`, async ({
 		page,
 	}) => {
-		await page.route("**/workspace/dev/names.ts*", async (route) => {
+		await routeModule(page, "workspace/dev/names.ts", async (route) => {
 			const response = await route.fetch();
 			const as = "export async function lookUp(";
 			const own = await response.text();
@@ -377,7 +377,7 @@ for (const [state, says, more] of [
 test("what Studio knows of a thing is said at once where it is named again", async ({
 	page,
 }) => {
-	await page.route("**/workspace/dev/names.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const as = "export async function lookUp(";
 		const own = await response.text();
@@ -473,7 +473,7 @@ test("a message that did not go comes back with what it refers to", async ({
 
 /** What there is by this name now: the service names the version that it has as somebody looks. */
 const versions = async (page: Page) => {
-	await page.route("**/workspace/dev/names.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const as = "export async function lookFor(";
 		const own = await response.text();

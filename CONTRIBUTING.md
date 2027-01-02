@@ -37,7 +37,7 @@ npx --no-install playwright install chromium
 npm test
 ```
 
-`npm run check` checks formatting and lint rules. `npm test` type-checks the frontend, builds it and runs the Chromium startup test against the production bundle. On a fresh Linux machine, use `playwright install --with-deps chromium` through npx to install the browser's system dependencies. Use `npm run dev` for local development.
+`npm run check` checks formatting and lint rules. `npm test` type-checks the frontend, builds it and runs the Chromium tests. They open the production bundle, a second bundle with the development-only pages, which Playwright makes itself as each run begins (`npm run build:pages`, in `dist-pages/`), and, where a test loads or changes a single module, the development server. `npx playwright test tests/<name>.spec.ts` runs one spec; if it opens the production bundle, run `npm run build` first after a change. The tests use ports 4173, 5175 and 5176 and stop if one is taken, so only one checkout can run them at a time. On a fresh Linux machine, use `playwright install --with-deps chromium` through npx to install the browser's system dependencies. Use `npm run dev` for local development.
 
 To work on the interface in a browser, run `npm run dev` and open `http://localhost:5173/?fixture`. A fixture runtime (`src/fixture/runtime.ts`, the same one the Playwright specs use) stands in for the desktop app with a demo workspace; `?fixture=empty` starts with no project, `?fixture=reset` discards your changes to the demo, `?kit` shows the component kit described in `src/components/README.md`, and `?tokens` shows the design tokens in both themes (`src/design-system/README.md`). The fixture and these pages are development-only and are not in the production bundle.
 

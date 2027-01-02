@@ -133,6 +133,10 @@ test.describe("the controls at the two ends stand still", () => {
 				await page.keyboard.type(`Resource ${n}`);
 				await page.keyboard.press("Enter");
 				await expect(page.getByRole("dialog")).toHaveCount(0);
+				// It opens a moment after the palette has gone.
+				await expect(
+					page.getByRole("tab", { name: `Resource ${n}`, selected: true }),
+				).toBeAttached();
 			}
 			await expect(slot(page, "tab-list-button")).toBeVisible();
 			expect(await under(), `${width}, a full strip`).toEqual([]);

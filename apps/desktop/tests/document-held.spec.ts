@@ -1,6 +1,6 @@
 // What a reviewer found in the window of the document viewer at f66d68de: each of these failed there.
 import { expect, type Page, test } from "@playwright/test";
-import { DEV } from "./components-page";
+import { DEV, MODULES } from "./components-page";
 
 test.use({
 	baseURL: DEV,
@@ -609,7 +609,7 @@ test("the pictures of a document that is closed are let go", async ({
 test("a picture that comes after the document was closed is let go", async ({
 	page,
 }) => {
-	await opens(page);
+	await page.goto(`${MODULES}/?document`);
 	const held = await page.evaluate(async () => {
 		const { picturesOf } = await import(
 			"/src/viewers/document/pictures.tsx" as string

@@ -22,14 +22,6 @@ import {
 test.use({ baseURL: DEV });
 test.setTimeout(60_000);
 
-// The first load of a fresh development server optimises its dependencies and reloads once.
-test.beforeAll(async ({ browser }) => {
-	const page = await browser.newPage({ baseURL: DEV });
-	await page.goto("/?components");
-	await page.waitForLoadState("networkidle");
-	await page.close();
-});
-
 const here = new URL("../src/design-system/", import.meta.url);
 const files = (dir: URL): string[] =>
 	readdirSync(dir).flatMap((name) => {

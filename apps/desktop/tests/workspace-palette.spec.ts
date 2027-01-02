@@ -86,6 +86,8 @@ test("a command runs after focus is back, so that the region it opens has it", a
 					),
 				)
 				.toBe(true);
+		// It runs a moment after the palette has gone, and the palette offers the other way round only then.
+		else await expect(region(page, "agent")).toBeHidden();
 	}
 });
 

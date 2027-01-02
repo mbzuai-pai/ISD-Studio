@@ -2,7 +2,14 @@
 // stays in the text, a pick makes a reference and so does a whole name, and it lives and goes with
 // its words.
 import { expect, type Page, test } from "@playwright/test";
-import { DEV, layoutKey, messageField, openShell, region } from "./shell-page";
+import {
+	DEV,
+	layoutKey,
+	messageField,
+	openShell,
+	region,
+	routeModule,
+} from "./shell-page";
 
 test.use({ baseURL: DEV });
 
@@ -3203,6 +3210,8 @@ test("what was only guessed becomes no reference unless it is picked", async ({
 	await open(page);
 	await write(page, "Is @tRNA-contrls/RNA-001");
 	await expect(left(page)).toHaveCount(1);
+	// What was meant has been found with the last letter too: before that the key has nothing to open.
+	await expect(spoken(page)).toContainText("to choose");
 	await page.keyboard.press("Alt+ArrowDown");
 	await expect(chosen(page)).toHaveText("RNA-001tRNA-controls");
 	await page.keyboard.press("Escape");
@@ -4076,7 +4085,7 @@ const withNames = async (
 	/** What an address leads to. */
 	lookUp = "return theirsOf(address);",
 ) => {
-	await page.route("**/workspace/dev/names.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export async function lookFor(";

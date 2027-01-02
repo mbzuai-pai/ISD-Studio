@@ -3,7 +3,7 @@
 // composer strip (docs/design/design-system.md, section 4). What a runtime does is not tested here; there is none.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { hold } from "./clock";
-import { failures, probe } from "./components-page";
+import { failures, MODULES, probe } from "./components-page";
 import {
 	DEV,
 	goAndPress,
@@ -88,7 +88,7 @@ test.describe("the composer", () => {
 	test("where Mod+Enter is the key that sends, Enter does not, and Mod+Enter does", async ({
 		page,
 	}) => {
-		await openShell(page, { ...WIDE, agent: "finished" });
+		await page.goto(`${MODULES}/`);
 		// The setting comes with B04: until then the rule itself is asked, as the development server serves it.
 		const sent = await page.evaluate(async () => {
 			const at = "/src/design-system/components/Composer.tsx";

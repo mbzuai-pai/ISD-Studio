@@ -6,8 +6,9 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"check": "biome ci biome.json src tests scripts playwright.config.ts playwright.shots.config.ts vite.config.ts package.json tsconfig.json index.html",
+		"check": "biome ci biome.json src tests scripts playwright.config.ts playwright.shots.config.ts vite.config.ts vite.pages.config.ts package.json tsconfig.json index.html",
 		"build": "tsc --noEmit && vite build",
+		"build:pages": "vite build --config vite.pages.config.ts",
 		"preview": "vite preview",
 		"pretest": "npm run build",
 		"test": "playwright test",

@@ -1,11 +1,13 @@
 import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4173";
-// The version 2.0 components are shown on a development-only page (/?components), which the production build does not
-// contain, so the component specs run against the development server (tests/components-page.ts repeats this address). Neither
-// server is reused: a server that is already listening on either port fails the run, so that a test never reads another
-// checkout's code.
-const devURL = "http://127.0.0.1:5175";
+// The version 2.0 components are shown on development-only pages (/?components and others), which the production build does not
+// contain: they are bundled for the tests as each run begins (vite.pages.config.ts), so that none reads what was bundled before the
+// last change. `dist` is only what `npm run build` wrote last. Only the tests that load or change a single module, or listen to what
+// React says, need the development server. tests/components-page.ts repeats the two addresses. No server is reused: one that is
+// already listening on a port fails the run, so that a test never reads another checkout's code.
+const pagesURL = "http://127.0.0.1:5175";
+const modulesURL = "http://127.0.0.1:5176";
 
 export default defineConfig({
 	testDir: "./tests",
@@ -19,12 +21,20 @@ export default defineConfig({
 	use: { baseURL },
 	webServer: [
 		{
-			command: "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort",
+			command:
+				"npm run preview -- --bypass-lock --host 127.0.0.1 --port 4173 --strictPort",
 			url: baseURL,
 		},
 		{
-			command: "npm run dev -- --host 127.0.0.1 --port 5175 --strictPort",
-			url: devURL,
+			// Vite takes two of its servers in one project for a mistake.
+			command:
+				"npm run build:pages && npm run preview -- --outDir dist-pages --bypass-lock --host 127.0.0.1 --port 5175 --strictPort",
+			url: pagesURL,
+		},
+		{
+			command:
+				"npm run dev -- --bypass-lock --host 127.0.0.1 --port 5176 --strictPort",
+			url: modulesURL,
 		},
 	],
 });

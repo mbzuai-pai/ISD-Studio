@@ -3,7 +3,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { field, panel, card as request } from "./live-panel";
 import { comesBack, does, holds, open, say } from "./sessions-page";
-import { DEV } from "./shell-page";
+import { DEV, routeModule } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
@@ -135,7 +135,7 @@ test("a chip whose look-up failed gets its card when that of another chip has fo
 	page,
 }) => {
 	// The first look-up fails. The next waits until the test lets it go, when nothing else happens any more.
-	await page.route("**/workspace/dev/names.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export async function lookUp(";

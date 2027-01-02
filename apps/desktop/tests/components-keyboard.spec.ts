@@ -17,13 +17,6 @@ import {
 test.use({ baseURL: DEV });
 test.setTimeout(60_000);
 
-test.beforeAll(async ({ browser }) => {
-	const page = await browser.newPage({ baseURL: DEV });
-	await page.goto("/?components");
-	await page.waitForLoadState("networkidle");
-	await page.close();
-});
-
 const DARK = "Dark theme" as const;
 
 /** Press a key, then wait for focus to land where it should: a key that arrives before the last move has landed is lost. */
@@ -395,7 +388,10 @@ test.describe("reference chips and peeks", () => {
 			name: "Remove RNA-001:35–52 from the message",
 		});
 		await expect(tray.getByRole("listitem")).toHaveCount(3);
-		await chips.getByRole("button", { name: "RNA-007:35–52" }).hover();
+		const chip = chips.getByRole("button", { name: "RNA-007:35–52" });
+		// At the lower edge, where a slow page can leave it, the peek would open over it and not cover the button.
+		await chip.evaluate((at) => at.scrollIntoView({ block: "center" }));
+		await chip.hover();
 		await expect(tooltip(page)).toBeVisible();
 		let [x, y] = [0, 0];
 		// The two are measured one after the other, and the page may still scroll the chip into view.

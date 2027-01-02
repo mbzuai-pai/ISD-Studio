@@ -124,8 +124,8 @@ overlays take that panel's theme); without one it goes to the document body.
 screen uses a component and the production bundle holds none of them, contrast of every word (4.5:1) and meaningful mark (3:1) of every
 section and every open menu, peek and dialog, the focus ring, accessible names, and target and minimum sizes.
 `tests/components-keyboard.spec.ts` operates each component with the keyboard alone, with real key events, and checks where focus lands
-after a tab closes, a chip is removed, a menu or dialog closes. These tests run against the development server (Playwright starts it
-on port 5175), because the gallery is not in the production build. `tests/agent-panel.spec.ts` uses the agent panel's parts together, in the
+after a tab closes, a chip is removed, a menu or dialog closes. These tests run against a bundle of the
+development-only pages, which Playwright makes and serves on port 5175, because the gallery is not in the production build. `tests/agent-panel.spec.ts` uses the agent panel's parts together, in the
 workspace (`/?shell`): what gives way at which size, what follows and what stays, and where focus goes. `tests/agent-request.spec.ts` has
 the request card alone, `tests/agent-session.spec.ts` what the controls do (it presses every one of them and fails when nothing changes),
 and `tests/agent-record.spec.ts` the words, the record of a turn and its look.

@@ -503,7 +503,7 @@ test.describe("showing a region the person was not in", () => {
 			await page.keyboard.press("Escape");
 			await expect(palette(page)).toHaveCount(0);
 			if (width < 1180) await expect(tool(page)).toBeFocused();
-			else expect(await focusOn(page)).toBe("in sidebar");
+			else await expect.poll(() => focusOn(page)).toBe("in sidebar");
 			for (const keys of ["K", "Shift+P", "Shift+F"]) {
 				await tool(page).focus();
 				await page.keyboard.press(`${MOD}+${keys}`);

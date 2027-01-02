@@ -1266,48 +1266,58 @@ test("a base that was selected in a copy is meant there again once that is shown
 	await expect(copies).toHaveText(was ?? "");
 });
 
+const goesTo = async (page: Page, text: string) => {
+	await page.getByRole("button", { name: "Go to…" }).click();
+	await page.keyboard.type(text);
+	await page.keyboard.press("Enter");
+	await expect(page.locator("form")).toHaveCount(0);
+};
+const goesBack = (page: Page) => page.keyboard.press("ControlOrMeta+z");
+const [at9, at11] = ["A9 of", "U11 of"];
 test("what is asked for by name again is no step, and anything else is one", async ({
 	page,
 }) => {
 	await opens(page, "ok");
 	await expect(model(page)).toBeVisible();
 	const copies = page.locator("[data-slot=copies]");
-	const parts = page.getByRole("button", { name: /^Parts/ });
-	const goes = async (text: string) => {
-		await page.getByRole("button", { name: "Go to…" }).click();
-		await page.keyboard.type(text);
-		await page.keyboard.press("Enter");
-		await expect(page.locator("form")).toHaveCount(0);
-	};
-	const back = () => page.keyboard.press("ControlOrMeta+z");
-	const [at9, at11] = ["A9 of", "U11 of"];
-	await goes("BNZ, 9");
+	await goesTo(page, "BNZ, 9");
 	await expect(selection(page)).toContainText(at9);
-	await goes("BNZ, 9");
+	await goesTo(page, "BNZ, 9");
 	// Another base.
-	await goes("BNZ, 11");
+	await goesTo(page, "BNZ, 11");
 	await expect(selection(page)).toContainText(at11);
-	await back();
+	await goesBack(page);
 	await expect(selection(page)).toContainText(at9);
 	// The same one in another copy.
 	const was = await copies.textContent();
-	await goes("BNZ, B:109");
+	await goesTo(page, "BNZ, B:109");
 	await expect(copies).not.toHaveText(was ?? "");
-	await back();
+	await goesBack(page);
 	await expect(copies).toHaveText(was ?? "");
 	await expect(selection(page)).toContainText(at9);
-	// The same, for which its chain is shown again.
+	await goesBack(page);
+	await expect(selection(page)).not.toContainText(at9);
+});
+
+test("the same base asked for again is a step where its chain is shown for it", async ({
+	page,
+}) => {
+	await opens(page, "ok");
+	await expect(model(page)).toBeVisible();
+	const parts = page.getByRole("button", { name: /^Parts/ });
+	await goesTo(page, "BNZ, 9");
+	await expect(selection(page)).toContainText(at9);
 	await parts.click();
 	await page.getByRole("menuitemcheckbox", { name: /^Chain A/ }).click();
 	await page.keyboard.press("Escape");
 	await expect(parts).toContainText("1 hidden");
-	await goes("BNZ, 9");
+	await goesTo(page, "BNZ, 9");
 	await expect(parts).not.toContainText("hidden");
-	await back();
+	await goesBack(page);
 	await expect(parts).toContainText("1 hidden");
-	await back();
+	await goesBack(page);
 	await expect(parts).not.toContainText("hidden");
-	await back();
+	await goesBack(page);
 	await expect(selection(page)).not.toContainText(at9);
 });
 

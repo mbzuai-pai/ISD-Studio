@@ -14,6 +14,7 @@
 		"tests",
 		"scripts",
 		"playwright.config.ts",
-		"vite.config.ts"
+		"vite.config.ts",
+		"vite.pages.config.ts"
 	]
 }

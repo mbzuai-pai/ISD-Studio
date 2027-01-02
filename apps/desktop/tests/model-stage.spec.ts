@@ -13,9 +13,9 @@ import {
 	type Tones,
 	UNMEASURED,
 } from "../src/viewers/model/stage";
-import { DEV } from "./components-page";
+import { MODULES } from "./components-page";
 
-test.use({ baseURL: DEV, viewport: { width: 400, height: 300 } });
+test.use({ baseURL: MODULES, viewport: { width: 400, height: 300 } });
 
 /** A square with this middle and half of its side, in ångströms: ten pixels each. Nearer to the person with a larger z. */
 type Square = {

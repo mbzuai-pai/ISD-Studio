@@ -13,7 +13,7 @@ import {
 	turns,
 } from "./live-panel";
 import { comesBack, does, holds, open, row, stop } from "./sessions-page";
-import { DEV, type OpenOptions, openShell } from "./shell-page";
+import { DEV, type OpenOptions, openShell, routeModule } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
@@ -629,6 +629,7 @@ test.describe("and yet what a turn shows reaches it", () => {
 		await expect(putBack).toHaveCount(0);
 		// The turn fails, and they are in the box again: sent from there, the record says so.
 		await page.evaluate(() => window.shellDev?.end("failed"));
+		await expect(field(page)).toHaveValue(/write the counts/);
 		await field(page).press("Enter");
 		await expect(turn(page, 2)).toContainText(
 			"You have sent these words since.",
@@ -664,15 +665,19 @@ test.describe("and yet what a turn shows reaches it", () => {
 	test.describe("with a stand-in that the test can change", () => {
 		// The stand-in's cards and its ways out are the same from the start to the end: here they are what the test says.
 		test.beforeEach(async ({ page }) => {
-			await page.route("**/workspace/dev/agentStandIn.tsx*", async (route) => {
-				const response = await route.fetch();
-				const body = await response.text();
-				const changed = body
-					.replace(/^(\s*)peekOf,$/m, "$1peekOf: window.cards ?? peekOf,")
-					.replace(/^(\s*)opens: OPENS,$/m, "$1opens: window.ways ?? OPENS,");
-				expect(changed.match(/window\.(cards|ways)/g)).toHaveLength(2);
-				await route.fulfill({ response, body: changed });
-			});
+			await routeModule(
+				page,
+				"workspace/dev/agentStandIn.tsx",
+				async (route) => {
+					const response = await route.fetch();
+					const body = await response.text();
+					const changed = body
+						.replace(/^(\s*)peekOf,$/m, "$1peekOf: window.cards ?? peekOf,")
+						.replace(/^(\s*)opens: OPENS,$/m, "$1opens: window.ways ?? OPENS,");
+					expect(changed.match(/window\.(cards|ways)/g)).toHaveLength(2);
+					await route.fulfill({ response, body: changed });
+				},
+			);
 			await old(page, { agent: "finished" });
 		});
 

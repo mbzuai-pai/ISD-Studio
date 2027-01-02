@@ -36,7 +36,7 @@ import {
 	rowsOf,
 	shownOf,
 } from "../src/viewers/tracks/heights";
-import { DEV } from "./components-page";
+import { DEV, MODULES } from "./components-page";
 
 test.describe("along the line", () => {
 	const long = { length: 1190, width: 760 };
@@ -727,36 +727,43 @@ test.describe("on the page", () => {
 		expect((await boxOf(long)).width).toBeLessThan(140);
 	});
 
-	test("two tracks with one name are two", async ({ page }) => {
-		const wrong: string[] = [];
-		page.on("console", (one) => {
-			if (one.type() === "error") wrong.push(one.text());
-		});
-		await opens(page, "RNA-001&tracks=unusual");
-		await expect(names(page).nth(1)).toHaveAccessibleName("SHAPE (2)");
-		await names(page).nth(1).click();
-		await expect(names(page).nth(1)).toHaveAttribute("aria-pressed", "true");
-		await expect(names(page).first()).toHaveAttribute("aria-pressed", "false");
-		await tracks(page).focus();
-		const told: string[] = [];
-		for (const { name, values } of unusualOf(RECORDS["RNA-001"])) {
-			await page.keyboard.press("ArrowDown");
-			const is = told.includes(name) ? `${name} (2)` : name;
-			await expect(said(page)).toContainText(
-				`${is} ${valueText(values[0] ?? NaN)}`,
+	test.describe("in development", () => {
+		// Two of one key are an error of React's, which only says so where it is not built as it ships.
+		test.use({ baseURL: MODULES });
+		test("two tracks with one name are two", async ({ page }) => {
+			const wrong: string[] = [];
+			page.on("console", (one) => {
+				if (one.type() === "error") wrong.push(one.text());
+			});
+			await opens(page, "RNA-001&tracks=unusual");
+			await expect(names(page).nth(1)).toHaveAccessibleName("SHAPE (2)");
+			await names(page).nth(1).click();
+			await expect(names(page).nth(1)).toHaveAttribute("aria-pressed", "true");
+			await expect(names(page).first()).toHaveAttribute(
+				"aria-pressed",
+				"false",
 			);
-			told.push(name);
-		}
-		await page.keyboard.press("ArrowDown");
-		await expect(said(page)).toContainText("This is the last track");
-		// Another record takes their place, and none of them stays.
-		await page.evaluate(() => {
-			history.pushState(null, "", "/?structure=pseudoknot");
-			dispatchEvent(new PopStateEvent("popstate"));
+			await tracks(page).focus();
+			const told: string[] = [];
+			for (const { name, values } of unusualOf(RECORDS["RNA-001"])) {
+				await page.keyboard.press("ArrowDown");
+				const is = told.includes(name) ? `${name} (2)` : name;
+				await expect(said(page)).toContainText(
+					`${is} ${valueText(values[0] ?? NaN)}`,
+				);
+				told.push(name);
+			}
+			await page.keyboard.press("ArrowDown");
+			await expect(said(page)).toContainText("This is the last track");
+			// Another record takes their place, and none of them stays.
+			await page.evaluate(() => {
+				history.pushState(null, "", "/?structure=pseudoknot");
+				dispatchEvent(new PopStateEvent("popstate"));
+			});
+			await expect(names(page)).toHaveCount(2);
+			await expect(tracks(page).locator("[data-track]")).toHaveCount(2);
+			expect(wrong).toEqual([]);
 		});
-		await expect(names(page)).toHaveCount(2);
-		await expect(tracks(page).locator("[data-track]")).toHaveCount(2);
-		expect(wrong).toEqual([]);
 	});
 
 	test("where no row has the values the line at the foot has them, and what the file calls a base is always there", async ({

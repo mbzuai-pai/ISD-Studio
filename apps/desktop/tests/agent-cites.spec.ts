@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { DEV, layoutKey, openShell, region } from "./shell-page";
+import { DEV, layoutKey, openShell, region, routeModule } from "./shell-page";
 
 // What the agent names in its words, as chips (docs/design/workspace-interaction.md, section 3, "Prose"). The answer is `CITES` in
 // src/workspace/dev/report.ts, and what stands behind its addresses is told by src/workspace/dev/names.ts.
@@ -17,7 +17,7 @@ const LONG =
 	"NZ_CP009273.1_Escherichia_coli_BW25113_chromosome_complete_genome_4631469-4640942";
 /** No answer comes before `answers`: how fast a machine is does not matter then. `then` is what becomes of it. */
 const holds = (page: Page, then = "return found;") =>
-	page.route("**/workspace/dev/names.ts*", async (route) => {
+	routeModule(page, "workspace/dev/names.ts", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export async function lookUp(";
@@ -85,7 +85,7 @@ async function noSignIsAlone(page: Page) {
 }
 /** The agent says this in place of what it names on the page. "PROJECT" is the project's address. */
 async function agentSays(page: Page, words: string) {
-	await page.route("**/workspace/dev/report.ts*", async (route) => {
+	await routeModule(page, "workspace/dev/report.ts", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export const CITES = ";
