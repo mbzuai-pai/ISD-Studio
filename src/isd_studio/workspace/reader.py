@@ -190,18 +190,48 @@ class Reader:
         Raises :class:`OSError`, ``FileNotFoundError`` where it is gone, and
         :class:`NoAnswer` and :class:`Stopped`.
         """
+        return self._hashed(path, stamp, None)[0]
+
+    def copy(
+        self, path: str, stamp: tuple[int, int], into: Path, name: str
+    ) -> tuple[str | None, int | None]:
+        """:meth:`digest`, and the bytes that are hashed written to ``name`` in
+        ``.isd/snapshots/`` of the project at ``into``, which is there, and is durable only
+        after :meth:`flush`. Returns the hash, and the error's number where no copy was
+        written, else None; with no hash there is no copy."""
+        return self._hashed(path, stamp, (into, name))
+
+    def flush(self, into: Path, name: str, size: int) -> None:
+        """Make durable the copy ``name`` of ``size`` bytes that :meth:`copy` wrote to the
+        project at ``into``. Raises :class:`OSError`, which is the copy's and not a
+        file's, and :class:`NoAnswer` and :class:`Stopped`."""
+        request = {
+            "flush": name,
+            "into": os.fsencode(into).decode("latin-1"),
+            "size": size,
+        }
+        self._exchange(name, request)
+
+    def _hashed(
+        self,
+        path: str,
+        stamp: tuple[int, int],
+        into: tuple[Path, str] | None,
+    ) -> tuple[str | None, int | None]:
         try:
-            reply = self._ask(path, HASH_LIMIT, stamp)
+            reply = self._ask(path, HASH_LIMIT, stamp, into)
         except NotNow:
             raise
         except NoAnswer:
             self._unheard[path] = self._unheard.get(path, 0) + 1
             if self._unheard[path] % GIVE_UP:
                 raise
-            return None
+            return None, None
         self._unheard.pop(path, None)
-        sha256 = reply.get("sha256")
-        return None if sha256 is None else str(sha256)
+        sha256, unkept = reply.get("sha256"), reply.get("unkept")
+        return None if sha256 is None else str(sha256), (
+            None if unkept is None else int(unkept)
+        )
 
     def content(self, path: str, limit: int) -> bytes | None:
         """The bytes of a file no larger than ``limit``, or None for one that is not read.
@@ -228,7 +258,11 @@ class Reader:
             self._end(helper)
 
     def _ask(
-        self, path: str, limit: int, stamp: tuple[int, int] | None
+        self,
+        path: str,
+        limit: int,
+        stamp: tuple[int, int] | None,
+        into: tuple[Path, str] | None = None,
     ) -> dict[str, Any]:
         request = {
             "root": os.fsencode(self._root).decode("latin-1"),
@@ -236,6 +270,12 @@ class Reader:
             "limit": limit,
             "stamp": stamp,
         }
+        if into is not None:
+            request["into"] = [os.fsencode(into[0]).decode("latin-1"), into[1]]
+        return self._exchange(path, request)
+
+    def _exchange(self, path: str, request: dict[str, Any]) -> dict[str, Any]:
+        """One request about ``path`` and the answer to it."""
         helper = self._running()
         began = self._clock()
         try:

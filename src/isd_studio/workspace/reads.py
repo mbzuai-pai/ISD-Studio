@@ -5,8 +5,10 @@ Everything is asked of one snapshot of the store, so that what an answer holds a
 Datasets, their records, experiments and artifacts are read; a reference to anything else,
 and to what is inside a file, is ``unresolved`` so far.
 
-Studio keeps no earlier version of any of these yet, so a pin that is not the latest is
-``gone``, and ``stale`` is not answered.
+Of an artifact's content Studio keeps copies of earlier versions (``snapshots.py``, ADR
+0024): a content pin of one that is kept is ``stale``, and of one that is not, ``gone``.
+Nothing else has an earlier version, so there another pin than the latest is ``gone``, but
+for a pin from before a rename.
 """
 
 import contextlib
@@ -17,12 +19,12 @@ import sqlite3
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from time import monotonic
 from typing import Any, Final, Literal, NamedTuple, Protocol
 
-from isd_studio.workspace import near
+from isd_studio.workspace import near, snapshots
 from isd_studio.workspace.operations import folded_label
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import (
@@ -32,10 +34,16 @@ from isd_studio.workspace.store import (
     made_in,
     makers_in,
 )
-from isd_studio.workspace.versions import details_revision, resource_version
+from isd_studio.workspace.versions import (
+    details_revision,
+    file_contents,
+    resource_version,
+)
 from isd_studio.workspace.visibility import SEE_ALL
+from isd_studio.workspace.words import say
 from isd_workspace_protocol.reads import (
     ArtifactInfo,
+    ArtifactVersion,
     Attribution,
     DatasetInfo,
     ExperimentInfo,
@@ -56,6 +64,8 @@ from isd_workspace_protocol.reads import (
     Resource,
     ResourceMark,
     SelectionInfo,
+    VersionList,
+    WhyNotKept,
 )
 from isd_workspace_protocol.refs import (
     ParsedRef,
@@ -69,16 +79,19 @@ from isd_workspace_protocol.v1 import DatasetRecord
 
 __all__ = [
     "Computations",
+    "History",
     "View",
     "artifacts_at",
     "completed",
     "get",
+    "history_of",
     "listing",
     "located",
     "mentioned",
     "path_in_project",
     "resolve",
     "resource_of",
+    "versions_of",
 ]
 
 # What a reference can name inside a resource.
@@ -242,8 +255,20 @@ class _Found:
     changed: int | None = None
     """For an experiment or an artifact, the revision that last changed the thing itself,
     apart from its label."""
+    kept: Callable[[str], bool] | None = None
+    """Whether a copy is held of a content that the thing's file has had, for one who may
+    read the file."""
 
     def state(self, pin: str | None) -> ReferenceState:
+        # An older content of which there is a copy, whatever became of the latest.
+        if (
+            pin is not None
+            and pin.startswith("sha256:")
+            and pin != self.also
+            and self.kept is not None
+            and self.kept(pin)
+        ):
+            return "stale"
         if not self.readable:
             return "missing"
         if pin in (None, self.latest, self.also):
@@ -1658,6 +1683,10 @@ def _artifact(view: View, number: int) -> _Found | None:
     if row is None:
         return None
     resource = f"artifact/{number}"
+    external = row["storage"] == "external"
+    storage, path = row["storage"], row["path"]
+    content, content_made_by = _latest_content(view, row)
+    readable = _readable(view, storage, path)
 
     def info() -> ArtifactInfo:
         return ArtifactInfo(
@@ -1665,27 +1694,139 @@ def _artifact(view: View, number: int) -> _Found | None:
             name=row["name"],
             artifact_kind=row["kind"],
             experiment=_shown_ref(view, "experiment", row["experiment_id"]),
-            storage=row["storage"],
-            path=_artifact_path(view, row["storage"], row["path"]),
-            content=row["hash"],
+            storage=storage,
+            path=_artifact_path(view, storage, path),
+            content=content,
             created=row["created"],
             made_by=_details_made(view, resource),
-            content_made_by=(
-                None
-                if row["hash"] is None
-                else _made(view, resource, "content", row["hash"])
-            ),
+            content_made_by=content_made_by,
         )
 
+    seen = view.sees_outside or not external
     return _Found(
         _shown(view, resource, row["name"]),
         resource_version(view.db, view.lineage, "artifact", str(number)),
         info,
-        also=row["hash"],
-        readable=_readable(view, row["storage"], row["path"]),
+        also=content,
+        readable=readable,
         labelled=resource,
         changed=details_revision(view.db, resource),
+        kept=partial(_is_kept, view, storage, path) if seen else None,
     )
+
+
+def _latest_content(
+    view: View, row: sqlite3.Row
+) -> tuple[str | None, Attribution | None]:
+    """The content of an artifact's file as Studio last recorded it, and who made it: at
+    its registration, or by what the watcher saw since. Where the watcher saw the file go,
+    the content that it had before."""
+    resource = f"artifact/{row['id']}"
+    content: str | None = row["hash"]
+    if row["storage"] == "project":
+        found = file_contents(view.db, view.uuid, [row["path"]]).get(row["path"])
+        if found is not None and found.content == "absent":
+            content = snapshots.last_content(view.db, "project", row["path"]) or content
+        elif found is not None and found.content is not None:
+            # Another artifact of the same bytes does not make them this one's.
+            if found.resource.startswith("file/") or found.content != content:
+                resource = found.resource
+            content = found.content
+    if content is None:
+        return None, None
+    return content, _made(view, resource, "content", content)
+
+
+def _is_kept(view: View, storage: str, path: str, content: str) -> bool:
+    return _kept(view, storage, path, content) is not None
+
+
+def _kept(view: View, storage: str, path: str, content: str) -> snapshots.Kept | None:
+    """The copy of ``content``, where it is a version of this file and the copy is
+    there."""
+    size = snapshots.kept_size(view.db, storage, path, content)
+    if size is None or not snapshots.present(view.folder, content, size):
+        return None
+    return snapshots.Kept(content, size)
+
+
+@dataclass(frozen=True)
+class History:
+    """What a read of an artifact's content needs besides the artifact."""
+
+    registered: str | None = None
+    """The hash that the file had when it was added."""
+    latest: str | None = None
+    """What Studio last recorded."""
+    kept: snapshots.Kept | None = None
+    """The version that the reference pins, where a copy of it is held."""
+
+
+def history_of(view: View, asked: ResourceRef) -> History:
+    """The :class:`History` of the artifact that ``asked`` names; empty for another
+    thing."""
+    parsed = asked.parsed()
+    if parsed.project != view.uuid or [s.kind for s in parsed.path] != ["artifact"]:
+        return History()
+    row = _row(view, "artifacts", int(parsed.path[0].id))
+    if row is None or (row["storage"] == "external" and not view.sees_outside):
+        return History()
+    storage, path = row["storage"], row["path"]
+    content, _ = _latest_content(view, row)
+    pin = parsed.version
+    kept = None
+    if pin is not None and pin.startswith("sha256:"):
+        kept = _kept(view, storage, path, pin)
+    return History(row["hash"], content, kept)
+
+
+def versions_of(view: View, ref: ParsedRef) -> VersionList | None:
+    """The versions that the file of the artifact ``ref`` names has had, newest first.
+    None where it names no artifact whose file this actor may know of."""
+    if [segment.kind for segment in ref.path] != ["artifact"]:
+        return None
+    found = get(view, ref.unpinned())
+    if found is None:
+        return None
+    number = int(ref.path[0].id)
+    row = _row(view, "artifacts", number)
+    assert row is not None  # it was found in this snapshot
+    if row["storage"] == "external" and not view.sees_outside:
+        return None
+    rows, more = snapshots.version_rows(view.db, row["storage"], row["path"])
+    times = _times(view.db, [version["rev"] for version in rows])
+    listed = []
+    for version in rows:
+        content, size = version["content"], version["kept"]
+        kept = size is not None and snapshots.present(view.folder, content, size)
+        why: WhyNotKept | None = None
+        if not kept:  # a row that names a copy which is not there says it is lost
+            why = "lost" if size is not None else version["why_not"] or "lost"
+        pinned = None
+        if content is not None:
+            at = str(view.ref(("artifact", number)).pinned(content))
+            pinned = ResourceRef(uri=at, label=found.ref.label)
+        listed.append(
+            ArtifactVersion(
+                content=content,
+                ref=pinned,
+                size=version["size"],
+                time=times.get(version["rev"], ""),
+                recorded_by=_by(made_in(view.db, version["rev"])),
+                kept=kept,
+                why_not=why,
+                note=None if why is None else say(f"kept_{why}"),
+            )
+        )
+    return VersionList(
+        lineage=view.lineage, rev=view.rev, ref=found.ref, versions=listed, more=more
+    )
+
+
+def _times(db: sqlite3.Connection, revs: Sequence[int]) -> dict[int, str]:
+    asked = ",".join("?" * len(revs))
+    rows = db.execute(f"SELECT rev, time FROM revisions WHERE rev IN ({asked})", revs)
+    return {rev: time for rev, time in rows}
 
 
 def _readable(view: View, storage: str, path: str) -> bool:

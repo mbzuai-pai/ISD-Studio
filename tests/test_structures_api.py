@@ -813,7 +813,7 @@ def test_a_pin_of_another_version_is_said(lab: Lab, name: str, data: bytes) -> N
     dataset = f"isd://{lab.uuid}/dataset/1/record/hp?v={other}"
     assert states(of=dataset) == ("current", "gone")
     file.write_bytes(data + b"\n")
-    assert states(sha256(data)) == ("gone", "current")  # the registered one
+    assert states(sha256(data)) == ("stale", "current")  # the registered one, kept
     assert lab.ask(ref).json()["record_state"] is None
 
 

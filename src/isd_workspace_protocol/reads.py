@@ -17,6 +17,7 @@ from isd_workspace_protocol.v1 import DatasetRecord, JobStatus
 
 __all__ = [
     "ArtifactInfo",
+    "ArtifactVersion",
     "Attribution",
     "DatasetInfo",
     "ExperimentInfo",
@@ -38,12 +39,31 @@ __all__ = [
     "Resource",
     "ResourceMark",
     "SelectionInfo",
+    "VersionList",
+    "WhyNotKept",
 ]
 
 ReferenceState = Literal["current", "stale", "gone", "missing", "unresolved"]
 """The five states of a reference (ADR 0003, section 1)."""
 
 ListedKind = Literal["dataset", "record", "experiment", "artifact", "selection", "job"]
+
+WhyNotKept = Literal[
+    "too_large",
+    "no_room",
+    "changed",
+    "not_read",
+    "outside",
+    "copying",
+    "failed",
+    "dropped",
+    "lost",
+]
+"""Why there is no copy of a version (ADR 0024): it was larger than Studio copies; the disk
+was nearly full; the file changed before it was copied; Studio did not read it; it lies
+outside the project's folder, or was sent to an import as text; its copy is not yet in its
+place; the copy could not be written; it was removed to make room; or it is missing or
+damaged now."""
 
 
 class Attribution(ProtocolModel):
@@ -145,7 +165,8 @@ class ArtifactInfo(ProtocolModel):
     """In the project folder, or absolute for an external file, which an agent session is
     not given."""
     content: str | None
-    """``sha256:`` of the file's bytes as Studio last recorded them."""
+    """``sha256:`` of the file's bytes as Studio last recorded them: at the artifact's
+    registration, or by the watcher since."""
     created: str | None
     made_by: Attribution | None
     """Of its name and kind."""
@@ -326,3 +347,40 @@ class Listing(ProtocolModel):
     """Records in the order of their dataset, others in the order they were made."""
     next: int | None
     """Send it as ``after`` for the next page; null on the last."""
+
+
+class ArtifactVersion(ProtocolModel):
+    """One version that an artifact's file has had."""
+
+    content: str | None
+    """``sha256:`` of its bytes; null for a change that Studio did not read."""
+    ref: ResourceRef | None
+    """The artifact pinned at ``content``, which the reads of its content open while
+    ``kept``; null with ``content``."""
+    size: int | None
+    """In bytes, where Studio knows it."""
+    time: str
+    """When the revision that recorded it was made."""
+    recorded_by: Attribution | None
+    """Who made that revision. For a version that a file had when it was added to the
+    project, that is who added it, not who wrote the file; for a change that Studio's
+    watcher saw, ``unknown``."""
+    kept: bool
+    """Whether Studio has its bytes."""
+    why_not: WhyNotKept | None
+    """Null where ``kept``."""
+    note: str | None
+    """The sentence for the person that says why not; null where ``kept``."""
+
+
+class VersionList(ProtocolModel):
+    """``GET /workspace/projects/{project}/versions``: the versions of one artifact."""
+
+    lineage: Lineage
+    rev: int
+    ref: ResourceRef
+    """The artifact, at its latest."""
+    versions: list[ArtifactVersion]
+    """Newest first."""
+    more: int = 0
+    """How many older ones are not listed."""

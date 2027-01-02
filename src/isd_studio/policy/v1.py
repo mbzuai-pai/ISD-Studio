@@ -95,6 +95,7 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/workspace/projects/{project}/resolve"): "workspace.resolve",
     ("GET", "/workspace/projects/{project}/resource"): "workspace.get",
     ("GET", "/workspace/projects/{project}/resources"): "workspace.list",
+    ("GET", "/workspace/projects/{project}/versions"): "workspace.get",
     ("GET", "/workspace/projects/{project}/structure"): "workspace.get",
     ("GET", "/workspace/projects/{project}/figure"): "workspace.get",
     ("GET", "/workspace/projects/{project}/picture"): "workspace.get",

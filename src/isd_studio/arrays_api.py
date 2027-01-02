@@ -53,11 +53,14 @@ from isd_studio.structures_api import (
     as_content,
     found_in,
     in_turn,
+    of_the_version,
     read_unchanged,
     stopped_when_cancelled,
 )
 from isd_studio.workspace import arrayfiles, remembered
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.reads import history_of
+from isd_studio.workspace.snapshots import Kept
 from isd_workspace_protocol.arrays import (
     ArrayCells,
     ArrayEntry,
@@ -295,6 +298,7 @@ def _answer(
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(
@@ -317,7 +321,8 @@ def _answer(
             "Arrays are shown from .npy, .npz and .safetensors files. Open one of "
             "those.",
         )
-    index, shown = read_unchanged(
+    read = partial(
+        read_unchanged,
         view,
         info.storage,
         info.path,
@@ -327,7 +332,15 @@ def _answer(
         partial(_read, files, summaries, suffix, window, make, stop),
         arrayfiles.ArrayError,
     )
-    common, notes = as_content(asked, artifact, info.content, index.content)
+
+    def version(
+        kept: Kept | None,
+    ) -> tuple[tuple[arrayfiles.Index, _Shown | None], str]:
+        made = read(kept=kept)
+        return made, made[0].content
+
+    (index, shown), content, stale = of_the_version(history, version)
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
     head = {**common, "format": index.format}
     if window is None or shown is None:
         return answered(

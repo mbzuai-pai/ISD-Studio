@@ -65,6 +65,7 @@ from isd_workspace_protocol.json_schema import (
 )
 from isd_workspace_protocol.reads import (
     ArtifactInfo,
+    ArtifactVersion,
     Attribution,
     DatasetInfo,
     ExperimentInfo,
@@ -86,6 +87,8 @@ from isd_workspace_protocol.reads import (
     Resource,
     ResourceMark,
     SelectionInfo,
+    VersionList,
+    WhyNotKept,
 )
 from isd_workspace_protocol.refs import (
     KINDS,
@@ -159,6 +162,7 @@ __all__ = [
     "ArrayValues",
     "Artifact",
     "ArtifactInfo",
+    "ArtifactVersion",
     "Attribution",
     "Changes",
     "Command",
@@ -245,6 +249,8 @@ __all__ = [
     "TrainRequest",
     "Ulid",
     "UnitChoice",
+    "VersionList",
+    "WhyNotKept",
     "WorkspaceSelection",
     "WorkspaceState",
     "WorkspaceView",

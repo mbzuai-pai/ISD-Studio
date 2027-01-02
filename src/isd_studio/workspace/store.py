@@ -485,6 +485,31 @@ was that has no words. A line written before this step, or made by an older Stud
 reads as empty, so that no session is taken for one that was never used. An older Studio
 that writes a line this one made leaves its ``opening`` as it was."""
 
+_SCHEMA_8 = """
+CREATE TABLE versions (
+    id INTEGER PRIMARY KEY,
+    storage TEXT NOT NULL CHECK (storage IN ('project', 'external', 'import')),
+    path TEXT NOT NULL,
+    content TEXT,
+    size INTEGER,
+    rev INTEGER NOT NULL,
+    why_not TEXT
+);
+CREATE INDEX versions_of_a_file ON versions(storage, path, rev);
+CREATE INDEX versions_of_a_content ON versions(content);
+CREATE TABLE kept (
+    content TEXT PRIMARY KEY,
+    size INTEGER NOT NULL
+);
+"""
+"""Schema 8: the versions that registered files, job outputs and imports have had, and the
+copies of them (:mod:`~isd_studio.workspace.snapshots`, ADR 0024).
+
+A row of ``versions`` is one version of one file, named by the ``storage`` and ``path`` of
+an artifact, or ``import`` and ``dataset/<id>``. ``content`` is null for a change that was
+not read, ``rev`` the revision that recorded it, and ``why_not`` why no copy was made.
+``kept`` names the contents that have a copy."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
@@ -493,6 +518,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(5, _SCHEMA_5, 3),
     Migration(6, _SCHEMA_6, 3),
     Migration(7, _SCHEMA_7, 3),
+    Migration(8, _SCHEMA_8, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 
@@ -1331,14 +1357,17 @@ class Transaction:
         unknown = Maker({"kind": "unknown"}, 0, "", None)  # no revision is numbered 0
         return found or unknown, kept is not None
 
+    def pending_rev(self) -> int:
+        """The number this transaction's revision will have. The transaction holds the
+        write lock, so no other revision can come first."""
+        row = self.db.execute("SELECT COALESCE(MAX(rev), 0) + 1 FROM revisions")
+        return int(row.fetchone()[0])
+
     def pending_version(self) -> str:
         """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
         reference to what it changes. The transaction holds the write lock, so no other
         revision can come first."""
-        rev = self.db.execute(
-            "SELECT COALESCE(MAX(rev), 0) + 1 FROM revisions"
-        ).fetchone()[0]
-        return format_revision(int(rev), _lineage(self.db))
+        return format_revision(self.pending_rev(), _lineage(self.db))
 
     def save_command(
         self, command_id: str, digest: str, status: str, result: dict[str, Any]
@@ -2160,6 +2189,14 @@ class ProjectStore:
             if self._reason is not None:
                 raise self._refused(self._reason)
             yield
+
+    @contextmanager
+    def writing_versions(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction for the versions and their copies, where no revision
+        records anything: a copy of a version that the log has already. Raises
+        :class:`StoreReadOnly`."""
+        with self._writing() as db:
+            yield db
 
     @contextmanager
     def writing_sessions(self) -> Iterator[sqlite3.Connection]:

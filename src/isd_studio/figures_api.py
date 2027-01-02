@@ -32,15 +32,17 @@ from isd_studio.structures_api import (
     AT_ONCE,
     MISSING,
     answered,
-    as_read,
+    as_content,
     file_bytes,
     found_in,
+    hashed,
     in_turn,
+    of_the_version,
 )
 from isd_studio.workspace import figurefiles
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import Projects
-from isd_studio.workspace.reads import View, newest_artifact
+from isd_studio.workspace.reads import View, history_of, newest_artifact
 from isd_studio.workspace.registry import _folded as folded_path
 from isd_workspace_protocol.figures import Figure, Picture
 from isd_workspace_protocol.refs import ResourceRef
@@ -92,6 +94,7 @@ def _answer(projects: Projects, project: str, reading: Reader, ref: str) -> Resp
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(422, "Send the reference of a figure file.")
@@ -104,7 +107,8 @@ def _answer(projects: Projects, project: str, reading: Reader, ref: str) -> Resp
             "A figure is shown from a PNG, JPEG or SVG file (.png, .jpg, .jpeg or "
             ".svg); PDF, GIF, WebP and TIFF cannot be shown yet.",
         )
-    data = file_bytes(
+    read = partial(
+        file_bytes,
         view,
         info.storage,
         info.path,
@@ -112,7 +116,8 @@ def _answer(projects: Projects, project: str, reading: Reader, ref: str) -> Resp
         projects.data_dir,
         figurefiles.too_large,
     )
-    common, notes = as_read(asked, artifact, info.content, data)
+    data, content, stale = of_the_version(history, lambda k: hashed(read(kept=k)))
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
     try:
         media_type, width, height = figurefiles.read(data, suffix)
     except figurefiles.FigureError as exc:

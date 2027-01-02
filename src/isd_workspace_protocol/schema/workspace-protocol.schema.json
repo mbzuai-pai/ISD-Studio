@@ -624,7 +624,7 @@
               "type": "null"
             }
           ],
-          "description": "``sha256:`` of the file's bytes as Studio last recorded them."
+          "description": "``sha256:`` of the file's bytes as Studio last recorded them: at the artifact's\nregistration, or by the watcher since."
         },
         "created": {
           "anyOf": [
@@ -671,6 +671,108 @@
         "content_made_by"
       ],
       "title": "ArtifactInfo",
+      "type": "object"
+    },
+    "ArtifactVersion": {
+      "description": "One version that an artifact's file has had.",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "``sha256:`` of its bytes; null for a change that Studio did not read."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The artifact pinned at ``content``, which the reads of its content open while\n``kept``; null with ``content``."
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In bytes, where Studio knows it."
+        },
+        "time": {
+          "description": "When the revision that recorded it was made.",
+          "type": "string"
+        },
+        "recorded_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who made that revision. For a version that a file had when it was added to the\nproject, that is who added it, not who wrote the file; for a change that Studio's\nwatcher saw, ``unknown``."
+        },
+        "kept": {
+          "description": "Whether Studio has its bytes.",
+          "type": "boolean"
+        },
+        "why_not": {
+          "anyOf": [
+            {
+              "enum": [
+                "too_large",
+                "no_room",
+                "changed",
+                "not_read",
+                "outside",
+                "copying",
+                "failed",
+                "dropped",
+                "lost"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null where ``kept``."
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sentence for the person that says why not; null where ``kept``."
+        }
+      },
+      "required": [
+        "content",
+        "ref",
+        "size",
+        "time",
+        "recorded_by",
+        "kept",
+        "why_not",
+        "note"
+      ],
+      "title": "ArtifactVersion",
       "type": "object"
     },
     "Attribution": {
@@ -4496,6 +4598,42 @@
         "task"
       ],
       "title": "TrainRequest",
+      "type": "object"
+    },
+    "VersionList": {
+      "description": "``GET /workspace/projects/{project}/versions``: the versions of one artifact.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The artifact, at its latest."
+        },
+        "versions": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/ArtifactVersion"
+          },
+          "type": "array"
+        },
+        "more": {
+          "default": 0,
+          "description": "How many older ones are not listed.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "versions"
+      ],
+      "title": "VersionList",
       "type": "object"
     },
     "WorkspaceSelection": {

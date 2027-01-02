@@ -1009,6 +1009,7 @@ def test_the_released_application_does_not_serve_them(projects: Projects) -> Non
     assert mine == [
         "/workspace/projects/{project}/resolve",
         "/workspace/projects/{project}/resource",
+        "/workspace/projects/{project}/versions",
         "/workspace/projects/{project}/resources",
     ]
     paths = runtime.app.openapi()["paths"]

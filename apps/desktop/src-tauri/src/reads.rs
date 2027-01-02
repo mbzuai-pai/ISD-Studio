@@ -13,7 +13,7 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the end of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 13] = [
+const READS: [(&str, &[&str]); 14] = [
     (
         "array",
         &[
@@ -49,6 +49,7 @@ const READS: [(&str, &[&str]); 13] = [
         "text",
         &["ref", "from", "limit", "find", "near", "only", "whole"],
     ),
+    ("versions", &["ref"]),
 ];
 
 /// The time of a structure, of arrays or of sequences, instead of the usual three minutes:
@@ -289,6 +290,7 @@ mod tests {
                 json!({"only": 1, "near": 2000000, "find": "loss", "ref": "x"}),
                 "text?ref=x&find=loss&near=2000000&only=1",
             ),
+            ("versions", json!({"ref": "x"}), "versions?ref=x"),
             (
                 "sequences",
                 json!({"find": "RNA 1", "across": 60, "left": 1000000, "limit": 200, "from": 5, "ref": "x"}),

@@ -40,11 +40,14 @@ from isd_studio.structures_api import (
     as_content,
     found_in,
     in_turn,
+    of_the_version,
     read_unchanged,
     stopped_when_cancelled,
 )
 from isd_studio.workspace import remembered, sequencefiles
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.reads import history_of
+from isd_studio.workspace.snapshots import Kept
 from isd_studio.workspace.tablefiles import folded
 from isd_workspace_protocol.sequences import SequenceFile, SequenceHits
 
@@ -178,6 +181,7 @@ def _answer(
     asked = asked_for(ref)
     with view_of(projects, project, reading) as view:
         artifact = found_in(view, asked)
+        history = history_of(view, asked)
     info = artifact.info
     if info.kind != "artifact":
         raise HTTPException(
@@ -194,7 +198,8 @@ def _answer(
             f"Sequences are shown from FASTA files: {', '.join(others)} and {last}. "
             "Open one of those.",
         )
-    index, shown = read_unchanged(
+    read = partial(
+        read_unchanged,
         view,
         info.storage,
         info.path,
@@ -204,7 +209,15 @@ def _answer(
         partial(_read, files, of, stop),
         sequencefiles.SequenceError,
     )
-    common, notes = as_content(asked, artifact, info.content, index.content)
+
+    def version(
+        kept: Kept | None,
+    ) -> tuple[tuple[sequencefiles.Index, dict[str, Any]], str]:
+        made = read(kept=kept)
+        return made, made[0].content
+
+    (index, shown), content, stale = of_the_version(history, version)
+    common, notes = as_content(asked, artifact, history.registered, content, stale)
     return answered(
         model.model_validate(
             {**common, **shown, "notes": notes + index.notes + shown.get("notes", [])}
