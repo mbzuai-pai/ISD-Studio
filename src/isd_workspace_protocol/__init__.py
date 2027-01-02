@@ -10,6 +10,7 @@ pydantic, which is in the ``runtime`` and ``mcp`` extras and not in the base ins
 """
 
 from isd_workspace_protocol.arrays import (
+    ArrayCells,
     ArrayEntry,
     ArrayFile,
     ArraySummary,
@@ -139,6 +140,7 @@ __all__ = [
     "Actor",
     "ActorKind",
     "ApplyRequest",
+    "ArrayCells",
     "ArrayEntry",
     "ArrayFile",
     "ArraySummary",

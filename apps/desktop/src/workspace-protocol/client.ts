@@ -189,14 +189,20 @@ export type ArrayQuery = {
 	name?: string;
 	/** The place on each axis before the last two; the first of each where left out. */
 	at?: readonly number[];
-	/** The first row of the window, from 0. */
+	/** The first row of the window, from 0: a multiple of `down`. */
 	from?: number;
-	/** Rows: 200 where left out, and at most 1,000. */
+	/** Rows: 200 where left out. At most 1,000 of values; in cells the cells count. */
 	limit?: number;
-	/** The first column of the window, from 0. */
+	/** The first column of the window, from 0: a multiple of `along`. */
 	left?: number;
-	/** Columns: 50 where left out, and at most 200. */
+	/** Columns: 50 where left out. At most 200 of values; in cells the cells count. */
 	across?: number;
+	/**
+	 * Rows and columns that stand in one cell, 1 where left out. Where either is more, the
+	 * answer has `cells` and no values: at most 20,000 cells, of at most 16,777,216 values.
+	 */
+	down?: number;
+	along?: number;
 	/**
 	 * false: the answer does not wait for a summary that is not made yet. It then has none,
 	 * and its `summarized` is false: ask again without this, with a small window.
@@ -205,9 +211,9 @@ export type ArrayQuery = {
 };
 
 /**
- * One array of such a file: its entry, its summary and a window of its values, each as
- * text. A `signal` does not stop the service: the first summary of a large array reads
- * all of it, which `summary: false` does not wait for.
+ * One array of such a file: its entry, its summary and a window of it, values or cells,
+ * each number as text. A `signal` does not stop the service: the first summary of a large
+ * array reads all of it, which `summary: false` does not wait for.
  */
 export const readArray = async (
 	projectId: number,
